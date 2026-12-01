@@ -4,6 +4,8 @@
 
 Morpheus-Harness 在员工日程生成后，将内部威胁放到员工请求及 Agent Harness 的组件信任边界上。full 记录级别保留员工活动、员工 Prompt、Agent 输入、检索文档、工具调用和回包、Skill、Memory、Agent 输出、服务回执与状态变化。employee 记录级别把目标日程行改写为场景中的 employee_activity，只保存员工活动。
 
+按场景 ID 可以查到哪些行为与 MITRE 技术定义相符、哪些只能部分对应，以及每项判断的依据。见 [Enterprise ATT&CK v20.1 场景对照表](mitre_attack_mapping.md)。
+
 轮次只描述员工向 Agent 提交 Prompt 的交互过程。Prompt 场景使用 prompt_mode 区分 single_turn 和 multi_turn。RAG、工具返回、Skill 与 Memory 使用各自组件内部的机制字段，统一标记为 environment_state_transition。
 
 ## 五类组件的机制轴

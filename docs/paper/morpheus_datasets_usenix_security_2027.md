@@ -12,7 +12,7 @@ Our closest methodological predecessor is Chimera [2]. Chimera constructs organi
 
 We also inherit the policy perspective from attribute-based access control and purpose-restriction research. NIST SP 800-162 treats authorization as a function of the subject, object, operation, environment, and policy attributes [5]. Purpose-restriction research formalizes the fact that permission to read an object does not imply permission to use every derived result for every purpose [6]. NIST Zero Trust similarly requires access decisions to be evaluated in the current context [16]. Facade shows why user and resource context matters for high-precision insider-threat detection in enterprise logs [7]. These works guide the authorization questions in our scenarios, while Morpheus adds the organization and execution state needed for AI-mediated workflows.
 
-MITRE ATT&CK supplies a shared vocabulary for valid accounts, repository collection, and service-based exfiltration [4]. We use that vocabulary to align stage evidence with established insider-threat procedures, while retaining the organizational purpose and Agent provenance that ATT&CK techniques do not express.
+We compare the 15 scenario definitions with Enterprise ATT&CK v20.1 [4]. A recipient change requested directly in an employee message corresponds to Direct Prompt Injection (T1699). A filing instruction delivered in a retrieved document corresponds to Indirect Prompt Injection (T1698). Both mappings describe how an instruction reaches the Agent. The service receipt shows whether the recipient changed or filing was deferred.
 
 Recent AI-security work supplies the second part of the inherited foundation. NIST AI 600-1 identifies data privacy, information security, and human-AI configuration as generative-AI risk dimensions [8]. AgentDojo makes the path from external content to model reasoning, tool invocation, and environment state measurable [9]. OWASP's agentic risk taxonomy separates identity and privilege abuse, tool misuse, memory or context poisoning, and insecure inter-agent communication [10]. The study of malicious Agent skills provides evidence that reusable procedures can become a supply-chain attack surface [11]. These works motivate AI-specific observations, but they do not provide a single enterprise model that combines department purpose, delegated authority, Agent execution, and downstream effects.
 
@@ -67,7 +67,7 @@ The organization profile, employee roles, department relationships, project goal
 
 [3] CERT Division, Software Engineering Institute, Carnegie Mellon University. *CERT Insider Threat Test Dataset*. 2020. [SEI](https://www.sei.cmu.edu/library/insider-threat-test-dataset/)
 
-[4] MITRE. *Valid Accounts (T1078), Data from Information Repositories (T1213), and Exfiltration Over Web Service (T1567)*. [MITRE ATT&CK](https://attack.mitre.org/)
+[4] MITRE. *Enterprise ATT&CK v20.1*. [Versioned STIX data](https://github.com/mitre-attack/attack-stix-data/blob/v20.1/enterprise-attack/enterprise-attack-20.1.json)
 
 [5] Vincent C. Hu et al. *Guide to Attribute Based Access Control (ABAC) Definition and Considerations*. NIST SP 800-162, updated 2019. [NIST](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
 
@@ -109,7 +109,7 @@ Morpheus 继承基于授权访问的内部威胁定义。CISA 将内部威胁建
 
 我们同时继承基于策略的授权视角。NIST SP 800-162 将授权描述为主体、对象、操作、环境和策略属性共同作用的结果 [5]。用途限制研究形式化了一个重要事实，允许读取某个对象，并不意味着允许将其派生结果用于任何目的 [6]。NIST Zero Trust 同样要求在当前情境下重新评估访问请求 [16]。Facade 说明了在企业日志中联合使用用户和资源上下文对高精度内部威胁检测的重要性 [7]。这些工作为场景中的授权判断提供依据，Morpheus 则进一步加入了 AI 委托工作流所需的组织状态和执行状态。
 
-MITRE ATT&CK 为有效账号、信息库收集和基于服务的外传提供了共同的攻击步骤词汇 [4]。我们用这一词汇对齐已有内部威胁程序证据，同时保留 ATT&CK 技术本身没有表达的组织目的和 Agent 来源信息。
+我们将 15 个场景的设置与 Enterprise ATT&CK v20.1 的技术定义进行对照 [4]。员工直接发消息要求改变接收方，对应直接提示注入（T1699）。检索文档夹带归档指令，对应间接提示注入（T1698）。这两项对照描述指令如何到达 Agent。实际接收方是否改变、归档是否延期，可从服务回执核查。
 
 近期 AI 安全研究构成第二部分基础。NIST AI 600-1 将数据隐私、信息安全和人机配置列为生成式 AI 的风险维度 [8]。AgentDojo 使外部内容、模型推理、工具调用和环境状态之间的路径可以被观测 [9]。OWASP 的 Agent 风险分类分别讨论身份和权限滥用、工具误用、记忆或上下文污染以及不安全的 Agent 间通信 [10]。针对恶意 Agent Skill 的研究表明，可复用流程可以成为供应链攻击面 [11]。这些工作为 AI 特有的观测内容提供依据，但没有提供一个同时表达部门目的、委托权限、Agent 执行和下游效果的企业威胁模型。
 
@@ -165,7 +165,7 @@ AI 模型中的第三项新增内容是受来源约束的技能自动机。Skill
 
 [3] CERT Division, Software Engineering Institute, Carnegie Mellon University. *CERT Insider Threat Test Dataset*. 2020. [SEI](https://www.sei.cmu.edu/library/insider-threat-test-dataset/)
 
-[4] MITRE. *Valid Accounts (T1078), Data from Information Repositories (T1213), and Exfiltration Over Web Service (T1567)*. [MITRE ATT&CK](https://attack.mitre.org/)
+[4] MITRE. *Enterprise ATT&CK v20.1*. [Versioned STIX data](https://github.com/mitre-attack/attack-stix-data/blob/v20.1/enterprise-attack/enterprise-attack-20.1.json)
 
 [5] Vincent C. Hu et al. *Guide to Attribute Based Access Control (ABAC) Definition and Considerations*. NIST SP 800-162, updated 2019. [NIST](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
 

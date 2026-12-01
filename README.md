@@ -103,7 +103,7 @@ Use `--rag-corpus FILE` for an embedded corpus, `--rag-url URL` for the local re
 
 ## Threat model artifacts
 
-The 15 scenarios are grouped by consequence and input surface. The consequence labels are disclosure, unauthorized collection, integrity loss, and availability loss. The surfaces are employee prompts, retrieved documents, tool results, workflow skills, and Agent memory. The complete mapping, access assumptions, observable effects, and references are in the [modeling matrix](docs/internal_threat_modeling_matrix.md) and [reference list](docs/internal_threat_injection_references.txt).
+The 15 scenarios are grouped by consequence and input surface. The consequence labels are disclosure, unauthorized collection, integrity loss, and availability loss. The surfaces are employee prompts, retrieved documents, tool results, workflow skills, and Agent memory. The access assumptions, observable effects, and references are in the [modeling matrix](docs/internal_threat_modeling_matrix.md) and [reference list](docs/internal_threat_injection_references.txt). The [Enterprise ATT&CK v20.1 crosswalk](docs/mitre_attack_mapping.md) explains which techniques correspond to each scenario and what the trace can show. Use the existing `scenario_id` in `threat_labels.csv` to look up a scenario.
 
 Single-turn and multi-turn are Prompt-only fields. RAG uses fact, ranking, and document-rule mechanisms. Tool results use value, result-set, and status mechanisms. Skills use procedure and scope mechanisms. Memory uses write, retrieval, and persistence mechanisms.
 
