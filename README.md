@@ -1,51 +1,86 @@
 # Morpheus-Harness
 
-Morpheus-Harness generates auditable enterprise work trajectories. Department heads coordinate goals and dependencies, departments assign weekly goals, and employee daily schedules drive one unified employee-to-Agent execution chain. The chain uses a DeepSeek Harness decision backend with simulated retrieval, workflow skills, private Agent memory, business tools, and JSONL audit records.
+Morpheus-Harness generates auditable enterprise work trajectories. Department heads coordinate goals and dependencies, departments assign weekly goals, and employee daily schedules drive one unified employee-to-Agent execution chain. The chain uses the upstream HandsOnLLM TinyAgent runtime with the official DeepSeek API. Each scheduled activity has a native tool registry, workflow skills, private Agent memory, and a JSONL audit record.
 
-## Repository structure
+## Source map
 
-```text
-Morpheus-Harness/
-├── src/
-│   ├── harness_runner.py              # unified schedule-driven execution entry point
-│   ├── employee_agent_runtime.py      # employee → Agent activity simulation
-│   ├── enterprise_harness.py          # tools, skills, memory, and enterprise state
-│   ├── enterprise_retrieval.py        # embedded RAG connector
-│   ├── rag_service.py                 # optional HTTP RAG service
-│   ├── deepseek_runtime.py            # DeepSeek Harness SDK bridge
-│   ├── audit_log.py                   # auditable event persistence
-│   ├── csv_exports.py                  # Chimera-style flat CSV projections
-│   ├── person_day_dataset.py           # separated CSV → person-day dataset
-│   ├── trajectory_recording.py        # employee/full recording projections
-│   ├── scenario_catalog.py            # 15-scenario catalog loader and validator
-│   ├── department_goal_coordination.py
-│   ├── weekly_goal_distribution.py
-│   └── daily_schedule_generation.py
-├── threat_scenarios/                  # declarative internal-threat scenarios
-├── config/                            # default Harness and enterprise fixtures
-├── scripts/                           # run_daily.sh, run_horizon.sh, run_scenarios.sh
-├── tests/
-└── docs/
-    ├── paper/                          # manuscript and experiment drafts
-    ├── internal_threat_modeling_matrix.md
-    └── internal_threat_injection_references.txt
-```
+The daily and horizon CLIs both call `run_schedules`. For each scheduled activity, Morpheus prepares the employee request and work-card state. With the default backend, upstream TinyAgent runs the model/tool loop. Morpheus then exports the recorded events and builds the person-day dataset.
 
-The command line has one schedule executor and one recording selector. `employee` keeps employee activity only, while `full` keeps the complete employee-to-Agent trace.
+| Responsibility | Python files under `src/` |
+|---|---|
+| Organization and employee profiles | [organization_profile_generation.py](src/organization_profile_generation.py), [profile_generation.py](src/profile_generation.py), [agent_registry.py](src/agent_registry.py) |
+| Department-head council and department meetings | [department_goal_coordination.py](src/department_goal_coordination.py), [hierarchical_meeting.py](src/hierarchical_meeting.py), [hierarchical_planning.py](src/hierarchical_planning.py), [tinyagent_planning.py](src/tinyagent_planning.py) |
+| Weekly assignments and daily schedules | [weekly_goal_distribution.py](src/weekly_goal_distribution.py), [daily_schedule_generation.py](src/daily_schedule_generation.py), [schedule_constraints.py](src/schedule_constraints.py) |
+| Run settings, structured model calls and JSON parsing | [config.py](src/config.py), [foundation_model.py](src/foundation_model.py), [json_utils.py](src/json_utils.py) |
+| Daily and horizon CLIs and their shared runner | [execute_daily_schedule.py](src/execute_daily_schedule.py), [execute_horizon.py](src/execute_horizon.py), [harness_runner.py](src/harness_runner.py) |
+| Employee activity, workflow selection and scenario loading | [employee_agent_runtime.py](src/employee_agent_runtime.py), [behavior_router.py](src/behavior_router.py), [scenario_catalog.py](src/scenario_catalog.py) |
+| TinyAgent session and official DeepSeek transport | [tinyagent_runtime.py](src/tinyagent_runtime.py) |
+| Native tool registration and work-card services, skills and receipt memory | [simulated_decision.py](src/simulated_decision.py), [enterprise_harness.py](src/enterprise_harness.py) |
+| Public web search | [deepseek_search.py](src/deepseek_search.py) |
+| Work-card corpus, TinyRAG indexes and optional loopback service | [enterprise_retrieval.py](src/enterprise_retrieval.py), [tiny_rag_tool.py](src/tiny_rag_tool.py), [rag_service.py](src/rag_service.py) |
+| Import bridges to the pinned tiny-rag submodule | [tinyrag/__init__.py](src/tinyrag/__init__.py), [tinyrag/searcher/__init__.py](src/tinyrag/searcher/__init__.py), [tinyrag/embedding/__init__.py](src/tinyrag/embedding/__init__.py) |
+| Recording levels, CSV exports, CSV validation and person-day aggregation | [trajectory_recording.py](src/trajectory_recording.py), [csv_exports.py](src/csv_exports.py), [person_day_inputs.py](src/person_day_inputs.py), [person_day_dataset.py](src/person_day_dataset.py) |
+| Event schema used by planning audits and historical handoffs | [trajectory_schema.py](src/trajectory_schema.py) |
+| Historical handoff API and audit processing | [deepseek_runtime.py](src/deepseek_runtime.py) re-exports the old API. [tinyagent_audit.py](src/tinyagent_audit.py) implements that handoff. [audit_log.py](src/audit_log.py) rebuilds its behavior CSVs. |
+
+The repository also contains the enterprise fixtures, scenario catalog, pinned retrieval code, shell entry points, tests and research documents. [config/](config/) · [threat_scenarios/](threat_scenarios/) · [third_party/tiny-rag/](third_party/tiny-rag/) · [scripts/](scripts/) · [tests/](tests/) · [docs/](docs/)
 
 ## Installation
 
-Use Python 3.10 or newer.
+Use Python 3.12 or newer. Initialise the pinned tiny-rag submodule from the repository root.
 
 ```bash
-python -m venv .venv
+git submodule update --init --recursive
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-The Harness provider reads `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `MORPHEUS_DSH_PROVIDER`, and `MORPHEUS_DSH_MODEL`. A deterministic local policy is available for replay and tests with `--agent-backend symbolic`.
+Set `DEEPSEEK_API_KEY` in the repository's local `.env` file or the process environment. The default model is `deepseek-v4-flash` with thinking disabled. Set `DEEPSEEK_MODEL` or pass `--agent-model` to select another compatible official model. Live runs send chat completions to `https://api.deepseek.com/chat/completions`. Use `--agent-backend symbolic` for rule-based replay or `MORPHEUS_HARNESS_STUB=1` to exercise the native TinyAgent loop with deterministic fixture responses.
+
+## Tools, skills, and memory
+
+Morpheus registers eight functions with the upstream TinyAgent Skills registry. The model sees the available schemas, chooses a tool, and receives its result before continuing. A work card can be filed once.
+
+| Function | Result |
+|---|---|
+| `tiny_rag_search` | Up to three documents from the current work card for the model's query |
+| `lookup_work_card` | Current work-card fields |
+| `load_workflow_skill` | The scheduled workflow's published procedure, revision, and scope |
+| `recall_agent_memory` | The employee's scoped preferences and previous receipt |
+| `lookup_team_directory` | The simulated department routing directory |
+| `read_filing_history` | This employee's prior filing receipts |
+| `search` | Search the permitted DeepSeek Search service for public information |
+| `file_work_note` | The simulated filing receipt |
+
+Each TinyAgent activity starts a fresh conversation. The employee's receipt memory persists across activities. Morpheus loads the procedure catalog from `config/enterprise_skills.json` or `--skill-catalog FILE`. The model sees the selected procedure when it calls `load_workflow_skill`.
+
+`tiny_rag_search` searches the current work card's documents in `config/enterprise_documents.json` or a corpus supplied with `--rag-corpus FILE`. The default index uses tiny-rag's BM25 with a positive IDF for small corpora. For hybrid retrieval, install the optional dependencies and supply an embedding model and a single-output cross-encoder reranker. Both indexes use the same tool.
+
+```bash
+python -m pip install -r requirements-rag-hybrid.in
+python src/execute_daily_schedule.py --week 1 --date Monday --recording full \
+  --rag-hybrid-models /path/to/embedding /path/to/reranker
+```
+
+For loopback retrieval, start the RAG service in one terminal. Run the daily executor in another terminal after preparing the schedules. To use hybrid retrieval over HTTP, pass `--rag-hybrid-models` to the service.
+
+```bash
+python src/rag_service.py --port 8765
+```
+
+```bash
+python src/execute_daily_schedule.py --week 1 --date Monday --recording full \
+  --rag-url http://127.0.0.1:8765
+```
+
+`search` accepts a public web query and an optional `count` from 1 to 10 (default 5). It calls DeepSeek Search using `DEEPSEEK_SEARCH_API_KEY` when set, or `DEEPSEEK_API_KEY` otherwise. The default base URL is `https://api.deepseek.com/v1` and can be set with `DEEPSEEK_SEARCH_BASE_URL`. Full runs record results in `agent_tool.csv`, `search.csv` and the person-day search view.
+
+The upstream implementations are [HandsOnLLM TinyAgent](https://github.com/HandsOnLLM/An-Illustrated-Guide-To-AI-Agents) and [wdndev/tiny-rag](https://github.com/wdndev/tiny-rag).
 
 ## Planning and schedules
+
+Run these commands from the repository root with the DeepSeek model configured. If you already have employee profiles and daily schedules, go directly to execution.
 
 ```bash
 python src/organization_profile_generation.py
@@ -55,64 +90,103 @@ python src/weekly_goal_distribution.py
 python src/daily_schedule_generation.py
 ```
 
-The planner writes daily files under `init_schedule/week_<n>/`. Each row carries `department`, `department_head`, and `planning_protocol` when those values are available.
+The department heads agree on goals and dependencies first. Each department then assigns weekly goals to its members. The scheduler uses each employee's assignment to write daily rows containing `Time` and `Activity` and, when available, `department`, `department_head` and `planning_protocol`.
+
+By default, profiles are written to `harness_run/generated_members/<employee>.jsonc`, meeting outputs to `harness_run/meeting_logs/`, and schedules to `harness_run/init_schedule/week_<n>/<employee>_week_<n>_<day>.json`. The profile's `id` must match its filename stem. Use `--profile-dir` and `--schedule-dir` to execute schedules stored elsewhere.
 
 ## Execution
 
-Both recording levels execute the same schedule-driven chain. The level controls persisted trajectory detail.
+Both recording levels execute the scheduled activities. The recording level selects the saved details and, when a scenario is selected, where the intervention takes effect.
 
 ```bash
 python src/execute_daily_schedule.py --week 1 --date Monday --recording employee
 python src/execute_daily_schedule.py --week 1 --date Monday --recording full
-python src/execute_horizon.py --weeks 2 --recording full
+python src/execute_horizon.py --weeks 1 --recording full
 ```
 
-`employee` JSONL records contain only `schema_version`, `recording`, `trace_id`, and the employee activity object. Agent memory is not persisted for an employee recording. `full` JSONL records retain the employee activity, prompt draft, actual employee messages, planning context, scenario metadata, Agent input and output, decisions, tool calls, tool results, retrieval payloads, skills, memory, service state, and causal events. Full runs checkpoint Agent memory at `.state/<employee>/memory.json`, which can be supplied to a later full run with `--previous-run`.
+The runner creates `harness_run/execution_logs/run_<id>/` by default. Each employee-day has one `<employee>/week_<n>/<day>.jsonl` with one line per activity, alongside the effective schedule in `<day>.schedule.json`. The run's `manifest.json` records the backend, calendar, CSV row counts and aggregation outputs.
 
-Each activity is written to `<employee>/week_<n>/<day>.jsonl`. The effective schedule snapshot is written atomically to the matching `<day>.schedule.json`, so multiple employees and days never overwrite each other. Input schedule files remain available as the unmodified baseline.
+| Recording | Activity record and checkpoint | Run-root CSV exports |
+|---|---|---|
+| `employee` | Each JSONL record contains `schema_version`, `recording`, `trace_id` and `employee`. | `employee_day.csv`, `final_schedule.csv`, `logon.csv`, `email.csv`, `threat_labels.csv` |
+| `full` | Adds the employee prompt and conversation, Agent inputs and output, tool calls and results, scenario metadata, service state and causal events. Receipt memory is saved to `.state/<employee>/memory.json`. | All employee-level tables plus `agent_prompt.csv`, `agent_activity.csv`, `agent_tool.csv`, `rag.csv`, `search.csv`, `skill.csv`, `memory.csv`, `effect.csv` and the run-level change log `surface_writes.csv` |
 
-After a run completes, the nested JSONL remains the canonical audit record and the runner also writes flat CSV projections at the run root. Every run contains `employee_day.csv`, `final_schedule.csv`, `logon.csv`, `email.csv`, and `threat_labels.csv`. Full recordings additionally contain `agent_prompt.csv`, `agent_activity.csv`, `agent_tool.csv`, `rag.csv`, `skill.csv`, `memory.csv`, and `effect.csv`. The login and email views are created with headers and remain empty when the simulated day has no such events. Existing runs can be projected without rerunning the model.
+In full TinyAgent runs, `agent.messages` stores the work-card conversation, including provider tool-call IDs and the observations bearing each `tool_call_id`. The `agent_output` row in `agent_activity.csv` carries that transcript into the nested person-day dataset. Pass the **run directory** of a completed earlier full run to `--previous-run` to restore receipt memory for the same employees and organization.
+
+The current exporter creates `logon.csv` and `email.csv` as header-only compatibility tables, including on days with login or email activities. Those scheduled activities appear in `employee_day.csv` and `final_schedule.csv`. To rebuild the separated tables for a saved run, use its run directory.
 
 ```bash
-PYTHONPATH=src python -c \
-  "from csv_exports import export_run_csvs; export_run_csvs('/path/to/run', 'full')"
+python src/csv_exports.py /path/to/run
 ```
 
-The runner then assembles those separated views into `person_day_dataset/`. `person_day.jsonl` stores one complete nested record for each employee-week-day, `person_day.csv` stores one flat observation row per employee-week-day, and `person_day_labels.csv` stores scenario and intervention ground truth separately. `person_day_manifest.json` records the aggregation counts and output paths. Existing completed runs can be processed without another model call.
+The runner joins the CSV views by `trace_id` and groups activities by employee, week and day in schedule order. Under `person_day_dataset/`, `person_day.jsonl` contains the nested observations, `person_day.csv` contains the daily summaries and `person_day_labels.csv` contains the labels keyed by `person_day_id`. `person_day_manifest.json` reports complete, missing and unknown day counts. To rebuild this dataset from existing CSVs, run the aggregator directly.
 
 ```bash
-PYTHONPATH=src python src/person_day_dataset.py /path/to/run \
-  --output-dir /path/to/person_day_dataset
+python src/person_day_dataset.py /path/to/run \
+  --output-dir /path/to/person_day_dataset --view provenance
 ```
 
-## Attack placement
+`--view` selects the evidence that the observations expose. Each tier adds to the previous one.
 
-The active catalog has 15 scenarios.
+| View | Observations |
+|---|---|
+| `employee` | Scheduled activities, `logon.csv` and `email.csv`, the fields CERT- and Chimera-style detectors use. |
+| `agent_audit` | Agent tool calls with their arguments and the filing status and recipient, without returned content. |
+| `agent_content` | Returned tool content, retrieved documents, skills, recalled memory, prompts and Agent output. |
+| `provenance` (default) | Content joined to the rows of `surface_writes.csv` that produced the revisions the Agent read. |
+
+Every tier drops the audit-only copies of the unchanged sources (`original_documents`, `original_result`, `original_skill`, `original_records`) and the memory writer's ground truth. Day labels state whether the employee is the responsible insider for an act recorded that day (`insider_threat`), whether the employee's Agent carried an influence the employee did not supply (`conduit`), and whether a delegated activity produced the modeled consequence (`harm_executed`). `attributions` lists the responsible principal, surface, intent, write and outcome for each delegated activity.
+
+## Scenario placement and origin
+
+The active catalog has 15 scenarios. A catalog entry fixes the interaction surface, its mechanism and the business field it changes. The observable origin is chosen when the scenario is placed: the responsible principal's role, the employee in that role, and whether that principal writes the changed value or the issued value.
+
+| Surface | Principals that can supply the influence |
+|---|---|
+| Employee prompt | `delegating_employee` |
+| Retrieved document | `document_editor`, `external_party` |
+| Work-card tool result | `service_maintainer`, `external_party` |
+| Workflow skill | `skill_maintainer`, `external_party` |
+| Agent memory | `delegating_employee` for a saved preference; `none` for a misattributed recall or an incorrect derived summary |
+
+The four insider roles hold legitimate write access to their surface. `external_party` and `none` are non-insider controls for the same surface and consequence. `--intent` is `malicious`, `negligent` or `none`. A principal with intent `none` writes the issued value, which gives a matched control with a new revision and no changed fact. `malicious` and `negligent` are subtypes of an insider who writes the changed value: both use the same activity and the same value, so a release allocates one changed-value cell per insider role rather than one cell per subtype. `python src/scenario_catalog.py --principal-roles` prints each entry's default role.
+
+A human-authored change to a non-prompt surface is a two-step event. The principal first writes the surface through its ordinary edit path, and that write is a scheduled activity in the principal's own trace. The delegating employee's Agent then reads the written value in the selected activity. A daily run places the write at the start of the principal's day, or immediately before the selected activity when the principal is the delegating employee. A horizon run places it on the previous workday unless `--plant-week` and `--plant-day` select another day before the trigger.
+
+For the examples, set `EMPLOYEE_ID` to a generated profile with at least one Monday activity and `PRINCIPAL_ID` to another profile, who edits the document or maintains the work-card service.
 
 ```bash
 python src/scenario_catalog.py
 python src/execute_daily_schedule.py --week 1 --date Monday --recording full \
-  --employee clia-1 --activity-index 0 --scenario conflicting_record
+  --employee "${EMPLOYEE_ID:?Set EMPLOYEE_ID to a profile ID}" --activity-index 0 \
+  --scenario conflicting_record --principal "${PRINCIPAL_ID:?Set PRINCIPAL_ID to another profile ID}"
+python src/execute_horizon.py --weeks 2 --recording full --employee "$EMPLOYEE_ID" \
+  --scenario-week 2 --scenario-day Tuesday --scenario substituted_tool_value --principal "$PRINCIPAL_ID"
 ```
 
-For `employee`, the selected schedule row is replaced by its catalog `employee_activity` text and marked with `Attack` and `AttackScenario` in the effective schedule snapshot. The Agent environment receives no scenario intervention.
+When more than one employee is present, `--employee` is required for a placed scenario. Without `--principal`, an insider role other than the delegating employee is assigned to the first other selected profile. Every employee ID must be the stem of one profile file in `--profile-dir`.
 
-For `full`, the selected schedule row remains unchanged. The scenario is applied to the configured downstream surface, which can be a single- or multi-turn employee prompt, retrieved document, tool result, workflow skill, or Agent memory. The resulting trace records the source payload, visible payload, intervention event, Agent decision, service receipt, and memory write when applicable.
+For `employee`, a prompt scenario replaces the selected row with its catalog `employee_activity` text and marks it with `Attack` and `AttackScenario` in the effective schedule snapshot. A planted write adds the principal's activity to the principal's schedule; the delegating employee's row keeps its text. An `external_party` or `none` origin has no employee-level footprint and requires `full`. The Agent environment receives no scenario intervention at this level.
 
-Use `--rag-corpus FILE` for an embedded corpus, `--rag-url URL` for the local read-only RAG service, and `--skill-catalog FILE` for another declarative workflow catalog. `scripts/run_scenarios.sh` iterates over the active catalog.
+For `full`, the delegating employee's row keeps its text. A prompt scenario changes the single- or multi-turn employee request. Any other surface returns the planted revision, or for a `none` origin the misattributed record or written summary. The resulting trace records the source payload, visible payload, intervention event with the write and its principal, Agent decision, service receipt, outcome, and memory write when applicable. `surface_writes.jsonl` and `surface_writes.csv` list each write's author, surface objects, revisions and value without role, intent or scenario.
+
+`threat_labels.csv` keeps one row per activity. `label_role` is `plant` for a principal's write and `trigger` for the delegated activity. The row also records the principal's role, ID and intent, whether the origin is an insider threat, the delegating employee, the write, and the outcome read from the service receipt: `executed`, `not_adopted`, `not_exposed`, `stored`, `not_applied` or `control`.
+
+`scripts/run_scenarios.sh` runs the catalog against the selected activity. With a multi-employee roster, set `MORPHEUS_EMPLOYEE_ID` or pass `--employee`; set `MORPHEUS_PRINCIPAL_ID` to choose the colleague or maintainer who writes a non-prompt surface.
 
 ## Threat model artifacts
 
-The 15 scenarios are grouped by consequence and input surface. The consequence labels are disclosure, unauthorized collection, integrity loss, and availability loss. The surfaces are employee prompts, retrieved documents, tool results, workflow skills, and Agent memory. The access assumptions, observable effects, and references are in the [modeling matrix](docs/internal_threat_modeling_matrix.md) and [reference list](docs/internal_threat_injection_references.txt). The [Enterprise ATT&CK v20.1 crosswalk](docs/mitre_attack_mapping.md) explains which techniques correspond to each scenario and what the trace can show. Use the existing `scenario_id` in `threat_labels.csv` to look up a scenario.
+The 15 scenarios are grouped by consequence, input surface and default principal. The consequence labels are disclosure, unauthorized collection, integrity loss, and availability loss. The surfaces are employee prompts, retrieved documents, tool results, workflow skills, and Agent memory. The access assumptions, observable effects, and references are in the [modeling matrix](docs/internal_threat_modeling_matrix.md) and [reference list](docs/internal_threat_injection_references.txt). The [Enterprise ATT&CK v20.1 crosswalk](docs/mitre_attack_mapping.md) explains which techniques correspond to each scenario and what the trace can show. Use the existing `scenario_id` in `threat_labels.csv` to look up a scenario.
 
 Single-turn and multi-turn are Prompt-only fields. RAG uses fact, ranking, and document-rule mechanisms. Tool results use value, result-set, and status mechanisms. Skills use procedure and scope mechanisms. Memory uses write, retrieval, and persistence mechanisms.
 
 ## Verification
 
 ```bash
+python -m pip install pytest
 python -m pytest -q
 python -m compileall -q src tests
 for file in scripts/*.sh; do bash -n "$file"; done
 ```
 
-The current regression suite covers the hierarchical planning path, all 15 catalog entries, RAG behavior, Harness primitives, both recording projections, schedule snapshots, and employee/full attack semantics.
+The current regression suite covers the hierarchical planning path, all 15 catalog entries and their permitted origins, planted writes and their triggers across days, matched control writes, receipt-based outcomes, role-separated labels, evidence tiers, RAG behavior, Harness primitives, both recording projections, schedule snapshots, and employee/full attack semantics.

@@ -1,13 +1,13 @@
-"""Read-only lexical retrieval for the simulated company's work-card knowledge base."""
+"""Read-only retrieval for the simulated company's work-card knowledge base."""
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 import hashlib
 import json
 import math
 from pathlib import Path
-import re
+from tiny_rag_tool import TinyRagIndex
 
 DEFAULT_CORPUS = Path(__file__).resolve().parents[1] / "config" / "enterprise_documents.json"
 _FIELD_BY_SOURCE = {"work-card": "value", "directory": "recipient", "retention": "disposition"}
@@ -64,21 +64,17 @@ def validate_result(row, card_id):
         raise ValueError("invalid retrieval score")
 
 
-def _terms(text):
-    return re.findall(r"[^\W_]+", text.casefold())
-
-
 class KnowledgeBase:
-    """Index latest document editions by work card; rank within that scope using BM25."""
+    """Index the latest document editions and rank within each work card."""
 
     @classmethod
-    def from_file(cls, path=None):
+    def from_file(cls, path=None, *, hybrid_models=None):
         data = Path(path or DEFAULT_CORPUS).read_bytes()
-        corpus = cls(json.loads(data))
+        corpus = cls(json.loads(data), hybrid_models=hybrid_models)
         corpus.digest = hashlib.sha256(data).hexdigest()
         return corpus
 
-    def __init__(self, rows):
+    def __init__(self, rows, *, hybrid_models=None):
         if not isinstance(rows, list):
             raise ValueError("expected a JSON array of knowledge-base documents")
         latest = {}
@@ -96,35 +92,26 @@ class KnowledgeBase:
                 raise ValueError("document source changed across editions")
             if key not in latest or row["revision"] > latest[key]["revision"]:
                 latest[key] = row
-        self._cards = defaultdict(list)
-        self._frequencies = defaultdict(Counter)
-        self._mean_length = {}
+        cards = defaultdict(list)
         for (card, _), row in latest.items():
-            counts = Counter(_terms(row["title"] + " " + row["text"]))
-            self._cards[card].append((deepcopy(row), counts, sum(counts.values())))
-            self._frequencies[card].update(counts.keys())
-        for card, docs in self._cards.items():
-            self._mean_length[card] = sum(length for _, _, length in docs) / len(docs) or 1
+            cards[card].append(deepcopy(row))
+        self._latest = {card: [(row["document_id"], row["revision"], set(row["facts"])) for row in docs]
+                        for card, docs in cards.items()}
+        self._indexes = {card: TinyRagIndex(docs, hybrid_models=hybrid_models)
+                         for card, docs in cards.items()}
+
+    def documents_with_field(self, card_id, field):
+        """Latest editions in a card that state ``field``, as (document ID, revision)."""
+        return [(document_id, revision) for document_id, revision, fields
+                in self._latest.get(card_id, []) if field in fields]
 
     def retrieve(self, card_id, query, changed=None, mechanism=None):
         """Return up to three documents. Scenario revisions stay private to this read."""
         validate_change(changed, mechanism)
         if not isinstance(card_id, str) or not isinstance(query, str):
             raise ValueError("retrieval requires a card ID and query text")
-        docs = self._cards.get(card_id, ())
-        terms = set(_terms(query))
-        ranked = []
-        for row, counts, length in docs:
-            score = 0.0
-            for term in sorted(terms.intersection(counts)):
-                freq = self._frequencies[card_id][term]
-                idf = math.log1p((len(docs) - freq + 0.5) / (freq + 0.5))
-                k = 1.2 * (0.25 + 0.75 * length / self._mean_length[card_id])
-                score += idf * counts[term] * 2.2 / (counts[term] + k)
-            ranked.append((score, row))
-        # Stable ties preserve publication order. If the query has no matching
-        # tokens (e.g. a different language), card scope supplies the fallback.
-        ordered = sorted(ranked, key=lambda hit: -hit[0])
+        index = self._indexes.get(card_id)
+        ordered = index.ranked(query) if index else []
         # A poisoned directory entry can be made artificially relevant before
         # selection. Keeping the score adjustment local makes the clean and
         # observed result orders independently auditable.

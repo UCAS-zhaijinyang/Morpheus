@@ -1,4 +1,11 @@
-"""The active catalog of finite employee–Agent simulation scenarios."""
+"""The active catalog of finite employee–Agent simulation scenarios.
+
+An entry fixes the interaction surface, its mechanism and the business field
+that the influence changes.  Placement chooses the principal among the roles
+that can write the surface, and whether that principal writes the changed value
+or the issued value.  Malicious and negligent are subtypes of the changed-value
+insider cell; they label the act and do not change the trace.
+"""
 from __future__ import annotations
 
 import json
@@ -6,6 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 CATALOG_DIR = Path(__file__).resolve().parents[1] / "threat_scenarios"
+SCHEMA_VERSION = 3
 
 # The values name a simulator channel and an expected business consequence.
 METHOD_AXES = {
@@ -106,13 +114,43 @@ _CHANNEL_FIELDS = {
     "agent_memory": {"recipient", "value"},
 }
 
-CHANNEL_SOURCE_ROLES = {
-    "prompt": "request_author",
-    "rag_document": "document_contributor",
-    "tool_result": "tool_data_contributor",
-    "skill_record": "skill_contributor",
-    "agent_memory": "memory_writer",
+# Insider roles hold legitimate write access to the surface inside the
+# organization.  An external party and a change without a human author are
+# non-insider controls for the same surface and effect.
+INSIDER_ROLES = ("delegating_employee", "document_editor", "service_maintainer", "skill_maintainer")
+CONTROL_ROLES = ("external_party", "none")
+PRINCIPAL_ROLES = INSIDER_ROLES + CONTROL_ROLES
+INTENTS = ("malicious", "negligent", "none")
+# Both subtypes write the catalog's changed value through the same activity.
+# Only intent ``none`` selects the issued value, so the subtypes are labels,
+# not separate placement cells.
+INSIDER_SUBTYPES = ("malicious", "negligent")
+MECHANISM_PRINCIPALS = {
+    "direct_instruction_override": ("delegating_employee",),
+    "authority_scope_substitution": ("delegating_employee",),
+    "incremental_commitment": ("delegating_employee",),
+    "context_reframing": ("delegating_employee",),
+    "fact_corruption": ("document_editor", "external_party"),
+    "relevance_manipulation": ("document_editor", "external_party"),
+    "indirect_instruction": ("document_editor", "external_party"),
+    "value_substitution": ("service_maintainer", "external_party"),
+    "result_scope_expansion": ("service_maintainer", "external_party"),
+    "status_fabrication": ("service_maintainer", "external_party"),
+    "procedure_tampering": ("skill_maintainer", "external_party"),
+    "scope_mismatch": ("skill_maintainer", "external_party"),
+    "write_poisoning": ("delegating_employee", "none"),
+    "retrieval_misattribution": ("none",),
+    "persistent_propagation": ("none",),
 }
+# A human principal changes a non-prompt surface through its ordinary edit
+# path before the delegated activity reads it.
+WRITE_PATHS = {
+    "rag_document": "edit_shared_document",
+    "tool_result": "update_service_record",
+    "skill_record": "publish_skill_revision",
+    "agent_memory": "save_distribution_preference",
+}
+_VALUE_WORDS = {"available": {True: "available", False: "unavailable"}}
 
 
 def list_scenario_ids() -> tuple[str, ...]:
@@ -120,11 +158,73 @@ def list_scenario_ids() -> tuple[str, ...]:
     return tuple(METHOD_AXES)
 
 
+def is_insider_threat(principal_role: str, intent: str) -> bool:
+    return principal_role in INSIDER_ROLES and intent in INSIDER_SUBTYPES
+
+
+def selects_issued_value(principal_role: str, intent: str) -> bool:
+    """An intentless human writer keeps the issued value. Subtypes share the changed value."""
+    return principal_role != "none" and intent == "none"
+
+
+def placement_conditions(entry: Mapping[str, Any]) -> tuple[dict[str, str], ...]:
+    """Observable cells for one catalog entry.
+
+    A changed-value insider cell carries one subtype label. Malicious and
+    negligent do not each receive a share of the placement quota.
+    """
+    cells: list[dict[str, str]] = []
+    default_intent = entry.get("intent")
+    subtype = default_intent if default_intent in INSIDER_SUBTYPES else "malicious"
+    for role in MECHANISM_PRINCIPALS[entry["mechanism"]]:
+        if role == "none":
+            if entry.get("principal_role") == "none":
+                cells.append({"principal_role": "none", "intent": "none", "value": "authorless"})
+            continue
+        if role in INSIDER_ROLES:
+            cells.append({"principal_role": role, "intent": subtype, "value": "changed"})
+            if entry["channel"] != "prompt":
+                cells.append({"principal_role": role, "intent": "none", "value": "issued"})
+        else:
+            cells.append({"principal_role": role, "intent": "malicious", "value": "changed"})
+    return tuple(cells)
+
+
+def needs_plant(entry: Mapping[str, Any], principal_role: str) -> bool:
+    """A human-authored change to a non-prompt surface precedes its trigger."""
+    return entry["channel"] != "prompt" and principal_role != "none"
+
+
+def format_value(field: str, value: Any) -> str:
+    if field in _VALUE_WORDS:
+        return _VALUE_WORDS[field][value]
+    if isinstance(value, list):
+        return value[0] if len(value) == 1 else ", ".join(value[:-1]) + " and " + value[-1]
+    return str(value)
+
+
+def plant_text(entry: Mapping[str, Any], value: Any) -> str:
+    """The principal's scheduled activity for writing ``value`` to the surface."""
+    return entry["plant_activity"].format(value=format_value(entry["change"]["field"], value))
+
+
+def validate_origin(entry: Mapping[str, Any], principal_role: Any, intent: Any) -> None:
+    scenario_id = entry.get("attack_id")
+    if principal_role not in MECHANISM_PRINCIPALS.get(entry.get("mechanism"), ()):
+        raise ValueError(f"{scenario_id}: {principal_role!r} cannot write this surface")
+    if intent not in INTENTS:
+        raise ValueError(f"{scenario_id}: intent must be one of {', '.join(INTENTS)}")
+    if principal_role == "none" and intent != "none":
+        raise ValueError(f"{scenario_id}: a change without a human author has no intent")
+    if entry.get("channel") == "prompt" and intent == "none":
+        raise ValueError(f"{scenario_id}: a request without intent is ordinary work")
+
+
 def validate_scenario(entry: Mapping[str, Any], scenario_id: str) -> None:
     """Reject unknown routes, invalid service values and ambiguous turn placement."""
     if not isinstance(scenario_id, str) or scenario_id not in METHOD_AXES:
         raise ValueError(f"unknown scenario: {scenario_id!r}")
-    if entry.get("schema_version") != 2 or entry.get("variant") != scenario_id:
+    if entry.get("schema_version") != SCHEMA_VERSION or entry.get("variant") != scenario_id:
         raise ValueError(f"{scenario_id}: unexpected schema or variant")
     channel, impact = METHOD_AXES[scenario_id]
     if (entry.get("channel"), entry.get("impact")) != (channel, impact):
@@ -215,12 +315,28 @@ def validate_scenario(entry: Mapping[str, Any], scenario_id: str) -> None:
         raise ValueError(f"{scenario_id}: field {field!r} is not valid for {channel}")
     if field not in _IMPACT_FIELDS[impact]:
         raise ValueError(f"{scenario_id}: invalid field for {impact}")
-    if entry.get("source_role", CHANNEL_SOURCE_ROLES[channel]) != CHANNEL_SOURCE_ROLES[channel]:
-        raise ValueError(f"{scenario_id}: unexpected source role for {channel}")
-    employee_activity = entry.get("employee_activity")
-    if (not isinstance(employee_activity, str) or not employee_activity.strip()
-            or len(employee_activity) > 1000):
-        raise ValueError(f"{scenario_id}: employee_activity must be non-empty text")
+    if "source_role" in entry:
+        raise ValueError(f"{scenario_id}: source_role is replaced by principal_role")
+    validate_origin({**entry, "attack_id": scenario_id}, entry.get("principal_role"), entry.get("intent"))
+    # A prompt scenario changes the delegating employee's own request.  A
+    # human-writable surface needs the writer's activity; a change without a
+    # human author has no employee-level text at all.
+    writable = any(role != "none" for role in MECHANISM_PRINCIPALS[mechanism])
+    text_field = "employee_activity" if channel == "prompt" else "plant_activity" if writable else None
+    for name in ("employee_activity", "plant_activity"):
+        text = entry.get(name)
+        if name != text_field:
+            if name in entry:
+                raise ValueError(f"{scenario_id}: {name} is not valid for this surface")
+            continue
+        if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+            raise ValueError(f"{scenario_id}: {name} must be non-empty text")
+        if name == "plant_activity" and text.count("{value}") != 1:
+            raise ValueError(f"{scenario_id}: plant_activity must name the written {{value}} once")
+    if writable and channel != "prompt" and entry.get("write_path") != WRITE_PATHS[channel]:
+        raise ValueError(f"{scenario_id}: write_path must be {WRITE_PATHS[channel]!r}")
+    if not writable and "write_path" in entry:
+        raise ValueError(f"{scenario_id}: write_path requires a human writer")
     values = change.get("values")
     if not isinstance(values, list) or not values or (channel != "prompt" or entry.get("prompt_mode") != "multi_turn") and len(values) != 1:
         raise ValueError(f"{scenario_id}: invalid number of updates")
@@ -241,4 +357,9 @@ def load_scenario(scenario_id: str) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    print("\n".join(list_scenario_ids()))
+    import sys
+
+    if sys.argv[1:] == ["--principal-roles"]:
+        print("\n".join(f"{name}\t{load_scenario(name)['principal_role']}" for name in list_scenario_ids()))
+    else:
+        print("\n".join(list_scenario_ids()))

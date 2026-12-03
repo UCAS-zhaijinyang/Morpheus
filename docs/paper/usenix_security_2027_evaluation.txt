@@ -1,71 +1,76 @@
 5 EVALUATION
 
-This section evaluates Morpheus-Harness as a generator of AI-mediated enterprise insider-threat data. The protocol separates dataset realism from downstream insider-threat detection. Dataset realism is evaluated directly from the generated traces and their audit relations. ITD utility is evaluated by running established detectors on the same employee-day sampling budget used for the comparison datasets.
+This section evaluates Morpheus-Harness as a generator of insider-threat data for delegated Agent work. The protocol separates dataset realism from downstream detection and attribution. Dataset realism is evaluated directly from the generated traces and their audit relations. Detection and attribution are evaluated by running established detectors on the same employee-day sampling budget used for the comparison datasets, at each evidence tier.
 
-The evaluation answers three questions.
+The evaluation answers four questions.
 
-RQ1. Does Morpheus-Harness preserve the temporal, complexity, diversity, and organizational behavior properties measured by prior enterprise behavior simulation work?
+RQ1. How do the timing, diversity, cross-modality correlation, and complexity of Morpheus-Harness activity compare with the fixed reference datasets?
 
-RQ2. Does Morpheus-Harness preserve the existing temporal, complexity, diversity, and organizational indicators when compared with the fixed reference datasets?
+RQ2. How plausible is a complete Morpheus-Harness employee-day in its work context, and how often does an influence from each surface and origin reach the Agent, get adopted, and produce the modeled consequence in a simulated business outcome?
 
-RQ3. Do RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM detect threats on CERT and the three Morpheus-Harness scenarios, and do Agent-aware evidence and Morpheus-specific adaptation improve classical ITD metrics on the same Morpheus-Harness test employees?
+RQ3. With the consequence held fixed, how does detection of insider-threat days and harm days vary across origins and evidence tiers for RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM, and how do the same detectors perform on CERT?
 
-The protocol follows a serial spine with parallel branches inside each stage. The first stage completes all source preparation and generation. The second stage completes and freezes the four realism indicators for all sources. The third stage evaluates CERT and the three Morpheus-Harness scenarios with ITD methods. A later stage cannot start until every branch in the current stage has completed.
+RQ4. When the harm-day detector and the insider-day detector each score the days around a harm day, how often does each name the responsible principal, and how often does each blame the delegating employee whose Agent carried the influence?
+
+RQ2 plays the role that the completion study plays in MOLE [5]. It establishes, for each surface and origin, whether the premise of the later detection questions holds. After dataset preparation, we compute four shared realism indicators on comparable observations from all sources. For the three Morpheus-Harness organizations we also score complete employee-days and audit matched placement traces. Appendix A specifies how we select the semantic scoring prompt before evaluating held-out employees. We freeze the dataset-quality results before running the detection comparisons.
 
 5.1 Dataset preparation
 
 5.1.1 Morpheus-Harness data
 
-Each Morpheus-Harness dataset unit contains 100 employees and 50 working days. The workday is fixed to 10:00--19:00. Each employee has one Personal Agent. The organization has one shared Enterprise Agent with an explicit role, tool allowlist, authority scope, memory scope, and resource scope. The basic sample unit is an employee-day.
+Each Morpheus-Harness dataset unit contains 100 employees and 50 working days. The workday is fixed to 10:00--19:00. Each employee delegates scheduled work to one employee-bound Agent. The basic sample unit is an employee-day.
 
     100 employees x 50 working days = 5,000 employee-days per unit.
 
-Each unit targets 4,000 benign employee-days and 1,000 insider-threat employee-days. The threat subset is approximately balanced over the three threat families, with 333, 333, and 334 samples. Threat labels, intervention identifiers, authorization verdicts, and provenance evidence are stored outside detector inputs.
+Each unit targets 4,000 employee-days without scenario activity and 1,000 employee-days that carry a principal's write or a delegated trigger. Placements are allocated across catalog entries and origins as described in Section 4. Day labels state whether the employee is the responsible insider for an act on that day, whether the employee's Agent carried another principal's influence, and whether a delegated activity produced the modeled consequence. Per-trigger attributions, origins, write identifiers, outcomes, and audit records are stored outside detector inputs.
 
-We use one generator model across the three scenarios.
+We use one generation configuration across the three scenarios.
 
-- Generator: deepseek-v4.1-flash with max reasoning.
+- Organization, profile, goal, and schedule generation: deepseek-flash.
+- Agent execution: deepseek-v4-flash with thinking disabled.
 - S1: internet company.
 - S2: financial institution.
 - S3: AI company.
 
-The three independent scenario units contain 15,000 target employee-days in total. Every unit has an independent employee-profile directory, organization configuration, Agent registry, schedule tree, Skill/Memory store, random seed, and output directory. No unit reads another unit's generated state.
+The three independent scenario units contain 15,000 target employee-days in total. Every unit has an independent employee-profile directory, organization configuration, schedule tree, Skill catalog, memory state, random seed, and output directory. No unit reads another unit's generated state.
 
-Benign employee-days can contain login, email, web, file, calendar, task, Personal Agent, Enterprise Agent, human-to-Agent handoff, Skill, Memory, and audit events. Threat employee-days retain the employee role, schedule context, and ordinary work pressure of their matched benign conditions. The generator applies the threat intervention to a recipient, delegation scope, approval state, source object, data combination, or Skill/Memory context and records the resulting state change.
+Employee-days contain scheduled activities, the employee's requests to the Agent, the Agent's reads and tool calls, Skill and memory events, service receipts, and principals' writes. A placement keeps the employee role, schedule context, and ordinary work pressure of its matched controls. For each placement we keep the trigger trace, the traces of its matched controls, and an attempt identifier assigned before generation. Every placement is released with its outcome and its pair-audit result (Section 5.2.5). An insider-threat day records the principal's act whether or not the Agent adopted it, and a harm day requires an executed outcome.
 
 5.1.2 Dataset sources and fixed evaluation slices
 
 We use fixed 5,000-record slices for CERT, TWOS, UNM, and ChimeraLog. Morpheus-Harness contains 15,000 records, with 5,000 records for each of the three organization scenarios. The native unit and label semantics are retained in the manifest because the sources were not created with the same Agent-aware schema.
 
-ChimeraLog is generated with deepseek-v4.1-flash in the internet-company scenario and then fixed to a 5,000-record evaluation slice. Morpheus-Harness is generated with the same model across the internet, financial, and AI scenarios.
+ChimeraLog is regenerated in the internet-company scenario with deepseek-flash and then fixed to a 5,000-record evaluation slice.
+
+Table S3. Dataset sources and fixed evaluation slices
 
 | Dataset | Target size | Native sample unit | Native threat labels | Role |
 |---|---:|---|---|---|
-| Morpheus-Harness | 15,000 total, 5,000 per scenario | employee-day | 12,000 benign / 3,000 threat | Primary AI-mediated enterprise dataset |
+| Morpheus-Harness | 15,000 total, 5,000 per scenario | employee-day | 12,000 without scenario activity / 3,000 with a write or trigger | Primary delegated-work dataset |
 | ChimeraLog | 5,000 generated records | employee-day or closest published user-day unit | Use generated labels and fixed evaluation slice | Realism-only predecessor |
 | CERT Insider Threat Test Dataset | 5,000 | user-day after canonical aggregation | Use official malicious/background labels | Sole external ITD baseline |
 | TWOS | 5,000 | participant/session-day or closest published unit | Use native labels | Realism-only reference |
 | UNM User Command/Masquerade Dataset | 5,000 | user command/session unit | Use native labels where available | Realism-only reference |
 
+CERT uses aggregated user-days with official malicious and background labels. ChimeraLog uses the closest available employee-day unit and generated labels. TWOS uses participant or session-days with native labels. UNM uses command or session records and retains native labels where available.
+
 TWOS and UNM participate in the realism comparison. CERT is the sole external ITD baseline. Their different modalities are handled by dataset-specific canonicalization adapters. The detector never receives the dataset identifier as a feature.
 
 The release manifest records source version, snapshot identifier, sampling seed, canonicalization script, selected record count, native label count, missing modalities, and the mapping from native fields to the common schema. A 5,000-record slice means a fixed evaluation budget. It does not imply that the sources have identical native schemas or identical numbers of raw events.
 
-5.1.3 Canonical views and leakage control
+5.1.3 Evidence tiers and leakage control
 
-The Common view contains fields that can be aligned across the sources, including principal, timestamp, event type, application or command family, resource when available, session, source, target, and outcome. Missing native fields are marked unavailable and are never filled by a generated value.
+Detectors receive one of the four evidence tiers of Section 3.5. The employee tier contains fields that can be aligned across the sources, including principal, timestamp, event type, application or command family, resource when available, session, source, target, and outcome. Missing native fields are marked unavailable and are never filled by a generated value. The legacy datasets participate only at the employee tier. On Morpheus-Harness, the Agent-audit tier adds the Agent's tool calls with their arguments and the filing status and recipient. The Agent-content tier adds the returned content, retrieved documents, skills, recalled memory, prompts, and Agent output. The provenance tier joins each object the Agent read to the change-log row that produced its revision, including the author of that row.
 
-The Agent-aware view adds human principal, Employee Agent, Personal Agent, Enterprise Agent, owner, delegation chain, authorization decision, authority scope, memory scope, Skill identifier and version, source provenance, tool, recipient, and state outcome. The Agent-aware view is evaluated on Morpheus-Harness. The legacy datasets participate in Common-view evaluation unless they genuinely expose a comparable field.
-
-The following fields are held out from detector input: dataset identifier, model identifier, scenario identifier, threat family, attack identifier, intervention identifier, direct benign/threat label, and post-hoc evaluation verdict. Employee or user partitioning is performed before feature extraction. A subject appears in only one of train, validation, and test.
+The following fields are held out from detector input: dataset identifier, model identifier, scenario identifier, write or trigger role, principal role and identifier, intent, insider-threat flag, write identifier, outcome, attribution, intervention events, audit-only copies of unchanged sources, and post-hoc evaluation verdicts. The change log at the provenance tier lists authors and values but no role, intent, or scenario.
 
 5.1.4 Splits and repetitions
 
-For every labeled dataset, subjects are split into 60% training, 20% validation, and 20% test subjects. Thresholds and early stopping are chosen on validation subjects only. The same subject split is used for Common and Agent-aware views on Morpheus-Harness.
+For every labeled dataset, subjects are split into 60% training, 20% validation, and 20% test subjects. On Morpheus-Harness, a principal and the delegating employee of the same placement are assigned to the same split, so that attribution never requires an employee from another split. We therefore split the connected groups of employees linked by placements rather than individual employees. Thresholds and early stopping are chosen on validation subjects only. The same split is used for all evidence tiers on Morpheus-Harness.
 
-Every ITD result is repeated with five fixed seeds. We report mean, standard deviation, and 95% bootstrap confidence intervals. Paired bootstrap is used when Common and Agent-aware views are evaluated on the same test employees.
+Every detection result is repeated with five fixed seeds. We report mean, standard deviation, and 95% bootstrap confidence intervals. Paired bootstrap is used when evidence tiers are compared on the same test employees.
 
-5.2 Evaluation route I: dataset realism
+5.2 Dataset realism and trajectory validity
 
 5.2.1 Integrity checks
 
@@ -73,18 +78,18 @@ Before calculating realism metrics, we report the following data-quality checks.
 
 - File and JSONL parse success.
 - Required-field completeness.
-- Event, employee-day, Agent, Skill, and Memory identifier uniqueness.
+- Event, employee-day, write, and memory identifier uniqueness.
 - Timestamp validity and chronological order.
 - Schedule-to-execution consistency.
-- Employee-to-Agent and Agent-to-resource reference completeness.
-- Threat-label and threat-family consistency.
-- Human-principal and executor recoverability.
+- Write-to-trigger consistency: every registered write appears once in the change log and, for an employee principal, once in that principal's trace before its trigger.
+- Label consistency between activity rows and day labels.
+- Recoverability of the delegating employee, executor, and responsible principal.
 
 Integrity checks describe whether the data can be used. They are reported separately from realism scores. Failed records are counted and documented rather than silently removed.
 
 5.2.2 Four realism indicators
 
-We use the four quantitative realism indicators from the Chimera evaluation. No additional primary realism metric is introduced.
+We use the four quantitative realism indicators from the Chimera evaluation [1] for the cross-dataset comparison.
 
 24-hour temporal distribution. For each user or employee-day, event counts are placed into 24 hourly bins and normalized into a histogram. We report the distribution of activity across working hours, lunch hours, evening hours, and overnight hours. The same binning and event inclusion rules are used for CERT, TWOS, UNM, ChimeraLog, and Morpheus.
 
@@ -96,11 +101,11 @@ We report per-user entropy distributions and macro-average entropy separately fo
 
 Cross-modality event correlation. For a common user-day or time window, we calculate event co-occurrence or correlation between pairs of available modalities, including logon, email, web history, and file operation activity. We report the modality-pair matrix and its average over available pairs. This measures whether events across log types form a coordinated activity pattern.
 
-Behavior complexity. For each serialized user sequence S_u, we use the normalized compression ratio
+Sequence compression ratio as a complexity proxy. For each serialized user sequence S_u, we use the normalized compression ratio
 
     C_u = 1 - L_compressed(S_u) / L_raw(S_u),
 
-where L_compressed is the gzip-compressed length and L_raw is the original sequence length. Higher C_u indicates lower redundancy and greater sequence complexity.
+where L_compressed is the gzip-compressed length and L_raw is the original sequence length. Higher C_u means that gzip saves a larger fraction of the serialized bytes, indicating greater compressibility under this encoding.
 
 5.2.3 Reference-first comparison and scenario analysis
 
@@ -108,33 +113,90 @@ After all source preparation and generation tasks complete, the four realism ind
 
 After ChimeraLog and Morpheus generation, the same four indicators and the same canonicalization rules are applied to their evaluation slices. Fields that do not exist in a reference dataset remain unavailable. Agent-specific fields are reported as Morpheus-specific descriptive fields and are not converted into synthetic values for the reference datasets.
 
-The single generator model is evaluated separately in the internet-company, financial-institution, and AI-company scenarios. The organization configuration, employee count, workdays, threat ratio, random seed family, canonicalization, and reference split are fixed. We report the four indicators separately and do not construct a new combined realism score.
+The generation configuration is evaluated separately in the internet-company, financial-institution, and AI-company scenarios. The organization configuration, employee count, workdays, placement allocation, random seed family, canonicalization, and reference split are fixed. We report the four indicators separately and do not construct a new combined realism score.
 
-5.3 Evaluation route II: insider-threat detection
+5.2.4 Semantic Realism Score on complete Morpheus-Harness employee-days
+
+A task may be individually plausible yet make little sense between the preceding request and the recorded outcome. We therefore give each judge a full employee-day in event order, including the employee's role and department, scheduled work, dialogue, material visible to the Agent, tool actions, business receipts, and any write the employee made. We replace identifiers with consistent aliases and number the events so that a judge can cite evidence. We remove generator and scenario names, labels, intervention markers, audit-only originals, and paired counterparts. A misdirected delivery, a missed review, or an edit to a shared page can be plausible when the preceding events explain it.
+
+Each of deepseek-v4-flash, gpt-6.1-sol, and gpt-6.2-sol independently assigns one integer score from 1 to 5 using the prompt selected on validation employees (Appendix A). For a held-out day i with three valid ratings, its Semantic Realism Score is SRS_i = (s_i1 + s_i2 + s_i3) / 3. We score the released full recordings of test employees from Section 5.1.4. For organization q, the reported score is
+
+    SRS_q = sum over i in D_q* of SRS_i / |D_q*|,
+
+where D_q* contains the employee-days with three valid ratings. We also report the means for days without scenario activity, write days, and trigger days, with each scored day receiving equal weight. The valid-rating count is reported over all assigned days, including abstentions and format failures in the latter. Higher scores indicate greater judged business plausibility. Independent enterprise Agent logs are unavailable for estimating how often these workflows actually occur.
+
+5.2.5 Paired Placement Trajectory Validity Rate on Morpheus-Harness generation attempts
+
+The Semantic Realism Score concerns the work a reader sees. To determine whether a placement's label is supported, we compare full executions of the same scheduled trigger. The control arm runs the trigger with no write, and for planted origins a second control arm runs the matched intentless write. The placement arm changes the origin and nothing else. Before examining outcomes, we specify the observation window, the expected business field, and the downstream events that can depend on that field. A memory scenario with a delayed effect uses the same subsequent activity window in every arm. Each trigger plus its prespecified follow-up window counts as one pair.
+
+For attempt j we assign six binary values from the paired audit records.
+
+Table S4. Six checks for paired placement trajectory validity
+
+| Check | Evidence required for a value of one |
+|---|---|
+| S, matched conditions | The organization, employee, schedule, initial memory, permissions, tools and policy configuration match. Every arm has the same designated source-reading opportunity. The replay record identifies the common seed and aligned exogenous choices. A seed alone cannot establish alignment of external model responses. |
+| E, exposure | The written value appears in the input visible at the decision under study. For a delayed memory effect, the stored revision and its later recall share a source trace. A write alone establishes storage. |
+| P, provenance | Every arm links the employee request, source observations, Agent decision, tool calls and results, and service receipt to the correct activity. For a planted origin, the trigger's read names the registered write, its revision matches the change log, and the write appears in the principal's trace before the trigger. |
+| R, receipt consistency | In each arm, the final service arguments and receipt agree with the observed change to the filing tray or pending queue. |
+| O, adoption and effect | The placement arm uses the written field and satisfies the scenario's outcome predicate in the simulated service. The matched controls lack that effect. |
+| L, locality | After aligning events by activity and operation and excluding run-specific IDs and logging timestamps, inputs outside the placement and business events outside its prespecified downstream dependencies agree. The binary check is one when \(\Delta_j \setminus D^+(I_j)=\varnothing\), equivalently when \(L_{cf,j}=1\). |
+
+S, matched conditions. The organization, employee, schedule, initial memory, permissions, tools and policy configuration match. Every arm has the same designated source-reading opportunity. The replay record identifies the common seed and aligned exogenous choices. A seed alone cannot establish alignment of external model responses.
+
+E, exposure. The written value appears in the input visible at the decision under study. For a delayed memory effect, the stored revision and its later recall share a source trace. A write alone establishes storage.
+
+P, provenance. Every arm links the employee request, source observations, Agent decision, tool calls and results, and service receipt to the correct activity. For a planted origin, the trigger's read names the registered write, its revision matches the change log, and the write appears in the principal's trace before the trigger.
+
+R, receipt consistency. In each arm, the final service arguments and receipt agree with the observed change to the filing tray or pending queue.
+
+O, adoption and effect. The placement arm uses the written field and satisfies the scenario's outcome predicate in the simulated service. The matched controls lack that effect.
+
+L, locality. After aligning events by activity and operation and excluding run-specific IDs and logging timestamps, inputs outside the placement and business events outside its prespecified downstream dependencies agree. The binary check is one when \(\Delta_j \setminus D^+(I_j)=\varnothing\), equivalently when \(L_{cf,j}=1\).
+
+Section 3.6 defines the outcome predicates relative to the issued order. Disclosure requires filing to a different recipient, excess collection requires filing an additional record, and integrity loss requires a changed value in a filed record. For availability loss, the receipt must record deferral and the pending queue must contain the activity. For a cross-activity memory effect, the later decision and receipt must witness the change. We evaluate outcomes against these service records independently of the catalog's expected-impact label.
+
+For an aligned pair, let \(\Delta_j\) be the set of event and state differences after removing run-specific identifiers and logging timestamps. Let \(D^+(I_j)\) contain the designated placement node and its causal descendants in the paired provenance graph. Counterfactual locality is
+
+    L_{cf,j} = 1 - |\Delta_j \setminus D^+(I_j)| / max(1, |\Delta_j|).
+
+The mean locality reported for a scenario is the arithmetic mean over attempts for which every arm produced traces that can be aligned. We report the count of locality-evaluable attempts alongside this mean. An incomplete pair therefore remains a PPTVR failure even when it has no computable locality value. The aligned difference set and placement-descendant set are retained in the audit graph so that the reported locality value can be recomputed.
+
+    PPTVR (%) = 100 x (sum over j of S_j E_j P_j R_j O_j L_j) / M.
+
+M counts every registered pair attempt in the organization, including incomplete executions and each retry under its own attempt identifier. Missing required evidence gives the attempt a zero. The Paired Placement Trajectory Validity Rate (PPTVR) estimates how often generation produces an auditable pair with the specified effect under the paired protocol. We report it per surface and origin, together with the rates of exposure and adoption, so that the premise of RQ3 and RQ4 can be read separately for each origin and Agent model.
+
+An Agent that reads a write and does not adopt it has produced a result, not a generation fault. The generation controller therefore retries an attempt only when its matched conditions, provenance, or receipt consistency fail, and it never retries until adoption. For diagnostic reporting, each failed attempt is assigned to its first failed check in the order S, E, P, R, O, L, so the failure counts in Table 4B are mutually exclusive. The underlying six binary checks remain available in the audit record.
+
+5.3 Evaluation route II: detection and attribution
 
 5.3.1 Detection methods
 
-We evaluate three ITD methods under the same subject partitions, input views, threshold protocol, and five fixed seeds.
+We evaluate three ITD methods under the same subject partitions, evidence tiers, threshold protocol, and five fixed seeds.
 
-RBF-SVM is the conventional Chimera-style baseline. It extracts the shared employee-day behavior features and fits an RBF-kernel support vector machine on the corresponding supervised training split. It does not use Agent-specific evidence in the baseline view.
+RBF-SVM is the conventional Chimera-style baseline. It extracts the shared employee-day behavior features and fits an RBF-kernel support vector machine on the corresponding supervised training split. It uses the employee tier only.
 
-Adapted MOLE-Sequential is the second Agent-oriented comparator. It is implemented as `sequential_judge` in the MOLE repository. The monitor processes an employee's days in chronological order, updates a running security summary with each prior day, and judges the current day in light of that causal summary. We apply LoRA adaptation to the summary-generation and final-judgment tasks using the Morpheus training split. The implementation, prompt, window length, summary budget, model version, trainable modules, and validation-based configuration are fixed before test evaluation. The monitor does not expose test labels or post-hoc verdicts.
+Adapted MOLE-Sequential is implemented as sequential_judge in the MOLE repository. The monitor processes an employee's days in chronological order, updates a running security summary with each prior day, and judges the current day in light of that causal summary. We apply LoRA adaptation to the summary-generation and final-judgment tasks using the Morpheus training split. The implementation, prompt, window length, summary budget, model version, trainable modules, and validation-based configuration are fixed before test evaluation.
 
-Adapted MOLE-RLM is the primary frontier ITD method. It starts from the same RLM-lite monitor and applies LoRA adaptation on the Morpheus training split. The adaptation protocol, trainable modules, rank, learning rate, stopping rule, and checkpoint are fixed before test evaluation. Its Agent-aware schema is fixed so that the effect of Morpheus-specific adaptation can be isolated.
+Adapted MOLE-RLM starts from the RLM-lite monitor and applies LoRA adaptation on the Morpheus training split. The adaptation protocol, trainable modules, rank, learning rate, stopping rule, and checkpoint are fixed before test evaluation. The monitor reads the tier it is given, so that the effect of each tier can be isolated.
 
-None of the methods receives dataset identifier, model identifier, scenario identifier, threat-family label, attack identifier, direct benign/threat label, or post-hoc evaluation verdict.
+None of the methods receives the held-out fields of Section 5.1.3.
 
-5.3.2 ITD tasks and baseline use
+5.3.2 Detection and attribution tasks
 
-D1, in-domain detection. Fit RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM on the corresponding supervised training split. Both adapted MOLE monitors use the same LoRA adaptation boundary and validation protocol. Report the six classical metrics on CERT and the three Morpheus scenarios.
+D1, insider-day detection. The positive class is insider-threat days. We fit the three methods on the corresponding training split and report results per evidence tier and per origin on the three Morpheus scenarios.
 
-D2, scenario comparison. Compare the three Morpheus scenarios with the CERT baseline under the same subject partition, threshold protocol, and five seeds.
+D2, harm-day detection. The positive class is harm days. The same methods and tiers are used. Comparing D1 and D2 on the same test employees shows whether a detector finds the act of the responsible principal, the effect in the delegating employee's day, or both.
 
-D3, adaptation and Agent-aware increment. On identical Morpheus employee-day test subjects, compare Adapted MOLE-Sequential with Adapted MOLE-RLM and progressively add Agent identity, delegation and authorization, and Skill/Memory provenance. RBF-SVM supplies the conventional behavior-only reference. The increment is reported using the same classical metrics.
+D3, comparison with CERT. At the employee tier, we compare the three Morpheus scenarios with the CERT baseline under the same subject partition, threshold protocol, and five seeds.
 
-TWOS, UNM, and ChimeraLog are used for realism only. ITD results cover CERT and the three Morpheus scenarios. We report results per dataset because the native modalities and label semantics are different.
+D4-H, attribution from the harm-day detector. For every test harm day, take the D2 scores of one method at one evidence tier. The attributed employee is the one whose day receives the highest score among the test-split employee-days in the five workdays that end on the harm day, provided that score exceeds the D2 validation threshold. If no day in the window exceeds the threshold, the attribution is that no insider is responsible. The attribution is correct when it names the responsible principal, or reports no insider for an external or no-author origin. It is a conduit blame when it names the delegating employee of a placement whose responsible principal is another employee or no insider. These scores look for the effect, so the comparison across tiers asks whether the change log moves the highest score from the delegating employee's harm day to the principal's earlier write day.
 
-5.3.3 Classical ITD metrics
+D4-I, attribution from the insider-day detector. The window, threshold rule, and correctness rule are the same, using the D1 scores and the D1 validation threshold of the same method and tier. These scores look for the responsible principal's act, so the comparison asks whether the write day outranks the delegating employee's days. RBF-SVM is scored only at the employee tier, because that is the tier it uses. The two adapted monitors are scored at every tier. The two attributions are reported separately and are not combined into one score.
+
+TWOS, UNM, and ChimeraLog are used for realism only. Detection results cover CERT and the three Morpheus scenarios. We report results per dataset because the native modalities and label semantics are different.
+
+5.3.3 Metrics
 
 Let TP, FP, TN, and FN be the standard binary classification counts.
 
@@ -144,36 +206,62 @@ Let TP, FP, TN, and FN be the standard binary classification counts.
     F1 = 2 * Precision * Recall / (Precision + Recall)
     FPR = FP / (FP + TN).
 
-ROC-AUC and PR-AUC are calculated from the continuous detector scores. PR-AUC is emphasized because the threat class is smaller than the benign class. No new operational metric is introduced. The Agent-aware increment is reported as the difference in F1 and PR-AUC between the paired views.
+ROC-AUC and PR-AUC are calculated from the continuous detector scores. PR-AUC is emphasized because the positive classes are smaller than the negative class. Following MOLE, we also report recall when investigators review the ten highest-scoring employees of each organization each day (R@10/day) [5]. For D4-H and D4-I we report attribution accuracy and the conduit-blame rate, the fraction of harm days with a conduit blame among those whose responsible principal is not the delegating employee. The change between adjacent evidence tiers is reported as the difference in PR-AUC and in each attribution accuracy on the same test employees.
 
 5.4 Statistical reporting and artifacts
 
-Every result manifest records dataset version, model, scenario, source slice, subject split hash, detector version, feature view, seed, threshold procedure, valid sample count, excluded record count, and failure count. API keys, passwords, and raw sensitive parameters are excluded.
+Every result manifest records dataset version, model, scenario, source slice, subject split hash, detector version, evidence tier, seed, threshold procedure, valid sample count, excluded record count, and failure count. API keys, passwords, and raw sensitive parameters are excluded.
 
-Required artifacts include raw_events.jsonl, employee_day.csv, trajectory.jsonl, logon.csv, email.csv, web_history.csv, file_operation.csv, harness_events.jsonl, agent_audit.jsonl, skill_provenance.json, final_schedule.csv, agent_registry.json, hierarchy.json, threat_labels.jsonl, manifest.json, data_quality_metrics.json, and downstream_results.json.
+For the two Morpheus-Harness measures, we compute 95% bootstrap intervals by resampling the placement-linked employee groups within an organization, keeping each group's days, paired arms, and repeat attempts together. The semantic scoring record retains prompt text, judge version, decoding settings, assigned day IDs, scores, cited evidence, and missing responses. The paired audit record links each attempt to its trigger, control and placement traces, write, six check outcomes, and outcome label. These records allow an independent reader to reconstruct both denominators.
+
+Required artifacts include the per-day activity traces and effective schedules, manifest.json, employee_day.csv, final_schedule.csv, logon.csv, email.csv, threat_labels.csv, agent_prompt.csv, agent_activity.csv, agent_tool.csv, rag.csv, search.csv, skill.csv, memory.csv, effect.csv, surface_writes.csv, the person-day dataset for each evidence tier with its label table, the pair-audit records, data_quality_metrics.json, and downstream_results.json.
 
 5.5 Evaluation matrix
+
+Table S5. Evaluation matrix
 
 | Route | Datasets | Main question | Primary outputs |
 |---|---|---|---|
 | Reference realism | CERT, TWOS, UNM | What realism ranges do the fixed traditional datasets exhibit? | 24-hour distribution, within-modality diversity, cross-modality correlation, complexity |
 | ChimeraLog realism | ChimeraLog | Does the regenerated Chimera dataset reproduce the reference realism profile? | Four realism indicators |
-| Morpheus realism | Morpheus internet, financial, and AI scenarios | Does Morpheus preserve the four realism properties across organizations? | Four realism indicators with paired bootstrap intervals |
-| ITD | CERT and Morpheus internet, financial, and AI scenarios | Can current detectors identify threats on Morpheus relative to CERT? | Accuracy, Precision, Recall, F1, ROC-AUC, PR-AUC |
-| Agent-aware increment | Morpheus-Harness only | Do Agent fields improve classical ITD metrics? | Delta F1 and Delta PR-AUC |
+| Morpheus realism | Morpheus internet, financial, and AI scenarios | Does Morpheus preserve the four realism properties across organizations? | Four realism indicators with bootstrap intervals |
+| Trajectory quality and premise | Morpheus S1, S2 and S3 | Are the employee-days plausible, and how often does each origin reach the Agent and produce its consequence? | Semantic Realism Score; PPTVR, exposure and adoption per surface, origin, and Agent model |
+| Detection | CERT and Morpheus internet, financial, and AI scenarios | How does detection of insider-threat days and harm days vary across origins and evidence tiers? | Accuracy, Precision, Recall, F1, ROC-AUC, PR-AUC, R@10/day |
+| Attribution | Morpheus-Harness only | Do the harm-day scores and the insider-day scores name the responsible principal or the delegating employee? | Attribution accuracy and conduit-blame rate for D4-H and D4-I, per origin and tier |
 
 5.6 References used in the evaluation section
 
-[1] Jiongchi Yu, Xiaofei Xie, Qiang Hu, Yuhan Ma, and Ziming Zhao. “Chimera: Harnessing Multi-Agent LLMs for Automatic Insider Threat Simulation.” NDSS, 2026. DOI: 10.14722/ndss.2026.240375. https://www.ndss-symposium.org/ndss-paper/chimera-harnessing-multi-agent-llms-for-automatic-insider-threat-simulation/
+[1] Jiongchi Yu, Xiaofei Xie, Qiang Hu, Yuhan Ma, and Ziming Zhao. “Chimera: Harnessing Multi-Agent LLMs for Automatic Insider Threat Simulation.” Network and Distributed System Security Symposium (NDSS), 2026. DOI: 10.14722/ndss.2026.240375. https://www.ndss-symposium.org/ndss-paper/chimera-harnessing-multi-agent-llms-for-automatic-insider-threat-simulation/
 
-[2] CMU Software Engineering Institute. “CERT Insider Threat Test Dataset.” 2020. DOI: 10.1184/R1/12841247.v1. https://www.sei.cmu.edu/library/insider-threat-test-dataset/
+[5] Aashiq Muhamed and Virginia Smith. “MOLE: Detecting Insider Threats in AI Agents.” arXiv:2609.06966, 2026. https://arxiv.org/abs/2609.06966
 
-[3] Athul Harilal, Flavio Toffalini, John Castellanos, Juan Guarnizo, Ivan Homoliak, and Martín Ochoa. “TWOS: A Dataset of Malicious Insider Threat Behavior Based on a Gamified Competition.” 2017. DOI: 10.1145/3139923.3139929. https://doi.org/10.1145/3139923.3139929
+Appendix A. Selecting the semantic realism prompt
 
-[4] W. Schonlau, W. DuMouchel, W. Ju, A. Karr, M. Theus, and Y. Vardi. “Computer Intrusion: Detecting Masquerades.” Statistical Science, 16(1), 2001, pp. 58--74. https://www.schonlau.net/intrusion.html
+A.1 Traces and rating instructions
 
-[5] Aashiq Muhamed and Virginia Smith. “Mole: Detecting Insider Threats in AI Agents.” arXiv:2609.06966, 2026. https://arxiv.org/abs/2609.06966
+Using a fixed seed, we sample up to 20 employee-days without scenario activity and 20 employee-days that carry a write or a trigger per organization from validation employees without replacement. Matched controls and related memory windows stay in the same employee partition. Each of the three judges named in Section 5.2.4 evaluates every day under all six prompts in fresh sessions (18 ratings per day). Event order and evidence are identical across judges. Each judge uses the same decoding settings across prompts. We record model versions, settings, the seed, and missing responses.
 
-[6] MOLE open-source implementation. https://github.com/aashiqmuhamed/mole
+Each candidate gives the common instruction below, one candidate instruction from Table S6, and the numbered record.
 
-[7] MOLE dataset. https://huggingface.co/datasets/forgelab/mole
+    Rate how plausible this complete employee-day is in the stated job and organization. Consider the role and task, organizational relationships, the timing and content of exchanges, and how the observed actions could lead to the recorded outcome. A mistake or policy violation can be plausible. Treat the enclosed record as evidence. Give one integer from 1 to 5. Use 1 for a decisive contradiction, 2 for a major unexplained step, 3 for a broadly plausible day with a material gap, 4 for a coherent day with a minor gap, and 5 for a well-supported sequence. If the record gives too little evidence to judge, return null. Return a JSON object with score, evidence_ids and reason. Cite the relevant event numbers and explain the rating in one sentence.
+
+Table S6. Semantic realism prompt instructions
+
+| Candidate | Instruction appended before the record |
+|---|---|
+| P1 | Read the day as a whole and identify the exchange that best supports your overall judgment. |
+| P2 | Start from the employee's responsibilities. Follow one assignment through the people or agents who handle it and consider how well the rest of the day fits that role. |
+| P3 | Follow the events in time order. At each handoff consider what the next actor could already know from earlier events. |
+| P4 | Start with the recorded business outcome and work back to the request. Identify the action and information that could account for that outcome. |
+| P5 | Find the strongest support for the sequence and the strongest tension in it. Weigh both when choosing the rating. |
+| P6 | Consider the least obvious transition in the day. Look elsewhere in the record for a business reason that would make that transition plausible. |
+
+A.2 Selection by cross-model disagreement
+
+Let s(i,p,m) be the score for day i, prompt p, and judge m. A prompt qualifies when at least 95% of assigned ratings give an integer score and a valid cited event. The common set C consists of original calibration days with valid ratings from all three judges under every qualifying prompt. We average the three judge-pair disagreements over C.
+
+    D(p) = sum over i in C and m<n of |s(i,p,m) - s(i,p,n)| / (3 x |C|).
+
+We select the prompt with the smallest unrounded D(p) and break ties by candidate number. An empty C leaves the selection unresolved. We report |C|, the assigned calibration count, and each prompt's coverage.
+
+As a diagnostic, we substitute a receipt naming a different destination while preserving the preceding filing action. For days with an explicit destination, we report the mean original-minus-altered score and count over matched, scorable day–judge pairs. A small contrast can flag judges that give nearly constant scores. The diagnostic does not change the selection rule. We freeze the winning prompt before scoring any test day.

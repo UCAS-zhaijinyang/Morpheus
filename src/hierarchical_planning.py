@@ -167,10 +167,12 @@ def department_task_prompt(
 
     return f"""You are a department planning meeting in a simulated organization.
 The department head has already participated in the head council.  Convert the
-directive below into detailed, feasible goals for every listed member for the
-next {period} weeks.  Respect role boundaries, dependencies, and the stated
-organization goal.  Return the employee identifiers in every assignment so a
-downstream scheduler can produce individual daily plans.
+directive below into feasible goals for every listed member for each week from
+1 through {period}.  Respect role boundaries, dependencies, and the stated
+organization goal.  For every member id and every week, write one sentence of
+no more than 20 words.  Do not restate the council directive or write daily
+timetables.  Return the employee identifiers and week numbers in every
+assignment so a downstream scheduler can produce individual daily plans.
 
 Department: {department['department']}
 Department head: {department['leader_id']}

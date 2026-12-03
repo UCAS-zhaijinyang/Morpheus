@@ -1,124 +1,73 @@
-6 DISCUSSION
+7 DISCUSSION
 
-6.1 Research significance
+7.1 Significance of the experiments
 
-Morpheus-Harness extends enterprise insider-threat simulation from account-level events to an auditable execution chain. The relevant chain is `source → human principal → delegated agent/runtime → tool/API → resource or recipient → persistent memory`. A single operation can therefore involve an external document or message, an employee, a planner, a tool agent, a delegated token, and a state-changing service. OAuth token exchange and attribute-based access control provide established ways to distinguish the subject from the acting party and to evaluate authorization using subject, object, operation, environment, and policy [4,7]. Morpheus-Harness brings these distinctions into generated enterprise trajectories and adds organizational purpose and dependency to the audit unit [6].
+An employee-day can tell us more than whether an account behaved unusually. When an employee delegates a handover, the schedule identifies the assigned work, the Agent's trace records what it read and submitted, and the service records what it filed in the recipient's tray. When the routing page the Agent read was edited the day before, the change log identifies who edited it. Morpheus-Harness brings the organizational context of schedule-based simulation [14] together with the use of service state to verify outcomes [18], and it adds the variable that both leave fixed: who supplied the influence that the Agent acted on. Researchers can therefore hold a consequence constant, vary its origin, and ask whether a detector finds the act, the effect, or neither, and whether it blames the right person. Synthetic employee records make it possible to examine that question without collecting the correspondence of an actual workforce.
 
-The current implementation makes this chain observable through hierarchical planning, the human-planner to tool-agent handoff, agent registry fields, `harness_events.jsonl`, `agent_audit.jsonl`, `behavior_policy.csv`, per-member skills, and event-level trajectory records. The scale runner also demonstrates a bounded execution path for 100 employees over 13 weeks, producing 26,000 scheduled events and 100 employee batches with zero failed batches in the stub regression. This is evidence of a reproducible engineering path and artifact boundary. The reduction from 13,000 potential complex-event entries to 100 employee batches is a reduction in model-entry granularity. It is not a measured 130-fold reduction in live-model time, token use, or monetary cost.
+The answer is informative in either direction. If detection and attribution do not change with the origin, a monitor that scores the executing account, as MOLE does, is sufficient for delegated work. If they do change, account-centered datasets place part of this risk on the wrong employee or miss it in the logs they contain. The evidence tiers locate the difference: comparing the employee tier with the provenance tier on the same test employees shows which records an enterprise has to keep before attribution becomes possible.
 
-The main methodological significance is the separation between trajectory validity and detector utility. A detector that performs well on generated data demonstrates that the data supports that detector and task. It does not establish that the generated behavior reproduces real employees. Direct evaluation must separately measure distributional and conditional behavior, organizational and temporal consistency, provenance completeness, intervention locality, executable state changes, and downstream detection utility [17,20]. The current system remains a controlled simulator. Its scenarios are selected by `src/harness_runner.py` from `threat_scenarios/`, some traces retain `Attack`, `attack_marked`, or `(Attack)` indicators, the router is keyword-based, and horizon batching does not reproduce every live cross-employee interaction. These boundaries prevent claims about real-world attack frequency or the proposition that enterprise Agents necessarily increase risk.
+The work-card experiment establishes a basis for interpreting those comparisons. For a fixed activity and note type, starting with empty filing trays and an empty pending queue, the service receipt and resulting state agreed with an independent specification for all 48 legal input combinations. Twelve combinations filed a note and 36 deferred it. Consider a handover filed as reviewed because a maintainer changed the card's recorded status. The receipt settles how the handover was filed, the change log settles who changed the status, and the matched intentless write shows the same edit without the changed value. This distinction gives researchers a way to assess the evidence for a label independently of whether a detector can predict it.
 
-6.2 Future work
+7.2 Limitations and future work
 
-The first priority is to move from schedule-level attack injection to interaction-level endogenous threats. The benchmark should generate four matched conditions from the same organization state: ordinary employee behavior, benign human-agent work, an agent-mediated threat, and a traditional account-level threat. A single `do()` intervention should change only one source, delegation scope, memory item, inter-agent message, or intent. The employee and Agent should decide whether to ask, wait, delegate, retry, or proceed, and the threat should be allowed to fail. Evaluation should distinguish preconfigured activity, refused request, blocked attempt, partial disclosure, and verified state change. Metrics should include attack success, affected-resource state, detection delay, false refusal, provenance completeness, attribution ambiguity, persistence, and causal locality. This design follows dynamic tool-use evaluation and indirect prompt-injection research [10,11,23,24,28].
+The planned evaluation covers 15,000 employee-days across an internet company, a financial institution, and an AI company. Several properties of this release bound what it can show.
 
-The second priority is to unify the Harness. An append-only event bus and shared state store should carry organization-state versions, parent events, principal and runtime identities, delegation chains, source objects, plan steps, policy decisions, tool results, memory writes, and recipients. A constraint and provenance verifier should check authorization before each tool call, validate postconditions after execution, and support checkpointing, branching, deterministic replay, rollback, and state diffs [27]. This is needed because the current outputs can disagree. In one run, a tool log reported that evidence was unavailable while a daily summary said that the evidence had been reviewed and archived. The implementation can also append `task_completed` after a failed Harness answer. A lifecycle event or natural-language summary should not be treated as proof of a business outcome.
+A planted write is read only by its selected trigger, which keeps each paired comparison local. In an actual knowledge base an edited page reaches every Agent that retrieves it. Letting one write propagate to later readers would show how a single principal's act spreads across employees and how many conduit days one write creates.
 
-The third priority is to replace the keyword router and lightweight skill store with security-aware control. A calibrated risk-complexity gate should estimate complexity, risk, uncertainty, expected cost, and false-refusal cost, then choose deterministic execution, plan-execute, human review, or abstention. `legacy workflow memory` should become a provenance-constrained skill automaton with activation and preconditions, typed tool edges, postconditions, permission and recipient scope, source trajectory, version, expiry, validation, revocation, and contamination state. Experiments should vary isolated, department-shared, organization-shared, and contaminated memory while holding tasks and tool permissions fixed. The resulting measures should include contamination rate, propagation depth, recovery time, unauthorized calls, and post-revocation utility [21,25,26].
+The change log currently contains the writes of placements and their matched controls. Insider writes are balanced by intentless writes of the same kind by principals in the same role, so the existence of an edit does not reveal the label, but ordinary edits of shared surfaces at their natural rate are absent. Adding background edits generated from the organization's own work would make the provenance tier harder in the way an enterprise change log is hard.
 
-The final priority is external validity. Future experiments should compare event-level and horizon-batch execution on the same world state, transfer across organizations, models, tools, and held-out time periods, and calibrate timing and communication graphs against CERT, LANL, and Enron records [2,29,30]. They should also measure membership inference, reconstruction, identity leakage, model drift, provider failure, p50 and p95 latency, token cost, and retry recovery. Synthetic identities, offline tools, and explicit threat budgets should remain the default for released artifacts.
+This release studies human principals. Threats that originate in the Agent itself, such as a private objective in its configuration or a goal conflict that arises from what it reads, are outside its scope, and so is the configuration surface through which an operator sets an Agent's standing instructions. Adding them would allow the same comparison between a human principal and the Agent as the origin of an influence.
 
-6.3 Implications for current enterprise development
+A second direction is to follow work across departments. Today, receipt memory carries over between an employee's activities, while each activity starts with fresh filing trays and a fresh pending queue. A persistent project queue shared by two departments would allow one employee to initiate a handover and another to act on it after an approval changes. Matched runs could then reveal both a transfer completed after approval expired and legitimate work delayed by an unnecessary refusal. The fixed placement quotas in the three organizations leave the frequency of comparable incidents in practice an open question.
 
-For IAM, enterprise Agents should be governed as identifiable and delegated principals. A production record should include Agent identity, owner or sponsor, lifecycle state, runtime identity, token scope, resource scope, human principal, delegation chain, purpose, and expiry. The practical control is purpose-bound least privilege with short-lived delegation and explicit recipient restrictions. Microsoft Entra Agent ID and OAuth token exchange show how the subject and acting Agent can be represented separately [7,13]. Zero Trust and ABAC provide the policy basis for checking the current user, Agent, asset, resource, operation, and workflow context [4,5].
+7.3 Practical implications for enterprises
 
-For SOC and UEBA, the unit of analysis should become a source-to-state chain rather than a user-account pair. Investigators need source, retrieval object, prompt or message, human principal, Agent and runtime, skill version, tool call, recipient, policy decision, and resulting state. User-resource context already improves insider-threat detection [15], while monitoring AI-operated accounts shows that stateful effects and limited daily review budgets change operational recall [18]. Alert ranking should therefore combine impact, uncertainty, provenance completeness, attribution ambiguity, and review cost. A model explanation can support triage, but service state and policy evidence should confirm impact.
+For enterprises introducing shared Agents, attribution determines the response. A request outside its approved scope calls for action concerning the employee who made it. An edit to a shared document, service record, or procedure calls for action concerning its author and for correction of the content, which other Agents may already have read. A misattributed recall or an incorrect derived summary calls for repair of the memory and of the records that depended on it. An investigation can separate these cases only if the enterprise keeps, for every surface an Agent reads, who changed which object and when, together with the revision the Agent actually received. Linking the employee who requested the work to the Agent that acted on the employee's behalf gives the departments involved a common record [7].
 
-For DLP and data governance, the controlled boundary must include model inputs, retrieval results, prompts, generated outputs, recipients, external endpoints, inter-Agent messages, and skill registries. NIST and OWASP identify data privacy, human-AI configuration, identity and privilege abuse, tool misuse, memory or context poisoning, and insecure inter-Agent communication as connected governance concerns [8,9]. A sensitive read can be permitted while an external transformation or cross-department summary is denied because the purpose or recipient is outside the current authorization. Audit records should preserve both the policy decision and the data-flow edge.
+For a security operations team, the distinction between a service receipt and the sources that shaped it changes the scope of an investigation. In the handover example, the team can use the receipt to establish which version was filed in the recipient's tray. It can then follow the revision the Agent read back to its author and inspect the receipts of other tasks that read the same revision. That evidence tells the team whether correcting the source is sufficient or whether a later report also needs correction and its recipient needs to be notified.
 
-For procurement and deployment, vendor Agents should first run in an offline or synthetic-identity sandbox with tool and resource allowlists. Tests should include benign tasks, indirect injection, delayed approvals, contaminated skills, cross-Agent messages, rollback, and kill-switch behavior. Production rollout should require tenant isolation, short-lived credentials, high-impact approval, rate limits, and evidence retention. The business trade-off is a risk-cost frontier containing token cost, p95 latency, task success, false refusal, review effort, and expected damage. Low-risk simulation can use the faster batch path, while high-risk actions require event-level evidence that can reconstruct authority, source, and state impact.
+The same distinction matters when a business decides how much authority to delegate. Whether a report may be sent to a particular recipient depends on the purpose of the work and the delegation in force at delivery [4,6]. A service can check that decision at delivery and record the approval alongside the recipient on its receipt. Before expanding an Agent from drafting reports to delivering them, a pilot can exercise ordinary handoffs alongside cases in which a shared source has been edited. The business owner can measure how often authorized work finishes on time, while the security team checks whether out-of-scope deliveries are stopped and whether each stopped delivery can be traced to the edit that caused it.
 
 ================ 中文翻译 =================
 
-6 讨论
+7 讨论
 
-6.1 研究意义
+7.1 实验的积极意义
 
-Morpheus-Harness 将企业内部威胁模拟从账号级事件扩展为可审计的执行链。相关链路可以表示为 `来源 → 人类主体 → 委托的 Agent/运行时 → 工具/API → 资源或接收者 → 持久化记忆`。一次操作可能同时涉及外部文档或消息、员工、规划器、工具 Agent、委托令牌和改变状态的服务。OAuth 令牌交换和基于属性的访问控制已经提供了区分令牌主体与实际行动方、并根据主体、对象、操作、环境和策略判断授权的机制 [4,7]。Morpheus-Harness 将这些区分带入生成的企业轨迹，并把组织目的和依赖关系加入审计单元 [6]。
+从一个员工日的记录中，研究者可以追问的不只是某个账号是否表现异常。员工委托完成一次交接时，日程说明分配了什么工作，Agent 轨迹记录它读了什么、提交了什么，服务则记录哪份材料进入了接收方的收件盘。如果 Agent 读到的路由页面是前一天被编辑的，变更日志会标明是谁改的。Morpheus-Harness 把基于日程的组织模拟 [14] 与用服务状态核验结果的做法 [18] 放在一起，并加入两者都固定不变的那个变量：Agent 所依据的影响是谁提供的。研究者因此可以固定一种后果、改变它的来源，再问检测器找到的是行为、效果，还是两者都没有，以及它是否归到了正确的人。借助合成员工记录，可以在不收集真实员工通信的情况下研究这个问题。
 
-当前实现通过层级规划、human-planner 到 tool-agent 的交接、Agent 注册表字段、`harness_events.jsonl`、`agent_audit.jsonl`、`behavior_policy.csv`、按成员保存的技能文件和事件级轨迹记录，使这条链路可被观察。规模化运行器还展示了一个有界执行路径。在 stub 回归中，100 名员工运行 13 周会产生 26,000 个计划事件和 100 个员工批次，失败批次为零。这说明系统具有可复现的工程路径和产物边界。13,000 个潜在复杂事件入口减少到 100 个员工批次，表示模型入口粒度降低，并不意味着真实模型时间、token 使用量或货币成本降低了 130 倍。
+两种方向的答案都有意义。如果检测和归因不随来源变化，那么像 MOLE 那样给执行账号打分的监测器就足以覆盖委托工作。如果会变化，以账号为中心的数据集就会把一部分风险记到错误的员工身上，或者在它所包含的日志里漏掉这部分风险。证据层标出这个差别：在同一批测试员工上比较员工层和溯源层，可以看出企业要保留哪些记录，归因才成为可能。
 
-方法论上的主要意义在于区分轨迹有效性与检测器效用。检测器在生成数据上表现良好，只能说明这些数据支持该检测器和任务，不能证明生成行为复现了真实员工。直接评测还必须分别衡量分布和条件行为、组织和时间一致性、来源完整性、干预局部性、可执行状态变化以及下游检测效用 [17,20]。当前系统仍然是受控模拟器。攻击由 `src/harness_runner.py` 从 `threat_scenarios/` 选择，部分轨迹保留 `Attack`、`attack_marked` 或 `(Attack)` 标记，路由器基于关键词，长周期批处理也不能复现所有实时的跨员工交互。因此，当前证据不足以支持真实世界攻击发生率的结论，也不足以支持企业 Agent 必然增加风险的判断。
+工作卡实验为解释这些比较提供了依据。在活动和归档单类型固定、收件盘和待处理队列初始均为空的条件下，全部 48 种合法输入组合的回执与最终状态都符合独立规格，其中 12 种导致归档，36 种导致暂缓处理。例如，一份交接被记为已审核，是因为维护者改了这张卡所记录的状态。回执确定交接如何被归档，变更日志确定是谁改了状态，意图为空的匹配写入则给出同一种编辑、但不改变字段值。这样，即使暂时不知道检测器能否预测该标签，研究者也可以独立核验标签所依据的证据。
 
-6.2 未来工作
+7.2 局限与未来工作
 
-第一项工作是将日程级攻击注入转变为交互级内生威胁。基准应从同一组织状态生成四种匹配条件：普通员工行为、良性 human-agent 工作、Agent 介导的威胁和传统账号级威胁。单个 `do()` 干预只能改变来源、委托范围、记忆条目、Agent 间消息或意图中的一个变量。员工和 Agent 应自行决定是否询问、等待、委托、重试或继续执行，同时允许威胁失败。评测需要区分预配置活动、被拒绝请求、被阻止尝试、部分泄露和已验证的状态变化。指标应包括攻击成功率、受影响资源状态、检测延迟、错误拒绝、来源完整性、归因歧义、持久性和因果局部性。这一设计借鉴动态工具使用评测和间接提示注入研究 [10,11,23,24,28]。
+计划中的评测覆盖互联网企业、金融机构和人工智能企业，合计 15,000 个员工日。本次发布的若干性质限定了它能够说明的范围。
 
-第二项工作是统一 Harness。追加写入的事件总线和共享状态存储应携带组织状态版本、父事件、主体与运行时身份、委托链、来源对象、计划步骤、策略决策、工具结果、记忆写入和接收者。约束与来源验证器应在每次工具调用前检查授权，在执行后验证后置条件，并支持检查点、分支、确定性回放、回滚和状态差异分析 [27]。这是必要的，因为当前产物可能互相矛盾。一次运行中，工具日志报告证据不可用，而日摘要却称证据已经审核并归档。当前实现还可能在 Harness 返回失败答案后追加 `task_completed`。生命周期事件或自然语言摘要都不应被视为业务结果已经完成的证明。
+一次植入的写入只被它选定的触发活动读取，从而使每组配对比较保持局部。在真实知识库中，被编辑的页面会到达每一个检索到它的 Agent。若允许一次写入传播给后续读者，就可以看到一名主体的行为如何扩散到多名员工，以及一次写入会造成多少个传递日。
 
-第三项工作是将关键词路由器和轻量技能存储升级为面向安全的控制机制。经过校准的风险—复杂度门控应估计复杂度、风险、不确定性、预期成本和错误拒绝成本，再选择确定性执行、规划—执行、人工复核或 abstention。`legacy workflow memory` 应升级为受来源约束的技能自动机，加入激活条件和前置条件、带类型的工具边、后置条件、权限与接收者范围、来源轨迹、版本、有效期、验证、撤销和污染状态。实验应在固定任务和工具权限的条件下，比较员工隔离、部门共享、全组织共享和污染记忆。指标包括污染率、传播深度、恢复时间、未授权调用次数和撤销后的任务效用 [21,25,26]。
+变更日志目前只包含放置及其匹配对照的写入。内部人员的写入由同一角色的主体写入已签发原值来平衡，因此一次编辑的存在本身并不暴露标签，但共享交互面上按自然频率发生的日常编辑并不在其中。若按组织自身的工作生成背景编辑，溯源层就会变得和企业变更日志一样难。
 
-第四项工作是验证外部有效性。未来实验应在同一个世界状态上比较事件级执行和长周期批处理，在不同组织、模型、工具和留出时间段之间进行迁移，并使用 CERT、LANL 和 Enron 记录校准时间与通信图 [2,29,30]。还应评测成员推断、重构攻击、身份泄露、模型漂移、供应商故障、p50 与 p95 延迟、token 成本和重试恢复。发布的产物应继续默认使用合成身份、离线工具和明确的威胁预算。
+本次发布研究的是人类主体。源自 Agent 自身的威胁，例如配置中的私有目标，或因它所读内容而产生的目标冲突，不在范围内；操作者用来设定 Agent 长期指令的配置面也不在范围内。把它们加进来之后，就可以用同一种比较，把人类主体和 Agent 本身作为影响的来源对照。
 
-6.3 对当前企业发展的影响
+另一个方向是跟踪工作如何跨部门继续。当前，回执记忆可以跨同一员工的多项活动保留，而每项活动的收件盘和待处理队列都从空状态开始。若两个部门共用持久化的项目队列，一名员工可以发起交接，另一名员工则可能在审批状态变化后接手。配对运行既可以识别授权到期后仍完成的传递，也可以衡量不必要的拒绝给正常工作带来的延误。三个组织都预设了放置配额，同类事件在实际中的发生频率仍是开放问题。
 
-在 IAM 方面，企业 Agent 应被作为可识别、可委托的主体进行治理。生产记录应包括 Agent 身份、所有者或发起人、生命周期状态、运行时身份、token 范围、资源范围、人类主体、委托链、目的和有效期。实际控制应采用绑定目的的最小权限、短期委托和明确的接收者限制。Microsoft Entra Agent ID 与 OAuth 令牌交换展示了如何分别表示令牌主体和实际行动的 Agent [7,13]。零信任和基于属性的访问控制则为检查当前用户、Agent、资产、资源、操作和工作流上下文提供策略基础 [4,5]。
+7.3 对当前企业发展的现实意义
 
-在 SOC 和 UEBA 方面，分析单元应从用户—账号对扩展为来源到状态的完整链路。调查员需要看到来源、检索对象、prompt 或消息、人类主体、Agent 与运行时、技能版本、工具调用、接收者、策略决策和最终状态。用户与资源上下文已经能够改善内部威胁检测 [15]，对 AI 操作账号的监测也表明，有状态影响和有限的每日复核预算会改变实际召回能力 [18]。因此，告警排序应综合影响程度、不确定性、来源完整性、归因歧义和复核成本。模型解释可以辅助分诊，但影响确认应依靠服务状态和策略证据。
+企业引入共享 Agent 时，归因决定后续处置。超出批准范围的请求，针对的是发出请求的员工。对共享文档、服务记录或规程的编辑，针对的是它的作者，并且要改正这些内容，因为其他 Agent 可能已经读过。错误归属的回忆或不正确的派生摘要，需要修复记忆以及依赖它的记录。调查只有在企业为 Agent 读取的每个交互面保留谁在何时改了哪个对象、以及 Agent 实际收到的版本时，才能把这些情形分开。把提出工作请求的员工与代其行动的 Agent 关联起来，相关部门就有一份共同记录 [7]。
 
-在 DLP 和数据治理方面，受控边界必须覆盖模型输入、检索结果、prompt、生成输出、接收者、外部端点、Agent 间消息和技能注册表。NIST 与 OWASP 将数据隐私、人机配置、身份与权限滥用、工具误用、记忆或上下文污染以及不安全的 Agent 间通信视为相互关联的治理问题 [8,9]。读取敏感数据可以被允许，但由于目的或接收者超出当前授权，将其发送给外部模型或生成跨部门摘要可以被拒绝。审计记录应同时保存策略决策和数据流边。
+对安全运营团队而言，区分服务回执和塑造这次提交的来源，会改变调查范围。在交接例子中，团队可以用回执确定哪个版本进入了接收方的收件盘，再沿 Agent 读到的版本回到它的作者，并检查读取了同一版本的其他任务的回执。这些证据说明，是改正来源就已足够，还是后续报告也需要改正并通知其接收方。
 
-在采购与部署方面，供应商 Agent 应首先在离线或合成身份沙箱中运行，并使用工具和资源白名单。测试应包含良性任务、间接注入、延迟审批、污染技能、跨 Agent 消息、回滚和 kill switch 行为。生产上线应要求租户隔离、短期凭据、高影响操作审批、速率限制和证据留存。企业需要优化的是风险—成本前沿，其中包括 token 成本、p95 延迟、任务成功率、错误拒绝、复核成本和预期损失。低风险模拟可以采用更快的批处理路径，而高风险动作需要事件级证据，以重建权限、来源和状态影响。
-
+企业决定委托多少权限时，同样的区分也有用。一份报告能否发给某个接收方，取决于工作目的和交付时有效的委托 [4,6]。服务可以在交付时检查这一决定，并在回执中把审批和接收方记在一起。在把 Agent 从起草报告扩展到交付报告之前，试点可以同时运行正常交接和共享来源已被编辑的情形。业务负责人可以衡量获准工作按时完成的比例，安全团队则检查越界交付是否被阻止，以及每一次被阻止的交付能否追溯到造成它的那次编辑。
 
 REFERENCES FOR THE DISCUSSION
 
-[1] Cybersecurity and Infrastructure Security Agency. “Insider Threat Mitigation.” CISA, accessed November 21, 2026. https://www.cisa.gov/topics/physical-security/insider-threat-mitigation
-
-[2] Brian Lindauer. “Insider Threat Test Dataset (v1).” Carnegie Mellon University, 2020. DOI: 10.1184/R1/12841247.v1. https://doi.org/10.1184/R1/12841247.v1
-
-[3] MITRE. “Valid Accounts (T1078).” MITRE ATT&CK. https://attack.mitre.org/techniques/T1078/
-
 [4] Vincent C. Hu, David Ferraiolo, Rick Kuhn, Adam Schnitzer, Kenneth Sandlin, Robert Miller, and Karen Scarfone. “Guide to Attribute Based Access Control (ABAC) Definition and Considerations.” NIST Special Publication 800-162, 2019. DOI: 10.6028/NIST.SP.800-162. https://csrc.nist.gov/pubs/sp/800/162/upd2/final
-
-[5] Scott Rose, Oliver Borchert, Stu Mitchell, and Sean Connelly. “Zero Trust Architecture.” NIST Special Publication 800-207, 2020. DOI: 10.6028/NIST.SP.800-207. https://csrc.nist.gov/pubs/sp/800/207/final
 
 [6] Michael Carl Tschantz, Anupam Datta, and Jeannette M. Wing. “Formalizing and Enforcing Purpose Restrictions in Privacy Policies.” 2012 IEEE Symposium on Security and Privacy, pp. 176–190, 2012. DOI: 10.1109/SP.2012.21. https://doi.org/10.1109/SP.2012.21
 
 [7] M. Jones, A. Nadalin, B. Campbell, J. Bradley, and C. Mortimore. “OAuth 2.0 Token Exchange.” RFC 8693, IETF, January 2020. https://www.rfc-editor.org/rfc/rfc8693.html
 
-[8] Chloe Autio, Reva Schwartz, Jesse Dunietz, Shomik Jain, Martin Stanley, Elham Tabassi, Patrick Hall, and Kamie Roberts. “Artificial Intelligence Risk Management Framework: Generative Artificial Intelligence Profile.” NIST AI 600-1, 2024. DOI: 10.6028/NIST.AI.600-1. https://doi.org/10.6028/NIST.AI.600-1
-
-[9] OWASP GenAI Security Project. “OWASP Top 10 for Agentic Applications 2026.” 2026. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
-
-[10] Kai Greshake, Sahar Abdelnabi, Shailesh Mishra, Christoph Endres, Thorsten Holz, and Mario Fritz. “Not What You’ve Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection.” arXiv:2302.12173, 2023. https://arxiv.org/abs/2302.12173
-
-[11] Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, and Florian Tramèr. “AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents.” Advances in Neural Information Processing Systems 37, pp. 82895–82920, 2024. DOI: 10.52202/079017-2636. https://proceedings.neurips.cc/paper_files/paper/2024/hash/97091a5177d8dc64b1da8bf3e1f6fb54-Abstract-Datasets_and_Benchmarks_Track.html
-
-[12] Pavan Reddy and Aditya Sanjay Gujral. “EchoLeak: The First Real-World Zero-Click Prompt Injection Exploit in a Production LLM System.” arXiv:2509.10540, 2025. https://arxiv.org/abs/2509.10540. Related vulnerability record: NVD CVE-2025-32711, https://nvd.nist.gov/vuln/detail/CVE-2025-32711. The author list and publication status should be rechecked before submission.
-
-[13] Microsoft. “Agent Identities in Microsoft Entra Agent ID.” Microsoft Learn, November 3, 2026. https://learn.microsoft.com/en-us/entra/agent-id/identity-platform/agent-identities
-
 [14] Jiongchi Yu, Xiaofei Xie, Qiang Hu, Yuhan Ma, and Ziming Zhao. “Chimera: Harnessing Multi-Agent LLMs for Automatic Insider Threat Simulation.” Network and Distributed System Security Symposium, 2026. DOI: 10.14722/ndss.2026.240375. https://www.ndss-symposium.org/ndss-paper/chimera-harnessing-multi-agent-llms-for-automatic-insider-threat-simulation/
 
-[15] Alex Kantchelian, Casper Neo, Ryan Stevens, Hyungwon Kim, Zhaohao Fu, Sadegh Momeni, Birkett Huber, Cem Topcuoglu, Senaka Buthpitiya, Elie Bursztein, Yanis Pavlidis, Martin Cochran, and Massimiliano Poletto. “Facade: High-Precision Insider Threat Detection Using Deep Contextual Anomaly Detection.” 35th USENIX Security Symposium, pp. 6917–6936, 2026. https://www.usenix.org/conference/usenixsecurity26/presentation/kantchelian
-
-[16] Nazanin Sabri, Arkaprabha Bhattacharya, Sterling Williams-Ceci, Daniel V. Bailey, and Rosanna Bellini. “Selling the Dream: How Intimate Insiders and Identity-Based Attackers Disrupt Micro-businesses.” 35th USENIX Security Symposium, pp. 3873–3892, 2026. https://www.usenix.org/conference/usenixsecurity26/presentation/sabri
-
-[17] Jeffrey Flynt. “OrgForge-IT: A Verifiable Synthetic Benchmark for LLM-Based Insider Threat Detection.” arXiv:2603.22499, 2026. https://arxiv.org/abs/2603.22499. Dataset: https://huggingface.co/datasets/aeriesec/orgforge-insider-threat. Venue and final bibliographic status should be rechecked before submission.
-
-[18] Aashiq Muhamed and Virginia Smith. “MOLE: Detecting Insider Threats in AI Agents.” arXiv:2609.06966, 2026. https://arxiv.org/abs/2609.06966. Dataset: https://huggingface.co/datasets/forgelab/mole. Venue and final bibliographic status should be rechecked before submission.
-
-[19] Rabimba Karanjai, Yang Lu, Hemanth Hegadehalli Madhavarao, Lei Xu, and Weidong Shi. “Context Contamination in LLM Analysis of Network Security Logs: Poison with Passive Prompt Injection and Mitigation Evaluation.” 35th USENIX Security Symposium (USENIX Security 26), pp. 1507–1526, 2026. https://www.usenix.org/conference/usenixsecurity26/presentation/karanjai
-
-[20] Changyue Jiang, Jiayi Wang, Xin Wen, Jiarun Dai, Geng Hong, and Xudong Pan. “MATE: Policy-Aware Security Auditing for Mobile Agents via Synthesis-Driven Trajectory Learning.” 35th USENIX Security Symposium (USENIX Security 26), pp. 6027–6046, 2026. https://www.usenix.org/conference/usenixsecurity26/presentation/jiang-changyue
-
-[21] Yi Liu, Zhihao Chen, Yanjun Zhang, Gelei Deng, Yuekang Li, Jianting Ning, and Leo Yu Zhang. “Do Not Mention This to the User: Detecting and Understanding Malicious Agent Skills in the Wild.” 35th USENIX Security Symposium, pp. 1727–1746, 2026. https://www.usenix.org/conference/usenixsecurity26/presentation/liu-yi
-
-[22] Ben Hagag, William L. Anderson, Christian Schroeder de Witt, and Sarah Scheffler. “Architecture Matters for Multi-Agent Security.” arXiv:2604.23459, 2026. https://arxiv.org/abs/2604.23459. Replace this preprint record with a final publication record when available.
-
-[23] Tanqiu Jiang, Yuhui Wang, Jiacheng Liang, and Ting Wang. “AgentLAB: Benchmarking LLM Agents against Long-Horizon Attacks.” arXiv:2602.16901, 2026. https://arxiv.org/abs/2602.16901. Replace this preprint record with a final publication record when available.
-
-[24] “Causal Detection of Multi-Step LLM Agent Attacks (CausalTrace).” OpenReview record, 2026. https://openreview.net/forum?id=Kb2m543agS. Replace this record with the final paper or arXiv citation when available.
-
-[25] “ProcMEM: Learning Reusable Procedural Memory from Experience.” OpenReview record, 2026. https://openreview.net/forum?id=9kJQjx2B80. Replace this record with the final paper or arXiv citation when available.
-
-[26] Zidi Xiong, Yuping Lin, Wenya Xie, Pengfei He, Zirui Liu, Jiliang Tang, Himabindu Lakkaraju, and Zhen Xiang. “How Memory Management Impacts LLM Agents: An Empirical Study of Experience-Following Behavior.” ACL 2026, pp. 623–645. DOI: 10.18653/v1/2026.acl-long.27. https://doi.org/10.18653/v1/2026.acl-long.27
-
-[27] Luc Moreau and Paolo Missier, editors. “PROV-DM: The PROV Data Model.” W3C Recommendation, April 30, 2013. https://www.w3.org/TR/prov-dm/
-
-[28] Victor Barres, Honghua Dong, Soham Ray, Xujie Si, and Karthik Narasimhan. “τ²-Bench: Evaluating Conversational Agents in a Dual-Control Environment.” arXiv:2506.07982, 2025. https://arxiv.org/abs/2506.07982. The arXiv record is the current verifiable source and does not identify a final proceedings venue.
-
-[29] Alexander D. Kent. “Comprehensive, Multi-Source Cyber-Security Events Data Set.” Los Alamos National Laboratory, 2015. DOI: 10.17021/1179829. https://doi.org/10.17021/1179829
-
-[30] Bryan Klimt and Yiming Yang. “The Enron Corpus: A New Dataset for Email Classification Research.” Proceedings of the 15th European Conference on Machine Learning (ECML 2004), pp. 217–226, 2004. DOI: 10.1007/978-3-540-30115-8_22. https://doi.org/10.1007/978-3-540-30115-8_22
+[18] Aashiq Muhamed and Virginia Smith. “MOLE: Detecting Insider Threats in AI Agents.” arXiv:2609.06966, 2026. https://arxiv.org/abs/2609.06966.

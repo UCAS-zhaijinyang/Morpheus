@@ -130,6 +130,11 @@ def validate_run_views(
 
     root_path = Path(root)
     required = _required_tables(root_path, manifest)
+    # search.csv was added after the original person-day schema. Older
+    # completed runs remain readable when they have no search export.
+    if ("search.csv" in required and "search.csv" not in (manifest.get("csv_exports") or {})
+            and not (root_path / "search.csv").exists()):
+        required.remove("search.csv")
     missing_files = [name for name in required if not (root_path / name).is_file()]
     if missing_files:
         raise FileNotFoundError(

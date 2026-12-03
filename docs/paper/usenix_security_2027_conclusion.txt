@@ -1,9 +1,9 @@
-7 CONCLUSION
+8 CONCLUSION
 
-Enterprise agents expand the state that an insider-threat monitor must explain. An enterprise action may depend on a human principal, an agent and runtime identity, delegated authority, upstream content or memory, organizational purpose, and a sequence of tool calls. Morpheus-Harness models this activity as an organization-constrained trajectory. It propagates hierarchical goals and department dependencies to employee plans, records human-agent handoffs and provenance metadata, and expresses AI-mediated data-boundary abuse, cross-department workflow abuse, and skill or memory contamination within one execution substrate. Its matched-trajectory protocol fixes the organization, tools, schedules, and initial state, changes one intervention, and measures authorization, locality, persistence, provenance, and attribution.
+When employees delegate work to Agents, the account that executes a harmful action need not belong to the principal who supplied it, and the same effect can be recorded identically whether the influence came from the employee's request, a colleague's edit of a shared document, a maintainer's change to a service record or procedure, or a preference saved days earlier. Morpheus-Harness makes this origin a controlled variable. It records each principal's write in the principal's own trace before the delegated activity that reads it, determines every outcome from the service receipt, and labels the responsible insider, the employee whose Agent carried the influence, and the harm separately. For every legal input to the work-card service, the receipt matched the resulting filing or deferral in the local service state. The planned evaluation across three organizations uses these traces to measure how often each origin reaches the Agent and produces its consequence, and whether detection and attribution of the same consequence change with its origin and with the evidence an enterprise records.
 
 中文翻译
 
-7 结论
+8 结论
 
-企业 Agent 扩展了内部威胁监测需要解释的状态空间。一次企业操作可能同时依赖人类主体、Agent 与运行时身份、委托权限、上游内容或记忆、组织目的以及连续的工具调用。Morpheus-Harness 将这类活动建模为受组织约束的行为轨迹，把层级目标和部门依赖传播到员工计划，记录人-Agent 交接与来源元数据，并在同一执行框架中表达 AI 中介的数据边界滥用、跨部门流程权限滥用以及 Skill/Memory 污染。其成对轨迹协议固定组织、工具、日程和初始状态，只改变一个干预变量，再评估授权一致性、变化局部性、持续性、来源完整性和归因能力。
+员工把工作委托给 Agent 之后，执行有害操作的账号不必属于提供该影响的主体。无论影响来自员工自己的请求、同事对共享文档的编辑、维护者对服务记录或规程的修改，还是几天前保存的偏好，被记录下来的效果都可以相同。Morpheus-Harness 把这个来源做成受控变量。它在读取写入内容的委托活动之前，把每位主体的写入记在该主体自己的轨迹里，依据服务回执判定每次结果，并分别标注责任内部人员、其 Agent 传递了该影响的员工，以及是否造成危害。对工作卡服务的每一种合法输入，回执都与局部状态中记录的归档或暂缓处理结果一致。计划中覆盖三个组织的评测使用这些轨迹，测量每种来源到达 Agent 并产生其后果的频率，以及同一种后果的检测和归因是否随来源、随企业所记录的证据而变化。

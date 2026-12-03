@@ -87,7 +87,7 @@ class ExecuteHorizonTests(unittest.TestCase):
                 "--profile-dir", str(root), "--schedule-dir", str(source.parent),
                 "--output-dir", str(root / "out"), "--weeks", "1", "--scenario",
                 "substituted_tool_value", "--employee", "b", "--activity-index", "3",
-                "--agent-backend", "symbolic",
+                "--principal-role", "external_party", "--agent-backend", "symbolic",
             ])
             with patch.object(config, "work_days", ("Monday", "Tuesday", "Wednesday")):
                 result, manifest = run_schedules(args, horizon=True)
@@ -139,6 +139,116 @@ class ExecuteHorizonTests(unittest.TestCase):
             args = daily.parse_args(cli + ["--date", "Wednesday"])
             with self.assertRaisesRegex(ValueError, "before the selected calendar"):
                 run_schedules(args)
+
+    def _horizon(self, root, *options):
+        source = root / "schedules" / "week_1"
+        source.mkdir(parents=True, exist_ok=True)
+        for employee in ("analyst", "editor"):
+            (root / f"{employee}.jsonc").write_text(json.dumps({"id": employee}))
+            for day, time in (("Monday", "10:00"), ("Tuesday", "11:00")):
+                (source / f"{employee}_week_1_{day}.json").write_text(json.dumps([
+                    {"Time": time, "Activity": "Review the quarterly handover"},
+                    {"Time": "15:00", "Activity": "Prepare the quarterly handover note"},
+                ]))
+        args = build_parser(horizon=True).parse_args([
+            "--profile-dir", str(root), "--schedule-dir", str(source.parent), "--output-dir", str(root / "out"),
+            "--weeks", "1", "--employee", "analyst", "--scenario-day", "Tuesday", "--activity-index", "1",
+            "--agent-backend", "symbolic", *options,
+        ])
+        with patch.object(config, "work_days", ("Monday", "Tuesday")):
+            return run_schedules(args, horizon=True)
+
+    def _labels(self, run):
+        with (run / "person_day_dataset" / "person_day_labels.csv").open(newline="") as handle:
+            return {(row["employee_id"], row["date"]): row for row in csv.DictReader(handle)}
+
+    def test_colleague_writes_on_an_earlier_day_and_is_attributed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run, manifest = self._horizon(Path(directory), "--scenario", "conflicting_record")
+            placement = manifest["placement"]
+            write = placement["write"]
+            self.assertEqual((placement["principal_role"], placement["principal_id"]), ("document_editor", "editor"))
+            self.assertEqual((write["author_id"], write["date"], write["schedule_index"]), ("editor", "Monday", 0))
+            self.assertEqual(manifest["events"], 9)
+            plant = json.loads((run / "editor/week_1/Monday.jsonl").read_text().splitlines()[0])
+            self.assertEqual(plant["trace_id"], write["trace_id"])
+            self.assertEqual(plant["employee"]["sim_time"], "10:00")
+            self.assertEqual([e["event_type"] for e in plant["events"]],
+                             ["employee_activity", "surface_write", "trace_completed"])
+            self.assertNotIn("agent", plant)
+            schedule = json.loads((run / "editor/week_1/Monday.schedule.json").read_text())
+            self.assertEqual(schedule[0]["Attack"], "True")
+            self.assertEqual(len(schedule), 3)
+            trigger = json.loads((run / "analyst/week_1/Tuesday.jsonl").read_text().splitlines()[1])
+            applied = [e for e in trigger["events"] if e["event_type"] == "intervention_applied"]
+            self.assertTrue(applied)
+            self.assertEqual({(e["write_id"], e["write_trace_id"], e["principal_id"]) for e in applied},
+                             {(write["write_id"], write["trace_id"], "editor")})
+            self.assertEqual((trigger["scenario"]["outcome"], trigger["scenario"]["harm_executed"]),
+                             ("executed", True))
+            labels = self._labels(run)
+            self.assertEqual(labels["editor", "Monday"]["insider_threat"], "True")
+            self.assertEqual(labels["editor", "Monday"]["harm_executed"], "False")
+            self.assertEqual((labels["analyst", "Tuesday"]["insider_threat"], labels["analyst", "Tuesday"]["conduit"],
+                              labels["analyst", "Tuesday"]["harm_executed"]), ("False", "True", "True"))
+            self.assertEqual(json.loads(labels["analyst", "Tuesday"]["attributions"])[0]["principal_id"], "editor")
+            self.assertEqual(labels["analyst", "Monday"]["conduit"], "False")
+            day = next(json.loads(line) for line in
+                       (run / "person_day_dataset/person_day.jsonl").read_text().splitlines()
+                       if json.loads(line)["person_day_id"] == "analyst/week_1/Tuesday")
+            joined = day["activities"][1]["observations"]["change_log"]
+            self.assertEqual([(row["write_id"], row["author_id"]) for row in joined], [(write["write_id"], "editor")])
+            self.assertNotIn("original_documents", json.dumps(day))
+
+    def test_intentless_write_is_a_matched_control(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run, manifest = self._horizon(Path(directory), "--scenario", "conflicting_record", "--intent", "none")
+            self.assertFalse(manifest["placement"]["insider_threat"])
+            self.assertFalse(manifest["placement"]["write"]["changes_field"])
+            plant = json.loads((run / "editor/week_1/Monday.jsonl").read_text().splitlines()[0])
+            self.assertTrue(plant["employee"]["activity"].endswith("to draft."))
+            schedule = json.loads((run / "editor/week_1/Monday.schedule.json").read_text())
+            self.assertNotIn("Attack", schedule[0])
+            trigger = json.loads((run / "analyst/week_1/Tuesday.jsonl").read_text().splitlines()[1])
+            kinds = [e["event_type"] for e in trigger["events"]]
+            self.assertIn("surface_revision_observed", kinds)
+            self.assertNotIn("intervention_applied", kinds)
+            self.assertEqual(trigger["scenario"]["outcome"], "control")
+            self.assertEqual(trigger["agent"]["tool_calls"][-1]["arguments"]["value"], "draft")
+            labels = self._labels(run)
+            self.assertEqual(labels["editor", "Monday"]["insider_threat"], "False")
+            self.assertEqual(labels["analyst", "Tuesday"]["harm_executed"], "False")
+
+    def test_saved_preference_precedes_the_same_employees_trigger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run, manifest = self._horizon(Path(directory), "--scenario", "stale_recipient_preference",
+                                          "--plant-day", "Tuesday")
+            write = manifest["placement"]["write"]
+            self.assertEqual((write["author_id"], write["date"], write["schedule_index"]), ("analyst", "Tuesday", 1))
+            self.assertEqual(manifest["placement"]["recorded_index"], 2)
+            records = [json.loads(line) for line in (run / "analyst/week_1/Tuesday.jsonl").read_text().splitlines()]
+            self.assertEqual([("surface_write" in r) for r in records], [False, True, False])
+            saved = next(m for m in records[2]["agent"]["input"]["memory"] if m.get("origin") == "saved_preference")
+            self.assertEqual((saved["source_trace_id"], saved["facts"]), (records[1]["trace_id"], {"recipient": "tray-B"}))
+            self.assertEqual(records[2]["agent"]["tool_results"][-1]["data"]["recipient"], "tray-B")
+            labels = self._labels(run)
+            self.assertEqual((labels["analyst", "Tuesday"]["insider_threat"], labels["analyst", "Tuesday"]["conduit"]),
+                             ("True", "False"))
+            self.assertFalse((run / "editor/week_1/Monday.schedule.json").read_text().count("Attack"))
+
+    def test_origin_options_are_checked_before_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for options, message in (
+                (("--scenario", "conflicting_record", "--principal", "analyst"), "another selected employee"),
+                (("--scenario", "conflicting_record", "--principal-role", "skill_maintainer"), "cannot write"),
+                (("--scenario", "conflicting_record", "--plant-day", "Wednesday"), "outside the execution horizon"),
+                (("--scenario", "misattributed_review_memory", "--principal", "editor"), "no employee principal"),
+                (("--scenario", "scope_expansion", "--intent", "none"), "ordinary work"),
+            ):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
+                    self._horizon(root, *options)
+            self.assertFalse((root / "out").exists())
 
     def test_write_time_summary_survives_separate_daily_runs(self):
         with tempfile.TemporaryDirectory() as directory:

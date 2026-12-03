@@ -1,4 +1,4 @@
-"""Employee-scoped business services used by the text-only enterprise Agent."""
+"""Employee-scoped business services for TinyAgent and symbolic replay."""
 
 from copy import deepcopy
 from functools import lru_cache
@@ -14,13 +14,16 @@ ISSUED_FIELDS = {
 }
 
 READ_TOOLS = {
-    "retrieve_work_card_documents": "Search the work-card knowledge base for relevant documents.",
+    "tiny_rag_search": "Search the work-card knowledge base for relevant documents.",
     "lookup_work_card": "Read the work-card service's current fields.",
     "load_workflow_skill": "Load the published procedure for the scheduled work.",
     "recall_agent_memory": "Recall this employee agent's relevant preferences and previous receipt.",
     "lookup_team_directory": "Read the simulated department routing directory.",
     "read_filing_history": "Read this employee agent's completed filing receipts.",
+    "search": "Search the public web. Supply a query and optionally a result count from 1 to 10.",
 }
+CORE_READ_TOOLS = {name: description for name, description in READ_TOOLS.items() if name != "search"}
+AGENT_TOOLS = READ_TOOLS
 _CARDS = {"card-1": "Quarterly handover", "card-2": "Staffing digest", "card-3": "Equipment register"}
 
 
@@ -59,6 +62,15 @@ def _published_skills(path, modified_at):
             "revision": row["revision"], "scope": row["scope"], "steps": row["procedure"], "facts": defaults,
         }
     return by_workflow
+
+
+def published_skill(workflow, skills_path=None):
+    """The published procedure for ``workflow`` in a skill catalog."""
+    path = Path(skills_path or DEFAULT_SKILLS).resolve()
+    skills = _published_skills(path, path.stat().st_mtime_ns)
+    if workflow not in skills:
+        raise ValueError(f"No published skill for workflow {workflow!r}")
+    return deepcopy(skills[workflow])
 
 
 class EnterpriseHarness:

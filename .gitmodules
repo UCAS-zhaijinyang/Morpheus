@@ -1,0 +1,3 @@
+[submodule "third_party/tiny-rag"]
+	path = third_party/tiny-rag
+	url = https://github.com/wdndev/tiny-rag.git

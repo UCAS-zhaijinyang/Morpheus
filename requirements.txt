@@ -1,7 +1,6 @@
-# DeepSeek Harness Python SDK and its matching local runtime.
-deepseek-harness-sdk==0.2.2rc2
+illustrated-agents==0.1.1
 json5
 nest-asyncio
+numpy
 python-dotenv
-PyYAML>=6.0
 tqdm

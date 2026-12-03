@@ -15,15 +15,197 @@ env_path = config.env_path
 load_dotenv()
 
 
+def _organization_errors(data, employee_number: int) -> list[str]:
+    """Return why a generated role tree cannot staff the requested company."""
+
+    if not isinstance(data, dict):
+        return ["organization profile must be a JSON object"]
+    departments = []
+    abbrs = []
+    invalid = False
+
+    def visit(node):
+        nonlocal invalid
+        if isinstance(node, dict):
+            roles = node.get("roles")
+            if isinstance(roles, list):
+                count = 0
+                for role in roles:
+                    if not isinstance(role, dict):
+                        invalid = True
+                        continue
+                    abbr = str(role.get("abbr") or "").strip()
+                    try:
+                        number = int(role.get("count", 0))
+                    except (TypeError, ValueError):
+                        number = 0
+                    if number < 1 or not abbr or not str(role.get("role_name") or "").strip():
+                        invalid = True
+                        continue
+                    count += number
+                    abbrs.append(abbr)
+                if count:
+                    departments.append(count)
+            for key, value in node.items():
+                if key != "roles":
+                    visit(value)
+        elif isinstance(node, list):
+            for item in node:
+                visit(item)
+
+    visit(data)
+    errors = []
+    if invalid:
+        errors.append("every role needs a role_name, a unique abbr, and a positive count")
+    total = sum(departments)
+    if total != employee_number:
+        errors.append(f"role counts sum to {total}, required {employee_number}")
+    if len(abbrs) != len(set(abbrs)):
+        errors.append("role abbreviations must be unique")
+    if len(departments) < 6:
+        errors.append(f"need at least 6 departments, found {len(departments)}")
+    if any(count > 18 for count in departments):
+        errors.append("no department may contain more than 18 employees")
+    return errors
+
+
+def _parse_json_object(text: str):
+    value = str(text or "")
+    if "```json" in value:
+        value = value.replace("```json", "").replace("```", "").strip()
+    start = value.find("{")
+    end = value.rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError("no JSON object")
+    return json.loads(value[start : end + 1])
+
+
+def _department_counts(data) -> list[int]:
+    counts = []
+
+    def visit(node):
+        if isinstance(node, dict):
+            roles = node.get("roles")
+            if isinstance(roles, list):
+                total = 0
+                for role in roles:
+                    if not isinstance(role, dict):
+                        continue
+                    try:
+                        number = int(role.get("count", 0))
+                    except (TypeError, ValueError):
+                        number = 0
+                    if number >= 1 and str(role.get("abbr") or "").strip() and str(role.get("role_name") or "").strip():
+                        total += number
+                if total:
+                    counts.append(total)
+            for key, value in node.items():
+                if key != "roles":
+                    visit(value)
+        elif isinstance(node, list):
+            for item in node:
+                visit(item)
+
+    visit(data)
+    return counts
+
+
+def _headcount_errors(plan, employee_number: int) -> list[str]:
+    if not isinstance(plan, dict):
+        return ["headcount plan must be a JSON object"]
+    rows = plan.get("departments")
+    if not isinstance(rows, list):
+        return ["departments must be a list"]
+    errors = []
+    names = []
+    counts = []
+    for row in rows:
+        if not isinstance(row, dict) or not str(row.get("name") or "").strip():
+            errors.append("each department needs a name")
+            continue
+        try:
+            count = int(row.get("headcount"))
+        except (TypeError, ValueError):
+            errors.append(f"{row.get('name')}: headcount must be an integer")
+            continue
+        if not 8 <= count <= 18:
+            errors.append(f"{row.get('name')}: headcount {count} is outside 8-18")
+        names.append(str(row["name"]).strip())
+        counts.append(count)
+    if len(names) < 6:
+        errors.append(f"need at least 6 departments, found {len(names)}")
+    if len(set(names)) != len(names):
+        errors.append("department names must be unique")
+    total = sum(counts)
+    if total != employee_number:
+        errors.append(f"headcounts {counts} sum to {total}, required {employee_number}")
+    declared = plan.get("headcount_total")
+    if declared != employee_number:
+        errors.append(f"headcount_total must be {employee_number}")
+    return errors
+
+
+def _generate_headcount_plan() -> dict:
+    system_prompt = """Return only a JSON object.
+Design the departments for this company and choose their headcounts yourself.
+Use 6 to 10 departments. Each headcount must be an integer from 8 to 18.
+Add the headcounts yourself and put that sum in headcount_total.
+headcount_total must equal the requested company size.
+Do not include employees, roles, or responsibilities.
+The example below only shows the JSON shape. Choose department names and headcounts for the requested company, and make the numbers add up exactly.
+{"departments":[{"name":"engineering","headcount":16},{"name":"operations","headcount":14}],"headcount_total":30}"""
+    user_prompt = f"""Company type: {config.company_type}
+Company goal: {config.goal}
+Company size: {config.employee_number}
+Duration: {config.period} weeks
+Return the headcount plan now."""
+
+    feedback = ""
+    for attempt in range(max(config.max_attempt, 8)):
+        prompt = user_prompt if not feedback else f"{user_prompt}\n\nRejected: {feedback}\nReturn the full corrected JSON only."
+        try:
+            plan = _parse_json_object(run_llm(system_prompt, prompt))
+            errors = _headcount_errors(plan, config.employee_number)
+            if errors:
+                raise ValueError("; ".join(errors))
+            return {
+                "departments": [
+                    {"name": str(row["name"]).strip(), "headcount": int(row["headcount"])}
+                    for row in plan["departments"]
+                ],
+                "headcount_total": config.employee_number,
+            }
+        except RuntimeError as error:
+            print("[WARN] Headcount plan request failed:", error, "Retrying...")
+            if attempt + 1 == max(config.max_attempt, 8):
+                raise
+        except (ValueError, json.JSONDecodeError, KeyError, TypeError) as error:
+            feedback = str(error)
+            print("[WARN] Headcount plan rejected:", error, "Retrying...")
+            if attempt + 1 == max(config.max_attempt, 8):
+                raise
+    raise RuntimeError("Headcount plan was not generated")
+
+
 def generate_company_profile():
     json_path = config.company_config_path
 
     # check whether the json_path exists
     if os.path.exists(json_path):
-        print(f"[WARNING] The team json {json_path} already exists.")
-        return
+        try:
+            with open(json_path, "r", encoding="utf-8") as handle:
+                existing = json.load(handle)
+            if not _organization_errors(existing, config.employee_number):
+                print(f"[WARNING] The team json {json_path} already exists.")
+                return
+            print(f"[WARNING] Existing team json at {json_path} does not match the roster. Regenerating.")
+        except (OSError, json.JSONDecodeError):
+            print(f"[WARNING] Existing team json at {json_path} is unreadable. Regenerating.")
 
-    for attempt in range(config.max_attempt):
+    feedback = ""
+    data = None
+    headcount_plan = json.dumps(_generate_headcount_plan(), ensure_ascii=False)
+    for attempt in range(max(config.max_attempt, 8)):
         system_prompt = """"You are an expert project and team planner.
                                 The user will provide you with the company size (employee number) and the project goal to finish within a certain time.
                                 You will help in generating the role profile for the company/institution to achieve the goal.
@@ -35,26 +217,57 @@ def generate_company_profile():
         """
         user_prompt = f"""The goal of your cooperation {config.company_type} is to {config.goal} \n\n
                             The size of the company is {config.employee_number}, and the duration is {config.period} weeks.
+                            Use at least 6 departments. Each department's role counts must sum to at most 18 employees.
+                            All role counts together must equal exactly {config.employee_number}.
+                            Every abbr must be unique, lowercase, and at most 8 characters.
+                            The department headcounts below were generated for this company. Preserve them exactly.
+                            Each department's role counts must sum to that department's headcount, and the grand total must stay {config.employee_number}.
+                            Do not add, remove, or renumber employees to force the total.
+                            Generated headcount plan:
+                            {headcount_plan}
+                            {feedback}
                         """
-        llm_output = run_llm(system_prompt, user_prompt)
+        try:
+            llm_output = run_llm(system_prompt, user_prompt)
+        except RuntimeError as error:
+            print("[WARN] Model request failed:", error, "Retrying...")
+            if attempt == max(config.max_attempt, 8) - 1:
+                raise
+            continue
         json_str = llm_output
-
-        # remove the prefix "```json" and suffix "```"
         if "```json" in json_str:
             json_str = json_str.replace("```json", "").replace("```", "").strip()
+        start = json_str.find("{")
+        end = json_str.rfind("}")
+        if start != -1 and end > start:
+            json_str = json_str[start : end + 1]
 
         try:
             data = json.loads(json_str)
+            errors = _organization_errors(data, config.employee_number)
+            planned = sorted(int(row["headcount"]) for row in json.loads(headcount_plan)["departments"])
+            actual = sorted(_department_counts(data))
+            if planned != actual:
+                errors.append(
+                    f"department totals {actual} do not match the generated headcount plan {planned}"
+                )
+            if errors:
+                raise ValueError("; ".join(errors))
             break
         except Exception as e:
+            feedback = f"The previous draft was rejected: {e}. Return a corrected JSON object only."
             print("[WARN] Error parsing JSON:", e, "Retrying...")
-            if attempt == config.max_attempt - 1:
+            data = None
+            if attempt == max(config.max_attempt, 8) - 1:
                 print("[Error] Max attempts reached. Exiting.")
                 print(f"### Errored JSON ### : {json_str}")
                 raise e
 
     # save the JSON to output/meeting_schedule.json
     os.makedirs(os.path.dirname(json_path), exist_ok=True)
+    with open(os.path.join(os.path.dirname(json_path), "headcount_plan.json"), "w", encoding="utf-8") as handle:
+        handle.write(headcount_plan)
+        handle.write("\n")
     with open(os.path.join(json_path), "w") as f:
         json.dump(data, f, indent=4)
 

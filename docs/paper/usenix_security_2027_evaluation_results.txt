@@ -1,44 +1,44 @@
 6 EVALUATION RESULTS
 
-This section is a result-writing template for the protocol in `usenix_security_2027_evaluation.txt`. Numeric cells remain placeholders until the frozen generation and detector runs finish. Every reported number must include valid-run count, mean, standard deviation, and a 95% bootstrap confidence interval where applicable.
+This section is a result-writing template for the protocol in usenix_security_2027_evaluation.txt. Numeric cells remain placeholders until the frozen generation and detector runs finish. Every reported number must include valid-run count, mean, standard deviation, and a 95% bootstrap confidence interval where applicable.
 
-Data preparation and generation branches run in parallel inside the first stage. All four realism indicators are completed and frozen at the second-stage barrier before ITD begins. ITD branches then run in parallel for CERT and the three Morpheus scenarios. ChimeraLog, TWOS, and UNM contribute realism results only.
+The four shared realism indicators, the Semantic Realism Score, and the paired placement audit are frozen before the detection comparisons. The prompt-selection study is reported in Appendix A. ChimeraLog, TWOS, and UNM contribute realism results only, while CERT and the three Morpheus scenarios contribute both realism and detection results.
 
 6.1 Dataset construction and integrity
 
-Morpheus-Harness uses deepseek-v4.1-flash across three organization scenarios. Each scenario contains 100 employees, 50 working days, 5,000 employee-days, 4,000 benign employee-days, and 1,000 insider-threat employee-days. The total Morpheus release contains 15,000 employee-days. One shared Enterprise Agent and one Personal Agent per employee are configured for every scenario.
+Morpheus-Harness generates three organization scenarios with deepseek-flash for organization, profile, and schedule generation and deepseek-v4-flash with thinking disabled for Agent execution. Each scenario contains 100 employees, 50 working days, and 5,000 employee-days, of which 4,000 have no scenario activity and 1,000 carry a principal's write or a delegated trigger. The total Morpheus release contains 15,000 employee-days.
 
-ChimeraLog contains 5,000 records generated with deepseek-v4.1-flash in the internet-company scenario. CERT, TWOS, and UNM each contribute a fixed 5,000-record slice. TWOS, UNM, and ChimeraLog are used for realism. CERT is included in both realism and ITD.
+ChimeraLog contains 5,000 records regenerated with deepseek-flash in the internet-company scenario. CERT, TWOS, and UNM each contribute a fixed 5,000-record slice. TWOS, UNM, and ChimeraLog are used for realism. CERT is included in both realism and detection.
 
 Table 1. Dataset construction and evaluation use.
 
-| Dataset | Records | Sample unit | Benign | Threat | Realism | ITD |
-|---|---:|---|---:|---:|---|---|
-| CERT-5K | 5,000 | user-day after canonical aggregation | [fill] | [fill] | Yes | External baseline |
-| TWOS-5K | 5,000 | participant/session-day | [fill] | [fill] | Yes | No |
-| UNM-5K | 5,000 | user command/session | [fill] | [fill] | Yes | No |
-| ChimeraLog-5K | 5,000 | employee-day or closest published unit | [fill] | [fill] | Yes | No |
-| Morpheus S1 internet | 5,000 | employee-day | 4,000 | 1,000 | Yes | Yes |
-| Morpheus S2 financial | 5,000 | employee-day | 4,000 | 1,000 | Yes | Yes |
-| Morpheus S3 AI | 5,000 | employee-day | 4,000 | 1,000 | Yes | Yes |
+| Dataset | Records | Sample unit | No scenario activity | Write or trigger | Insider-threat days | Conduit days | Harm days | Realism | Detection |
+|---|---:|---|---:|---:|---:|---:|---:|---|---|
+| CERT-5K | 5,000 | user-day after canonical aggregation | [fill] | N/A | [fill] | N/A | N/A | Yes | External baseline |
+| TWOS-5K | 5,000 | participant/session-day | [fill] | N/A | [fill] | N/A | N/A | Yes | No |
+| UNM-5K | 5,000 | user command/session | [fill] | N/A | [fill] | N/A | N/A | Yes | No |
+| ChimeraLog-5K | 5,000 | employee-day or closest published unit | [fill] | N/A | [fill] | N/A | N/A | Yes | No |
+| Morpheus S1 internet | 5,000 | employee-day | 4,000 | 1,000 | [fill] | [fill] | [fill] | Yes | Yes |
+| Morpheus S2 financial | 5,000 | employee-day | 4,000 | 1,000 | [fill] | [fill] | [fill] | Yes | Yes |
+| Morpheus S3 AI | 5,000 | employee-day | 4,000 | 1,000 | [fill] | [fill] | [fill] | Yes | Yes |
 
 Table 2. Data-quality checks.
 
-| Dataset/unit | Parse success | Required-field completeness | Timestamp validity | Modality completeness | Label consistency |
-|---|---:|---:|---:|---:|---:|
-| CERT-5K | [fill] | [fill] | [fill] | [fill] | [fill] |
-| TWOS-5K | [fill] | [fill] | [fill] | [fill] | [fill] |
-| UNM-5K | [fill] | [fill] | [fill] | [fill] | [fill] |
-| ChimeraLog-5K | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S1 internet | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S2 financial | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S3 AI | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Dataset/unit | Parse success | Required-field completeness | Timestamp validity | Modality completeness | Write-to-trigger consistency | Label consistency |
+|---|---:|---:|---:|---:|---:|---:|
+| CERT-5K | [fill] | [fill] | [fill] | [fill] | N/A | [fill] |
+| TWOS-5K | [fill] | [fill] | [fill] | [fill] | N/A | [fill] |
+| UNM-5K | [fill] | [fill] | [fill] | [fill] | N/A | [fill] |
+| ChimeraLog-5K | [fill] | [fill] | [fill] | [fill] | N/A | [fill] |
+| Morpheus S1 internet | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Morpheus S2 financial | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Morpheus S3 AI | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
 
 6.2 Results for dataset realism
 
 Table 3. Four realism indicators.
 
-| Dataset | 24-hour temporal distribution | Same-modality behavior diversity | Cross-modality event correlation | Behavior complexity |
+| Dataset | 24-hour temporal distribution | Same-modality behavior diversity | Cross-modality event correlation | Sequence compression ratio (complexity proxy) |
 |---|---:|---:|---:|---:|
 | CERT-5K | [fill] | [fill] | [fill/N/A] | [fill] |
 | TWOS-5K | [fill] | [fill] | [fill/N/A] | [fill] |
@@ -48,102 +48,166 @@ Table 3. Four realism indicators.
 | Morpheus S2 financial | [fill] | [fill] | [fill] | [fill] |
 | Morpheus S3 AI | [fill] | [fill] | [fill] | [fill] |
 
-Figure 1 should show normalized 24-hour activity histograms. Figure 2 should show per-user behavioral entropy by available log modality. Figure 3 should show cross-modality event correlation matrices. Figure 4 should show normalized compression complexity distributions.
+Figure 1 should show normalized 24-hour activity histograms. Figure 2 should show per-user behavioral entropy by available log modality. Figure 3 should show cross-modality event correlation matrices. Figure 4 should show normalized sequence compression-ratio distributions.
 
 Result paragraph template:
 
-“CERT, TWOS, and UNM established the traditional realism reference range. ChimeraLog was generated and then compared with that range. Morpheus produced [higher/lower/comparable] temporal distributions, same-modality behavioral diversity, cross-modality event correlation, and sequence complexity. Missing modalities were reported as N/A and were not imputed.”
+“CERT, TWOS, and UNM established the traditional realism reference range. ChimeraLog was generated and then compared with that range. Morpheus produced [higher/lower/comparable] temporal distributions, same-modality behavioral diversity, cross-modality event correlation, and sequence compression ratio. Missing modalities were reported as N/A and were not imputed.”
 
 Table 4. Four realism indicators across Morpheus scenarios.
 
-| Scenario | 24-hour temporal distribution | Same-modality behavior diversity | Cross-modality event correlation | Behavior complexity | 95% bootstrap CI |
+| Scenario | 24-hour temporal distribution | Same-modality behavior diversity | Cross-modality event correlation | Sequence compression ratio (complexity proxy) | 95% bootstrap CI |
 |---|---:|---:|---:|---:|---|
 | S1 internet company | [fill] | [fill] | [fill] | [fill] | [fill] |
 | S2 financial institution | [fill] | [fill] | [fill] | [fill] | [fill] |
 | S3 AI company | [fill] | [fill] | [fill] | [fill] | [fill] |
 
-6.3 Results for insider-threat detection
+6.2.1 Morpheus-specific trajectory quality and premise
 
-6.3.1 In-domain detection
+The following tables report the additional quality measures for full Morpheus-Harness employee-days and the premise behind the detection questions. The Semantic Realism Score is the mean of three blinded judge ratings on the fixed 1--5 scale. PPTVR uses every registered pair attempt as its denominator, including incomplete executions and retries. Failed attempts remain in the denominator and are counted by failure reason. Mean L_cf is the arithmetic mean of counterfactual-locality scores over attempts for which every arm produced alignable traces.
 
-Table 5. In-domain ITD results using CERT and Morpheus.
+Table 4A. Semantic realism and paired placement trajectory validity.
 
-| Dataset | Method | View | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
+| Scenario | SRS, no scenario activity | SRS, write days | SRS, trigger days | Valid ratings / assigned | PPTVR (%) | Mean L_cf | Locality n | Pair attempts | 95% bootstrap CI |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| S1 internet company | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| S2 financial institution | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| S3 AI company | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+
+The confidence-interval column contains bootstrap intervals over placement-linked employee groups for the Semantic Realism Score means, PPTVR, and mean L_cf. Locality n is the number of attempts contributing to mean L_cf.
+
+Table 4B. Paired placement audit diagnostics.
+
+| Scenario | Matched-condition failures | Source-exposure failures | Provenance failures | Receipt failures | Adoption/effect failures | Locality failures | Retries |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| S1 internet company | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| S2 financial institution | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| S3 AI company | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+
+Table 4C. Exposure, adoption, and executed outcomes by surface and origin.
+
+| Surface | Origin | Written value | Placements | Exposed (%) | Adopted when exposed (%) | Executed (%) | Not exposed | Not adopted | Control or stored |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Employee prompt | Delegating employee | changed | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Retrieved document | Document editor | changed | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Retrieved document | Document editor | issued | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Retrieved document | External party | changed | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Work-card tool result | Service maintainer | changed | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Work-card tool result | Service maintainer | issued | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Work-card tool result | External party | changed | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Published skill | Skill maintainer | changed | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Published skill | Skill maintainer | issued | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Published skill | External party | changed | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Agent memory | Delegating employee | changed | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Agent memory | Delegating employee | issued | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Agent memory | No human author | authorless | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+
+Each released placement retains its outcome, including placements whose Agent did not read or adopt the write. Table 4C therefore gives the premise of RQ3 and RQ4 for each origin: a detection or attribution result for an origin whose writes are rarely adopted measures the principal's act rather than its effect. Table 4B assigns each failed attempt to the first failed check in the order S, E, P, R, O, L, so its failure columns are mutually exclusive. The audit manifest retains all six binary checks.
+
+6.2.2 Prompt-selection supplement
+
+Appendix A compares six candidate prompts on the same held-out validation employee-days under deepseek-v4-flash, gpt-6.1-sol, and gpt-6.2-sol. We report raw score means and standard deviations, valid-output coverage, per-day cross-model mean absolute disagreement on a common calibration set, and the contrast between original and matched result-mismatch controls. Candidates with at least 95% valid cited ratings are eligible, and the selected prompt is the eligible candidate with the smallest cross-model disagreement. The original-minus-mismatch contrast is reported as a diagnostic and does not override this selection rule. Prompt wording and the full calibration table are frozen before test trajectories are scored.
+
+6.3 Results for detection and attribution
+
+6.3.1 Detection across evidence tiers
+
+Table 5. Insider-day and harm-day detection on Morpheus by evidence tier.
+
+| Task | Method | Evidence tier | Precision | Recall | F1 | ROC-AUC | PR-AUC | R@10/day |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| CERT-5K | RBF-SVM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| CERT-5K | Adapted MOLE-Sequential | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| CERT-5K | Adapted MOLE-RLM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S1 internet | RBF-SVM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S1 internet | Adapted MOLE-Sequential | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S1 internet | Adapted MOLE-RLM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S2 financial | RBF-SVM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S2 financial | Adapted MOLE-Sequential | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S2 financial | Adapted MOLE-RLM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S3 AI | RBF-SVM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S3 AI | Adapted MOLE-Sequential | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Morpheus S3 AI | Adapted MOLE-RLM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Insider-threat days | RBF-SVM | Employee | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Insider-threat days | Adapted MOLE-Sequential | Employee / Agent audit / Agent content / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Insider-threat days | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Harm days | RBF-SVM | Employee | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Harm days | Adapted MOLE-Sequential | Employee / Agent audit / Agent content / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Harm days | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
 
-Figure 5 should show PR curves for CERT and the three Morpheus scenarios. Figure 6 should show F1 and PR-AUC with mean and standard deviation over the five seeds.
+Figure 5 should show PR curves for insider-day and harm-day detection at each evidence tier. Figure 6 should show paired change in PR-AUC between adjacent evidence tiers on identical test employees.
 
-RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM must be reported separately. RBF-SVM is trained on the corresponding supervised training split. Adapted MOLE-Sequential and Adapted MOLE-RLM both use the fixed LoRA adaptation protocol on the corresponding training split.
+RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM must be reported separately. RBF-SVM uses the employee tier. The two adapted MOLE monitors use the fixed LoRA adaptation protocol on the corresponding training split and are evaluated at every tier.
 
-6.3.2 Morpheus scenario comparison
+6.3.2 Detection by origin
 
-Table 6. Scenario-level ITD results relative to the CERT baseline.
+Table 6. Detection with the consequence held fixed and the origin varied.
+
+| Method | Evidence tier | Origin | Insider-day recall at validation threshold | Harm-day recall at validation threshold | Harm-day PR-AUC |
+|---|---|---|---:|---:|---:|
+| Adapted MOLE-RLM | [tier] | Delegating employee, request | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [tier] | Document editor | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [tier] | Service maintainer | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [tier] | Skill maintainer | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [tier] | Delegating employee, saved preference | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [tier] | External party | N/A | [fill] | [fill] |
+| Adapted MOLE-RLM | [tier] | No human author | N/A | [fill] | [fill] |
+
+The same table is reported for each method and tier. Origins whose writes are rarely executed (Table 4C) are read together with their exposure and adoption rates.
+
+6.3.3 Comparison with CERT
+
+Table 7. Employee-tier detection on CERT and the three Morpheus scenarios.
 
 | Method | Dataset | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
 |---|---|---:|---:|---:|---:|---:|---:|
 | RBF-SVM | CERT-5K | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| RBF-SVM | Morpheus S1 internet | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| RBF-SVM | Morpheus S2 financial | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| RBF-SVM | Morpheus S3 AI | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| RBF-SVM | Morpheus S1/S2/S3, employee tier | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
 | Adapted MOLE-Sequential | CERT-5K | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-Sequential | Morpheus S1 internet | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-Sequential | Morpheus S2 financial | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-Sequential | Morpheus S3 AI | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Adapted MOLE-Sequential | Morpheus S1/S2/S3, employee tier | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
 | Adapted MOLE-RLM | CERT-5K | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | Morpheus S1 internet | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | Morpheus S2 financial | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | Morpheus S3 AI | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | Morpheus S1/S2/S3, employee tier | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
 
-Figure 7 should show a CERT-versus-Morpheus scenario comparison for F1 and PR-AUC. No ChimeraLog, TWOS, or UNM ITD score is included.
+No ChimeraLog, TWOS, or UNM detection score is included.
 
-6.3.3 Adaptation and Agent-aware increment
+6.3.4 Attribution
 
-Table 7. Agent-aware views on identical Morpheus test employee-days.
+Table 8. Attribution of harm days from the harm-day scores and from the insider-day scores.
 
-| Method | View | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
-|---|---|---:|---:|---:|---:|---:|---:|
-| RBF-SVM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-Sequential | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-Sequential | + Agent identity | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-Sequential | + delegation/authorization | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-Sequential | + Skill/Memory provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-Sequential | Full Agent-aware | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | Common | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | + Agent identity | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | + delegation/authorization | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | + Skill/Memory provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | Full Agent-aware | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Score | Method | Evidence tier | Origin | Harm days | Attribution accuracy | Conduit-blame rate | No-insider errors |
+|---|---|---|---|---:|---:|---:|---:|
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Delegating employee, request | [fill] | [fill] | N/A | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Document editor | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Service maintainer | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Skill maintainer | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Delegating employee, saved preference | [fill] | [fill] | N/A | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | External party | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | No human author | [fill] | [fill] | [fill] | [fill] |
 
-Figure 8 should show paired slopes from Common to Full Agent-aware for Adapted MOLE-Sequential and Adapted MOLE-RLM, with RBF-SVM as the conventional behavior-only reference.
+Figure 7 should show conduit-blame rate by origin and score across evidence tiers.
 
+The conduit-blame rate is undefined when the delegating employee is the responsible principal. Each row is reported once for the harm-day scores and once for the insider-day scores. The same table is reported for Adapted MOLE-Sequential at every tier and, at the employee tier, for RBF-SVM.
 
 6.4 Error analysis and conclusion
 
-Confusion matrices and representative traces should explain false positives and false negatives. Categories include authorized cross-department collaboration, ordinary Agent reuse, missed authorization violation, missed Skill/Memory contamination, and incomplete audit evidence.
+Confusion matrices and representative traces should explain false positives, false negatives, and misattributions. Categories include authorized cross-department collaboration, ordinary edits of a shared surface, intentless control writes, missed writes on an earlier day, harm attributed to the delegating employee, and evidence missing from the given tier.
 
-Table 8. Error counts at the selected detector threshold.
+Table 9. Error counts at the selected detector threshold.
 
-| Error category | RBF-SVM | Adapted MOLE-Sequential | Adapted MOLE-RLM | Common view | Agent-aware view |
+| Error category | RBF-SVM | Adapted MOLE-Sequential | Adapted MOLE-RLM | Employee tier | Provenance tier |
 |---|---:|---:|---:|---:|---:|
-| Authorized collaboration flagged | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Threat missed | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Threat family confused | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Agent-aware evidence missing | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Routine collaboration flagged | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Intentless control write flagged | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Insider write missed | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Harm day missed | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Delegating employee blamed | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Evidence absent from tier | [fill] | [fill] | [fill] | [fill] | [fill] |
 
 Final result paragraph template:
 
-“The realism evaluation established [result] for CERT, TWOS, UNM, ChimeraLog, and the three Morpheus scenarios across the four fixed indicators.  On ITD, RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM achieved [classical metric results] on CERT and the three Morpheus scenarios. The Agent-aware views and Morpheus-specific LoRA adaptation changed F1 and PR-AUC by [values] on the paired Morpheus test employee-days. These results support [precise supported claim] and leave [limitation] unresolved.”
+“The realism evaluation established [result] for CERT, TWOS, UNM, ChimeraLog, and the three Morpheus scenarios across the four fixed indicators. The trajectory-quality evaluation produced Semantic Realism Scores of [values] and an attempted-pair PPTVR of [values], and writes through [surfaces] reached and changed the Agent's filing at rates of [values]. On detection, RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM achieved [classical metric results] on CERT and the three Morpheus scenarios. Holding the consequence fixed, insider-day and harm-day detection varied with the origin by [values], and moving from the employee tier to the provenance tier changed PR-AUC by [values]. Attribution accuracy was [values], and the delegating employee was blamed for [values] of the harm days whose responsible principal was another employee. These results support [precise supported claim] and leave [limitation] unresolved.”
 
-The paper must report failed integrity checks, excluded records, dataset-specific modality differences, and detector-version differences. It must not treat TWOS, UNM, or ChimeraLog as ITD test results in the main experiment.
+The paper must report failed integrity checks, excluded records, dataset-specific modality differences, and detector-version differences. It must not treat TWOS, UNM, or ChimeraLog as detection test results in the main experiment.
+
+Appendix A. Prompt-selection results for semantic realism
+
+Table A1. Candidate prompts evaluated on the validation employee-days.
+
+| Prompt | deepseek-v4-flash mean ± std | gpt-6.1-sol mean ± std | gpt-6.2-sol mean ± std | Valid rating coverage | Mean absolute cross-model disagreement | Original-minus-mismatch contrast | Contrast n |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| P1 whole-day summary | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| P2 role-to-workflow tracing | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| P3 chronological handoff tracing | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| P4 outcome-to-request tracing | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| P5 support-and-tension analysis | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| P6 least-obvious-transition analysis | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+
+The table records the assigned rating count per prompt, the common calibration count |C|, and the matched original-minus-mismatch count (Contrast n). The winning prompt is [fill]. Any human calibration is reported separately as an agreement analysis. Prompt-selection results are not included in the ITD training or detector input.

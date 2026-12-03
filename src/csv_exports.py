@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 import csv
+from itertools import chain
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,13 +22,23 @@ EMPLOYEE_TABLES = {
     "email.csv": ("email_from", "real_timestamp", "sim_timestamp", "name", "email_to",
                   "email_cc", "subject", "content", "trace_id"),
     "threat_labels.csv": (*ACTIVITY, "scenario_id", "channel", "mechanism", "impact",
-                          "schedule_attack", "intervention_events"),
+                          "schedule_attack", "label_role", "principal_role", "principal_id", "intent",
+                          "insider_threat", "delegating_employee_id", "write_id", "outcome",
+                          "harm_executed", "intervention_events"),
+}
+LABEL_KEYS = ("channel", "mechanism", "impact", "label_role", "principal_role", "principal_id", "intent",
+              "insider_threat", "delegating_employee_id", "write_id", "outcome", "harm_executed")
+# Run-level enterprise records that no single activity owns.
+RUN_TABLES = {
+    "surface_writes.csv": ("write_id", "week", "date", "sim_time", "author_id", "author_kind", "surface",
+                           "write_path", "targets", "field", "previous_value", "value", "trace_id"),
 }
 FULL_TABLES = {
     "agent_prompt.csv": (*EVENT, "role", "turn", "text", "fields", "delivered_to"),
     "agent_activity.csv": (*EVENT, "decision", "status", "text", "data"),
     "agent_tool.csv": (*EVENT, "action", "tool_name", "call_id", "arguments", "data", "original_result"),
     "rag.csv": (*EVENT, "call_id", "query", "documents", "original_documents"),
+    "search.csv": (*EVENT, "call_id", "query", "count", "status", "results"),
     "skill.csv": (*EVENT, "call_id", "workflow", "skill", "original_skill"),
     "memory.csv": (*EVENT, "call_id", "records", "original_records", "data"),
     "effect.csv": (*ACTIVITY, "event_id", "call_id", "status", "recipient", "receipt",
@@ -56,9 +67,12 @@ def _full_rows(record, base):
             yield "agent_prompt.csv", {**row, **message, "delivered_to": event.get("delivered_to")}
         if kind in AGENT_ACTIONS:
             output = event.get("output", {})
+            data = _payload(event)
+            if kind == "agent_output" and record.get("agent", {}).get("messages"):
+                data["messages"] = record["agent"]["messages"]
             yield "agent_activity.csv", {**row, "decision": event.get("decision"),
                                          "status": output.get("status"), "text": output.get("text"),
-                                         "data": _payload(event)}
+                                         "data": data}
         if kind == "agent_tool_call":
             call_id = event["event_id"]
             calls[call_id] = event["arguments"]
@@ -70,9 +84,14 @@ def _full_rows(record, base):
             result = {**row, "call_id": call_id}
             yield "agent_tool.csv", {**result, "action": "result", "tool_name": tool,
                                      "data": data, "original_result": event.get("original_result")}
-            if tool == "retrieve_work_card_documents":
+            if data.get("error_type") == "invalid_tool_request":
+                continue
+            if tool in {"retrieve_work_card_documents", "tiny_rag_search"}:
                 yield "rag.csv", {**result, "query": args.get("query"), "documents": data["documents"],
                                   "original_documents": event.get("original_documents")}
+            elif tool == "search":
+                yield "search.csv", {**result, "query": args.get("query"), "count": args.get("count"),
+                                     "status": data.get("status"), "results": data.get("results", [])}
             elif tool == "load_workflow_skill":
                 yield "skill.csv", {**result, "workflow": args.get("workflow"), "skill": data,
                                     "original_skill": event.get("original_skill")}
@@ -97,11 +116,14 @@ def _activity_rows(record, schedule, base, recording):
         "activity": employee["activity"], "name": employee.get("name"),
         "container_id": employee.get("container_id"), "real_timestamp": employee.get("real_timestamp"),
     }
+    # A full trace carries its own labels; an employee projection keeps only
+    # the markers saved with its effective schedule row.
     scenario = record.get("scenario") or {}
+    marked = schedule.get("AttackLabel") or {}
     yield "threat_labels.csv", {
         **base, "scenario_id": scenario.get("attack_id") or schedule.get("AttackScenario"),
-        "channel": scenario.get("channel"), "mechanism": scenario.get("mechanism"),
-        "impact": scenario.get("impact"), "schedule_attack": str(schedule.get("Attack")).lower() == "true",
+        **{key: scenario[key] if key in scenario else marked.get(key) for key in LABEL_KEYS},
+        "schedule_attack": str(schedule.get("Attack")).lower() == "true",
         "intervention_events": [event for event in record.get("events", [])
                                 if event.get("actor") == "scenario_simulator"
                                 or event["event_type"] == "memory_summary_observed"],
@@ -145,6 +167,19 @@ def _run_rows(root, manifest):
         raise ValueError(f"{root}: missing {missing} of the daily trajectories in the manifest")
 
 
+def _write_log_rows(root):
+    path = root / "surface_writes.jsonl"
+    if not path.exists():
+        return
+    with path.open(encoding="utf-8") as handle:
+        for index, line in enumerate(handle, start=1):
+            try:
+                row = json.loads(line)
+                yield "surface_writes.csv", {key: row[key] for key in RUN_TABLES["surface_writes.csv"]}
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"{path}:{index}: invalid surface write: {error}") from error
+
+
 def export_run_csvs(run_dir, recording=None):
     """Rebuild a run's CSVs from JSONL. Return row counts keyed by filename."""
     root = Path(run_dir)
@@ -152,7 +187,7 @@ def export_run_csvs(run_dir, recording=None):
     level = manifest["recording"]
     if level not in ("employee", "full") or (recording is not None and recording != level):
         raise ValueError(f"CSV recording must match the manifest recording level ({level})")
-    tables = EMPLOYEE_TABLES if level == "employee" else {**EMPLOYEE_TABLES, **FULL_TABLES}
+    tables = EMPLOYEE_TABLES if level == "employee" else {**EMPLOYEE_TABLES, **FULL_TABLES, **RUN_TABLES}
     counts = dict.fromkeys(tables, 0)
     # A parse or serialization error leaves the previously published tables intact.
     with TemporaryDirectory(prefix=".csv-export-", dir=root) as temporary:
@@ -163,7 +198,10 @@ def export_run_csvs(run_dir, recording=None):
                 handle = stack.enter_context((stage / name).open("w", encoding="utf-8", newline=""))
                 writers[name] = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
                 writers[name].writeheader()
-            for name, row in _run_rows(root, manifest):
+            rows = _run_rows(root, manifest)
+            if level == "full":
+                rows = chain(rows, _write_log_rows(root))
+            for name, row in rows:
                 writers[name].writerow({
                     key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
                     for key, value in row.items()

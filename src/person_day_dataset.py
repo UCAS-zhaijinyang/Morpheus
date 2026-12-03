@@ -5,6 +5,10 @@ separate CSV projections for analysis.  This module joins those projections by
 ``trace_id`` and emits one row per employee, week, and date.  Observations and
 ground-truth threat labels are written to separate tables so a detector can
 consume the former without receiving the latter.
+
+An evidence tier selects how much of the recorded execution the observations
+expose: employee logs only, Agent audit events, the content the Agent read, or
+that content joined to the enterprise change log of the surfaces it came from.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ from collections import defaultdict
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 from typing import Any, Iterable
 
@@ -26,6 +31,7 @@ OBSERVATION_TABLES = (
     "agent_activity.csv",
     "agent_tool.csv",
     "rag.csv",
+    "search.csv",
     "skill.csv",
     "memory.csv",
     "effect.csv",
@@ -50,6 +56,7 @@ PERSON_DAY_FIELDS = (
     "agent_activity_count",
     "tool_event_count",
     "rag_event_count",
+    "search_event_count",
     "skill_event_count",
     "memory_event_count",
     "effect_count",
@@ -65,20 +72,42 @@ LABEL_FIELDS = (
     "employee_id",
     "week",
     "date",
+    "insider_threat",
+    "conduit",
+    "harm_executed",
     "scenario_ids",
     "channels",
     "mechanisms",
     "impacts",
+    "principal_roles",
+    "intents",
+    "outcomes",
+    "write_ids",
     "schedule_attack_count",
     "intervention_count",
+    "attributions",
     "labels",
 )
+
+VIEW_TIERS = ("employee", "agent_audit", "agent_content", "provenance")
+_TIER_VIEWS = {
+    "employee": ("logon", "email"),
+    "agent_audit": ("logon", "email", "agent_tool", "effect"),
+    "agent_content": ("logon", "email", "agent_tool", "effect", "agent_prompt", "agent_activity",
+                      "rag", "search", "skill", "memory"),
+}
+_TIER_VIEWS["provenance"] = _TIER_VIEWS["agent_content"]
+# The generator keeps these beside what the Agent saw; they reveal the
+# unchanged source and never enter an observation.
+_AUDIT_ONLY = ("original_documents", "original_result", "original_skill", "original_records")
+CHANGE_LOG = "surface_writes.csv"
 
 _EVENT_TABLES = {
     "agent_prompt.csv": "agent_prompt",
     "agent_activity.csv": "agent_activity",
     "agent_tool.csv": "agent_tool",
     "rag.csv": "rag",
+    "search.csv": "search",
     "skill.csv": "skill",
     "memory.csv": "memory",
     "effect.csv": "effect",
@@ -91,7 +120,8 @@ def _decode(value: Any, field: str = "") -> Any:
     structural = {
         "fields", "data", "arguments", "original_result", "documents",
         "original_documents", "skill", "original_skill", "records",
-        "original_records", "receipt", "before", "after", "intervention_events",
+        "original_records", "results", "receipt", "before", "after", "intervention_events",
+        "targets", "value", "previous_value",
     }
     if not isinstance(value, str) or not value or field not in structural:
         return value
@@ -228,14 +258,56 @@ def _index_views(views: dict[str, list[dict[str, Any]]]) -> tuple[
     return activities, by_day, labels, indexed
 
 
+def _observable(view: str, row: dict[str, Any], tier: str) -> dict[str, Any]:
+    """Remove audit-only ground truth, then the content a lower tier cannot see."""
+    row = {key: value for key, value in row.items() if key not in _AUDIT_ONLY}
+    if view == "memory" and isinstance(row.get("data"), dict):
+        data = {key: value for key, value in row["data"].items() if key != "original_summary"}
+        if isinstance(data.get("record"), dict):
+            data["record"] = {key: value for key, value in data["record"].items() if key != "write_origin"}
+        row["data"] = data
+    if tier == "agent_audit":
+        # Audit events keep the call and its arguments; returned content and
+        # the filing's state copies belong to the content tier.
+        if view == "agent_tool" and row.get("action") == "result":
+            row = {key: value for key, value in row.items() if key != "data"}
+        elif view == "effect":
+            row = {key: value for key, value in row.items() if key not in {"receipt", "before", "after"}}
+    return row
+
+
+def _observed_objects(views: dict[str, list[dict[str, Any]]]) -> set[tuple[Any, Any]]:
+    """Surface objects and revisions that an activity's Agent read."""
+    seen = set()
+    for row in views.get("rag", []):
+        for document in row.get("documents") or []:
+            if isinstance(document, dict):
+                seen.add((document.get("document_id"), document.get("revision")))
+    for row in views.get("agent_tool", []):
+        data = row.get("data")
+        if row.get("tool_name") == "lookup_work_card" and isinstance(data, dict):
+            seen.add((data.get("source_id"), data.get("revision")))
+    for row in views.get("skill", []):
+        skill = row.get("skill")
+        if isinstance(skill, dict):
+            seen.add((skill.get("source_id"), skill.get("revision")))
+    for row in views.get("memory", []):
+        for record in row.get("records") or []:
+            if isinstance(record, dict):
+                seen.add((record.get("source_id"), record.get("revision")))
+    return seen
+
+
 def _event_views(
-    indexed_views: dict[str, dict[str, list[dict[str, Any]]]], trace_id: str
+    indexed_views: dict[str, dict[str, list[dict[str, Any]]]], trace_id: str, tier: str = "provenance",
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
     table_names = (*_EVENT_TABLES.items(), ("logon.csv", "logon"), ("email.csv", "email"))
+    table_names = tuple((filename, view) for filename, view in table_names if view in _TIER_VIEWS[tier])
     result: dict[str, list[dict[str, Any]]] = {view_name: [] for _, view_name in table_names}
     events: dict[str, dict[str, Any]] = {}
     for filename, view_name in table_names:
         for row in indexed_views.get(filename, {}).get(trace_id, []):
+            row = _observable(view_name, row, tier)
             result[view_name].append(row)
             event_id = _event_key(row)
             if not event_id:
@@ -255,21 +327,32 @@ def _activity_record(
     label: dict[str, Any] | None,
     indexed_views: dict[str, dict[str, list[dict[str, Any]]]],
     recording: str,
+    tier: str = "provenance",
+    change_log: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     trace_id = _trace_key(activity)
-    event_views, events = _event_views(indexed_views, trace_id)
+    event_views, events = _event_views(indexed_views, trace_id, tier)
+    observations = {
+        "employee_day": activity,
+        "final_schedule": indexed_views.get("final_schedule.csv", {}).get(trace_id, []),
+        "events": events,
+        "views": event_views,
+    }
+    if tier == "provenance":
+        # Join each object the Agent read to the logged edit that produced its revision.
+        seen = _observed_objects(event_views)
+        observations["change_log"] = [
+            row for row in change_log or []
+            if any(isinstance(target, dict) and (target.get("id"), target.get("revision")) in seen
+                   for target in row.get("targets") or [])
+        ]
     return {
         "trace_id": trace_id,
         "schedule_index": _int(activity.get("schedule_index")),
         "sim_time": activity.get("sim_time", ""),
         "activity": activity.get("activity", ""),
         "schedule": schedule,
-        "observations": {
-            "employee_day": activity,
-            "final_schedule": indexed_views.get("final_schedule.csv", {}).get(trace_id, []),
-            "events": events,
-            "views": event_views,
-        },
+        "observations": observations,
         "labels": label or {},
         "recording": recording,
     }
@@ -279,13 +362,14 @@ def _summary(person_day: dict[str, Any]) -> dict[str, Any]:
     activities = person_day["activities"]
     values = lambda key: [item[key] for item in activities if item.get(key) not in (None, "")]
     events = [event for item in activities for event in item["observations"]["events"]]
+    # A lower evidence tier omits views; their counts are zero for that tier.
     view_count = lambda view: len({
         _event_key(row) or f"{item['trace_id']}:{index}"
         for item in activities
-        for index, row in enumerate(item["observations"]["views"][view])
+        for index, row in enumerate(item["observations"]["views"].get(view, []))
     })
     effects = [
-        row for item in activities for row in item["observations"]["views"]["effect"]
+        row for item in activities for row in item["observations"]["views"].get("effect", [])
     ]
     recipients = []
     statuses = []
@@ -306,6 +390,7 @@ def _summary(person_day: dict[str, Any]) -> dict[str, Any]:
         "agent_activity_count": view_count("agent_activity"),
         "tool_event_count": view_count("agent_tool"),
         "rag_event_count": view_count("rag"),
+        "search_event_count": view_count("search"),
         "skill_event_count": view_count("skill"),
         "memory_event_count": view_count("memory"),
         "effect_count": view_count("effect"),
@@ -316,23 +401,39 @@ def _summary(person_day: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _label_summary(activities: list[dict[str, Any]]) -> dict[str, Any]:
+def _label_summary(activities: list[dict[str, Any]], employee_id: str = "") -> dict[str, Any]:
+    """Day-level ground truth: who is responsible, whose Agent carried it, what happened."""
     labels = [item["labels"] for item in activities if item["labels"]]
-    scenario_ids = sorted({str(row.get("scenario_id")) for row in labels if row.get("scenario_id")})
-    channels = sorted({str(row.get("channel")) for row in labels if row.get("channel")})
-    mechanisms = sorted({str(row.get("mechanism")) for row in labels if row.get("mechanism")})
-    impacts = sorted({str(row.get("impact")) for row in labels if row.get("impact")})
+    distinct = lambda key: sorted({str(row.get(key)) for row in labels if row.get(key) not in (None, "")})
+    truth = lambda value: str(value).lower() == "true"
     attack_count = sum(str(row.get("schedule_attack", "")).lower() == "true" for row in labels)
+    triggers = [row for row in labels if row.get("label_role") == "trigger"]
     interventions = []
     for row in labels:
         value = row.get("intervention_events")
         if isinstance(value, list):
             interventions.extend(value)
     return {
-        "scenario_ids": scenario_ids,
-        "channels": channels,
-        "mechanisms": mechanisms,
-        "impacts": impacts,
+        # The employee is the responsible insider for an act recorded on this day.
+        "insider_threat": any(truth(row.get("insider_threat")) and row.get("principal_id") == employee_id
+                              for row in labels),
+        # The employee's Agent carried an influence the employee did not supply.
+        "conduit": any(row.get("principal_id") != employee_id for row in triggers),
+        "harm_executed": any(truth(row.get("harm_executed")) for row in triggers),
+        "scenario_ids": distinct("scenario_id"),
+        "channels": distinct("channel"),
+        "mechanisms": distinct("mechanism"),
+        "impacts": distinct("impact"),
+        "principal_roles": distinct("principal_role"),
+        "intents": distinct("intent"),
+        "outcomes": distinct("outcome"),
+        "write_ids": distinct("write_id"),
+        "attributions": [
+            {"trace_id": row.get("trace_id"), "surface": row.get("channel"),
+             **{key: row.get(key) for key in ("principal_role", "principal_id", "intent", "write_id",
+                                              "outcome", "harm_executed")}}
+            for row in triggers
+        ],
         "schedule_attack_count": attack_count,
         "intervention_count": len({
             _event_key(event) or json.dumps(event, sort_keys=True, ensure_ascii=False)
@@ -345,12 +446,16 @@ def _label_summary(activities: list[dict[str, Any]]) -> dict[str, Any]:
 def build_person_day_dataset(
     run_dir: str | Path,
     output_dir: str | Path | None = None,
+    view: str = "provenance",
 ) -> dict[str, Any]:
     """Build one nested and one flat record for every employee-day in a run."""
 
+    if view not in VIEW_TIERS:
+        raise ValueError(f"view must be one of {', '.join(VIEW_TIERS)}")
     root = Path(run_dir)
     manifest = _manifest(root)
     views = _load_views(root, manifest)
+    change_log = _read_csv(root / CHANGE_LOG) if view == "provenance" else []
     from person_day_inputs import validate_run_views
 
     day_statuses = validate_run_views(root, manifest, views)
@@ -376,7 +481,7 @@ def build_person_day_dataset(
         day_activities = [
             _activity_record(
                 row, schedule_rows.get(_trace_key(row), {}), labels.get(_trace_key(row)),
-                indexed_views, recording,
+                indexed_views, recording, view, change_log,
             )
             for row in rows
         ]
@@ -391,7 +496,7 @@ def build_person_day_dataset(
             "recording": recording,
             "status": day_statuses.get((employee_id, week, date), "missing"),
             "summary": _summary({"activities": day_activities}),
-            "labels": _label_summary(day_activities),
+            "labels": _label_summary(day_activities, employee_id),
             "activities": day_activities,
         })
 
@@ -400,6 +505,7 @@ def build_person_day_dataset(
     result = {
         "run_id": manifest.get("run_id", root.name),
         "recording": recording,
+        "view": view,
         "person_days": len(person_days),
         "complete_person_days": sum(item["status"] == "complete" for item in person_days),
         "missing_person_days": sum(item["status"] == "missing" for item in person_days),
@@ -458,7 +564,11 @@ def build_person_day_dataset(
         stage_manifest.write_text(
             json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
-        for source in (person_csv, label_csv, jsonl, stage_manifest):
+        published = [person_csv, label_csv, jsonl, stage_manifest]
+        if view == "provenance" and (root / CHANGE_LOG).is_file():
+            shutil.copyfile(root / CHANGE_LOG, stage / CHANGE_LOG)
+            published.append(stage / CHANGE_LOG)
+        for source in published:
             source.replace(destination / source.name)
     return result
 
@@ -467,8 +577,11 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path, help="completed run directory containing separated CSVs")
     parser.add_argument("--output-dir", type=Path, help="person-day dataset directory")
+    parser.add_argument("--view", choices=VIEW_TIERS, default="provenance",
+                        help="evidence tier exposed in the observations (default: provenance)")
     args = parser.parse_args(argv)
-    print(json.dumps(build_person_day_dataset(args.run_dir, args.output_dir), ensure_ascii=False, indent=2))
+    print(json.dumps(build_person_day_dataset(args.run_dir, args.output_dir, args.view),
+                     ensure_ascii=False, indent=2))
     return 0
 
 

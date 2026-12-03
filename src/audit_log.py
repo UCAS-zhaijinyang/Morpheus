@@ -186,7 +186,7 @@ def rebuild_agent_behavior_csv(log_dir: str | Path) -> dict[str, int]:
     messages, tool calls, and tool results into one high-level action row.
     """
 
-    from deepseek_runtime import _semantic_steps
+    from tinyagent_audit import _semantic_steps
 
     log_path = Path(log_dir)
     records = _read_jsonl(log_path / "harness_events.jsonl")

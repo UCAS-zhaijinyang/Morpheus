@@ -1,4 +1,4 @@
-"""Hierarchical organization planning on top of DeepSeek Harness."""
+"""Hierarchical organization planning on top of TinyAgent."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import config
-from deepseek_runtime import run_human_tool_task
+from tinyagent_planning import PlanningResult, run_planning_task
 from hierarchical_planning import (
     build_hierarchy,
     department_task_prompt,
@@ -18,6 +18,30 @@ from hierarchical_planning import (
     manager_task_prompt,
     write_planning_json,
 )
+
+
+def run_human_tool_task(
+    task: str,
+    *,
+    role_context: str = "",
+    collaboration_context: str = "",
+    model: str | None = None,
+    **_compatibility,
+) -> PlanningResult:
+    """Compatibility name for callers of the former handoff module.
+
+    The implementation is deliberately a direct TinyAgent planning call.
+    Keeping this small adapter lets older integrations patch the planning
+    boundary while preventing the retired DeepSeek handoff runtime from
+    becoming a second execution stack.
+    """
+
+    return run_planning_task(
+        task,
+        role_context=role_context,
+        collaboration_context=collaboration_context,
+        model=model,
+    )
 
 
 def _load_profiles(member_dir: str) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
@@ -50,6 +74,19 @@ def _participant_context(member_ids: list[str], profile_by_id: dict[str, dict[st
     return "\n".join(rows)
 
 
+def _cached_stage_answer(log_dir: str, stage_name: str) -> str | None:
+    path = os.path.join(log_dir, stage_name, f"{stage_name}_meeting_detailed_actions.log")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    marker = "\n\n[tool_agent]\n"
+    if marker not in text:
+        return None
+    answer = text.split(marker, 1)[1].strip()
+    return answer or None
+
+
 def _run_meeting_stage(
     prompt: str,
     *,
@@ -57,6 +94,10 @@ def _run_meeting_stage(
     log_dir: str,
     stage_name: str,
 ) -> str:
+    cached = _cached_stage_answer(log_dir, stage_name)
+    if cached:
+        print(f"[WARNING] Reusing meeting stage {stage_name}.")
+        return cached
     stage_dir = os.path.join(log_dir, stage_name)
     os.makedirs(stage_dir, exist_ok=True)
     result = run_human_tool_task(
@@ -99,17 +140,29 @@ def run_hierarchical_weekly_plan(
     """Run the department-head stage followed by department-level meetings.
 
     The optional callback parameters remain accepted for callers from the old
-    entry point.  Stage execution is owned by DeepSeek Harness so all meeting
+    entry point.  Stage execution is owned by TinyAgent so all meeting
     and task trajectories share the same runtime and event format.
     """
 
     del process_task_logging, load_member_profile
+    log_dir = config.meeting_log_dir
+    minutes_path = os.path.join(log_dir, "hierarchical_meeting_minutes.json")
+    if os.path.exists(minutes_path):
+        try:
+            with open(minutes_path, encoding="utf-8") as handle:
+                existing = json.load(handle)
+            meetings = existing.get("department_meetings")
+            hierarchy = existing.get("hierarchy", {}).get("departments")
+            if isinstance(meetings, dict) and meetings and isinstance(hierarchy, list) and hierarchy:
+                print(f"[WARNING] Meeting minutes already exist at {minutes_path}.")
+                return existing
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError):
+            pass
     profiles, profile_by_id = _load_profiles(member_dir)
     hierarchy = build_hierarchy(
         profiles,
         load_role_department_map(config.company_config_path),
     )
-    log_dir = config.meeting_log_dir
     os.makedirs(log_dir, exist_ok=True)
 
     leader_ids = [item["leader_id"] for item in hierarchy.get("departments", [])]
@@ -144,7 +197,7 @@ def run_hierarchical_weekly_plan(
 
     bundle = {
         "planning_protocol": "department_head_council_then_department_meetings",
-        "harness": "deepseek-harness",
+        "harness": "tinyagent",
         "hierarchy": hierarchy,
         "head_council": council_result,
         "department_meetings": department_results,

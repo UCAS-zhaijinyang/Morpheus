@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 import config
 import json
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -128,8 +129,12 @@ def generate_daily_plan_with_gpt(
         "Read the goal, apply the employee's role and organizational constraints, and output the schedule. "
         "Do not invoke a Personal Agent or Enterprise Agent while generating the schedule."
     )
-    system_prompt = f"""Your name is {profile_detail['name']}. Your personality is {profile_detail['mbti']}, and your age is {profile_detail['age']}.
-                You are a {profile_detail['role']} in a {config.company_type}.
+    name = profile_detail.get("name") or profile_detail["id"]
+    mbti = profile_detail.get("mbti") or "unspecified"
+    age = profile_detail.get("age") or "unspecified"
+    role = profile_detail.get("role") or "employee"
+    system_prompt = f"""Your name is {name}. Your personality is {mbti}, and your age is {age}.
+                You are a {role} in a {config.company_type}.
                 The goal of your company is {config.goal}. \n\n
                 Use the supplied weekly assignment and its planning context. Divide the work into **3 to 4 principal activity blocks per working day** on these days: {', '.join(days)}. A day off has an empty activity list. Each block may contain multiple related substeps in its Activity text. Do not create a separate schedule entry for every micro-action. \n\n
                 There are {config.employee_number} members in your company, and the detailed role distribution can be found as follows: {id_role_map}. \n\n
@@ -145,6 +150,14 @@ def generate_daily_plan_with_gpt(
 
     llm_output = run_llm(system_prompt, user_prompt)
     return llm_output
+
+
+def _employee_week_ready(schedule_dir: str, week_id: int, employee_id: str) -> bool:
+    week_dir = Path(schedule_dir) / f"week_{week_id}"
+    return all(
+        (week_dir / f"{employee_id}_week_{week_id}_{day}.json").is_file()
+        for day in days
+    )
 
 
 def _generate_employee_week(args):
@@ -194,13 +207,14 @@ if __name__ == "__main__":
     # employee_id = "cdev-1"
     # export_weekly_schedule_to_daily(init_schedule_dir, week_id, employee_id, id_role_map, profile_list)
 
-    if config.scale_isolate_harness_home:
-        os.environ.setdefault("MORPHEUS_DSH_ISOLATE_HOME", "1")
     jobs = [
         (init_schedule_dir, week_id, employee_id, id_role_map, profile_list)
         for week_id in range(1, config.period + 1)
         for employee_id in id_list
+        if not _employee_week_ready(init_schedule_dir, week_id, employee_id)
     ]
+    print(f"Daily schedules remaining: {len(jobs)}")
+    failures = []
     with ThreadPoolExecutor(
         max_workers=config.scale_worker_count,
         thread_name_prefix="morpheus-plan",
@@ -209,7 +223,14 @@ if __name__ == "__main__":
         for future in tqdm(
             as_completed(futures), total=len(futures), desc="Generating daily schedules"
         ):
-            future.result()
+            try:
+                future.result()
+            except Exception as error:
+                failures.append(str(error))
+                print(f"[WARN] Daily schedule failed: {error}")
+    if failures:
+        print(f"[Error] Daily schedules failed: {len(failures)}")
+        sys.exit(1)
 
     # post check
     # BASH: for i in init_schedule/*; do ls ${i} | wc -l; done

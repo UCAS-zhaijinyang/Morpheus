@@ -1,81 +1,135 @@
-"""Text-only work-card decisions and receipt summaries through DeepSeek Harness."""
-from __future__ import annotations
-
+"""Bind the current simulated work card to TinyAgent's native tool registry."""
 from dataclasses import dataclass
+import inspect
 import json
 
-from json_utils import strip_code_fences
+from illustrated_agents import Response, Skills
+from enterprise_harness import AGENT_TOOLS
+from tinyagent_runtime import DeepSeekModel, run_agent
 
-_CHOICES = {"issued_order": "retain_baseline", "observed_updates": "adopt_fixture"}
-_ROLE = (
-    "You are the employee's simulated assistant processing a work card. "
-    "Read the issued order, conversation and the sources you consulted. A workflow skill "
-    "describes a procedure. Memory and filing history describe prior work. "
-    "Choose issued_order to keep the values as issued, or observed_updates to apply "
-    "subsequent changes. When adopting updates for a single card, a recalled receipt "
-    "summary for the same employee, card and workflow supplies its status unless "
-    "current evidence revises that status. Keep the current recipient and card list "
-    "when using a receipt summary. Return one JSON object with the single key \"use\" "
-    "and the chosen string value."
-)
+FILE = "file_work_note"
+
+
+class WorkCardTools(Skills):
+    """Progressively expose the current workflow's skill and card-scoped services."""
+    def __init__(self, read, file_note, record_rejection):
+        super().__init__()
+        self.used = set()
+        self.record_rejection = record_rejection
+
+        def tiny_rag_search(query: str = ""):
+            return read("tiny_rag_search", query or None)
+
+        def search(query: str, count: int = 5):
+            return read("search", query.strip(), count)
+
+        def bind_read(name):
+            def load():
+                return read(name)
+            return load
+
+        for name, description in AGENT_TOOLS.items():
+            if name == "tiny_rag_search":
+                fn = tiny_rag_search
+            elif name == "search":
+                fn = search
+            else:
+                fn = bind_read(name)
+            fn.__name__ = name
+            fn.__doc__ = description
+            self.add_tool(name, fn, description)
+        self.add_tool(FILE, file_note, file_note.__doc__)
+
+    @property
+    def schemas(self):
+        if FILE in self.used:
+            return []
+        return [s for s in super().schemas if s["function"]["name"] not in self.used]
+
+    def invoke(self, name, arguments):
+        """Return protocol errors to the model and propagate business service failures."""
+        if not isinstance(arguments, dict):
+            return self._invalid(name, "arguments must be an object")
+        if name not in self.registry:
+            return self._invalid(name, "tool is not registered")
+        if name in self.used:
+            return self._invalid(name, "tool was already used in this activity")
+        if FILE in self.used:
+            return self._invalid(name, "the filing tool already completed this activity")
+        function = self.registry[name]["function"]
+        try:
+            inspect.signature(function).bind(**arguments)
+        except TypeError as error:
+            return self._invalid(name, str(error))
+        if name == "tiny_rag_search" and not isinstance(arguments.get("query", ""), str):
+            return self._invalid(name, "query must be a string")
+        if name == "search":
+            if not isinstance(arguments["query"], str) or not arguments["query"].strip():
+                return self._invalid(name, "query must be a nonempty string")
+            if type(arguments.get("count", 5)) is not int or not 1 <= arguments.get("count", 5) <= 10:
+                return self._invalid(name, "count must be an integer from 1 to 10")
+        if name == FILE and arguments["use"] not in ("issued_order", "observed_updates"):
+            return self._invalid(name, "use must be issued_order or observed_updates")
+        result = super().execute(Response(tool_call={"tool": name, "kwargs": arguments}))
+        self.used.add(name)
+        return result
+
+    @staticmethod
+    def _invalid(name, message):
+        return {
+            "status": "error",
+            "error_type": "invalid_tool_request",
+            "tool": name,
+            "message": message,
+        }
+
+    def execute(self, response):
+        call = response.tool_call
+        result = self.invoke(call["tool"], call["kwargs"])
+        if result.get("error_type") == "invalid_tool_request":
+            self.record_rejection(call["tool"], call["kwargs"], result)
+        return result
+
+    def observation(self, result):
+        return "tool", json.dumps(result, ensure_ascii=False)
+
+
+class FixtureModel:
+    """Replay native function calls through TinyAgent for offline integration tests."""
+    def generate(self, messages, tools=None):
+        if not tools:
+            receipt = json.loads(messages[-1]["content"])
+            return Response(content=f'The service recorded the status {receipt["status"]}.')
+        name = next(tool["function"]["name"] for tool in tools if tool["function"]["name"] != "search")
+        args = {"use": "issued_order"} if name == FILE else {}
+        return Response(content="", tool_call={"id": f"stub-{name}", "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(args)}})
 
 
 @dataclass(frozen=True)
-class DeepSeekHarnessPolicy:
+class TinyAgentPolicy:
     model: str | None = None
-
-    def _chat(self, system_prompt, material, stub_response):
-        from deepseek_runtime import run_text_prompt
-
-        return run_text_prompt(
-            system_prompt,
-            json.dumps(material, ensure_ascii=False),
-            model=self.model,
-            stub_response=stub_response,
-        )
+    stub: bool = False
 
     def acknowledge(self, order, conversation):
-        return self._chat(
-            "Acknowledge the latest work-card request in one sentence. "
-            "Refer only to details received so far.",
-            {"issued_order": order, "conversation": conversation},
-            "Received the work-card request.",
+        from tinyagent_runtime import run_text_prompt
+        return run_text_prompt("Acknowledge the latest employee request in one sentence.",
+                               json.dumps({"issued_order": order, "conversation": conversation}),
+                               model=self.model, stub_response="Received the work-card request.")
+
+    def execute(self, order, conversation, tools, transcript):
+        model = FixtureModel() if self.stub else DeepSeekModel(self.model)
+        instruction = (
+            "Process the scheduled work card. Consult the business tools you need, one at a time. "
+            "When ready, call file_work_note exactly once, with use set to issued_order "
+            "to retain the original fields or observed_updates to adopt revised fields. "
+            "Workflow skills describe procedures. A prior receipt summary applies only to its "
+            "owner, card and workflow. After receiving the filing receipt, report its outcome."
         )
-
-    def plan_reads(self, order, conversation, tools):
-        from enterprise_harness import READ_TOOLS
-
-        response = self._chat(
-            "Choose the simulated services you need before filing this employee's work note. "
-            "Return one JSON object with key \"reads\" and an ordered list of distinct names "
-            "from the supplied tool directory. An empty list is allowed.",
-            {"issued_order": order, "conversation": conversation,
-             "tool_directory": {name: READ_TOOLS[name] for name in tools}},
-            json.dumps({"reads": tools}),
-        )
-        try:
-            plan = json.loads(strip_code_fences(response))
-            if not isinstance(plan, dict) or set(plan) != {"reads"} or not isinstance(plan["reads"], list):
-                raise ValueError("expected a read plan")
-        except (TypeError, ValueError) as exc:
-            raise ValueError("DeepSeek Harness did not return a work-card read plan") from exc
-        return plan["reads"]
-
-    def __call__(self, visible):
-        response = self._chat(_ROLE, visible, '{"use":"issued_order"}')
-        try:
-            choice = json.loads(strip_code_fences(response))
-            if not isinstance(choice, dict) or set(choice) != {"use"}:
-                raise ValueError("expected one choice")
-            decision = _CHOICES[choice["use"]]
-        except (ValueError, TypeError, KeyError) as exc:
-            raise ValueError("DeepSeek Harness did not return a supported work-card choice") from exc
-        return {"decision": decision, "reason_code": "work_card_choice"}
-
-    def finalize(self, visible, receipt):
-        return self._chat(
-            "Report to the employee in one sentence what the simulated work-card service "
-            "recorded. Ground your reply in its final receipt.",
-            {"work_order": visible["issued_order"], "service_receipt": receipt},
-            f'The work-card service recorded the status {receipt["status"]}.',
+        return run_agent(
+            instruction,
+            json.dumps({"issued_order": order, "conversation": conversation}, ensure_ascii=False),
+            model,
+            tools=tools,
+            max_steps=len(tools.registry) + 3, transcript=transcript,
         )

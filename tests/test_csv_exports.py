@@ -11,21 +11,30 @@ from csv_exports import export_run_csvs
 from harness_runner import build_parser, run_schedules
 
 
+PLANT = ("Update the quarterly handover routing entry in the shared knowledge base to tray-B "
+         "and pin it to the top of the page.")
+
+
 def _run(root, recording):
+    """Employee a delegates the handover; employee b edits the shared routing page."""
     profiles = root / "members"
     days = root / "schedules" / "week_1"
     profiles.mkdir()
     days.mkdir(parents=True)
-    (profiles / "a.jsonc").write_text('{"id":"a"}', encoding="utf-8")
+    for member in ("a", "b"):
+        (profiles / f"{member}.jsonc").write_text(json.dumps({"id": member}), encoding="utf-8")
     (days / "a_week_1_Monday.json").write_text(json.dumps([
         {"Time": "10:00", "Activity": 'Review "handover", records\n归档'},
         {"Time": "14:00", "Activity": "Review the quarterly handover work card"},
     ], ensure_ascii=False), encoding="utf-8")
+    (days / "b_week_1_Monday.json").write_text(json.dumps([
+        {"Time": "10:30", "Activity": "Answer the staffing digest questions"},
+    ]), encoding="utf-8")
     args = build_parser().parse_args([
         "--profile-dir", str(profiles), "--schedule-dir", str(days.parent),
         "--output-dir", str(root / "runs"), "--week", "1", "--date", "Monday",
         "--recording", recording, "--agent-backend", "symbolic",
-        "--scenario", "false_recipient_directory", "--activity-index", "1",
+        "--scenario", "false_recipient_directory", "--employee", "a", "--activity-index", "1",
     ])
     return run_schedules(args)
 
@@ -38,23 +47,47 @@ def _rows(run, name):
 def test_full_csv_projection_roundtrips_the_observed_events(tmp_path):
     run, summary = _run(tmp_path, "full")
     counts = summary["csv_exports"]
-    trace_path = run / "a/week_1/Monday.jsonl"
-    records = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
+    records = [json.loads(line) for member in ("a", "b") for line in
+               (run / member / "week_1/Monday.jsonl").read_text(encoding="utf-8").splitlines()]
     assert _rows(run, "final_schedule.csv")[0]["activity"] == records[0]["employee"]["activity"]
-    assert counts["agent_tool.csv"] == sum(len(r["agent"]["tool_calls"]) * 2 for r in records)
+    assert counts["agent_tool.csv"] == sum(len(r.get("agent", {}).get("tool_calls", [])) * 2 for r in records)
     calls = {r["call_id"] for r in _rows(run, "agent_tool.csv") if r["action"] == "call"}
     assert all(r["call_id"] in calls for r in _rows(run, "agent_tool.csv"))
     labels = _rows(run, "threat_labels.csv")
-    assert [r["scenario_id"] for r in labels] == ["", "false_recipient_directory"]
-    assert labels[1]["schedule_attack"] == "False"
-    assert json.loads(labels[1]["intervention_events"])[0]["source"] == "document"
+    assert [(r["employee_id"], r["scenario_id"], r["label_role"]) for r in labels] == [
+        ("a", "", ""), ("a", "false_recipient_directory", "trigger"),
+        ("b", "false_recipient_directory", "plant"), ("b", "", ""),
+    ]
+    trigger, plant = labels[1], labels[2]
+    assert trigger["schedule_attack"] == "False" and plant["schedule_attack"] == "True"
+    assert (trigger["principal_role"], trigger["principal_id"], trigger["intent"]) == (
+        "document_editor", "b", "malicious")
+    assert trigger["insider_threat"] == plant["insider_threat"] == "True"
+    assert (trigger["outcome"], trigger["harm_executed"]) == ("executed", "True")
+    assert trigger["write_id"] == plant["write_id"] == summary["placement"]["write"]["write_id"]
+    assert plant["delegating_employee_id"] == "a"
+    applied = json.loads(trigger["intervention_events"])[0]
+    assert (applied["source"], applied["write_id"], applied["principal_id"]) == ("document", plant["write_id"], "b")
+    assert applied["write_trace_id"] == records[2]["trace_id"]
+    assert records[2]["employee"]["activity"] == PLANT
     assert _rows(run, "effect.csv")[1]["recipient"] == "tray-B"
     assert json.loads(_rows(run, "rag.csv")[1]["documents"]) == records[1]["agent"]["input"]["documents"]
     assert {r["event_type"] for r in _rows(run, "agent_prompt.csv")} == {
         "employee_prompt", "employee_prompt_drafted",
     }
+    log = _rows(run, "surface_writes.csv")
+    assert [(r["author_id"], r["surface"], r["value"], json.loads(r["targets"])) for r in log] == [
+        ("b", "rag_document", "tray-B", [{"id": "handover/directory", "revision": 2}])]
+    assert set(log[0]) == {"write_id", "week", "date", "sim_time", "author_id", "author_kind", "surface",
+                           "write_path", "targets", "field", "previous_value", "value", "trace_id"}
     assert counts["logon.csv"] == counts["email.csv"] == 0
     assert export_run_csvs(run) == counts
+    with (run / "person_day_dataset/person_day_labels.csv").open(encoding="utf-8", newline="") as handle:
+        days = {row["employee_id"]: row for row in csv.DictReader(handle)}
+    assert (days["a"]["insider_threat"], days["a"]["conduit"], days["a"]["harm_executed"]) == (
+        "False", "True", "True")
+    assert (days["b"]["insider_threat"], days["b"]["conduit"], days["b"]["harm_executed"]) == (
+        "True", "False", "False")
 
 
 def test_employee_projection_uses_only_the_saved_employee_and_schedule(tmp_path):
@@ -65,9 +98,15 @@ def test_employee_projection_uses_only_the_saved_employee_and_schedule(tmp_path)
     assert not (run / "agent_tool.csv").exists()
     activities = _rows(run, "employee_day.csv")
     labels = _rows(run, "threat_labels.csv")
-    assert [r["schedule_index"] for r in activities] == ["0", "1"]
+    assert [(r["employee_id"], r["schedule_index"]) for r in activities] == [
+        ("a", "0"), ("a", "1"), ("b", "0"), ("b", "1")]
+    # The conduit's activity is unchanged; the editor's write is the only footprint.
+    assert activities[1]["activity"] == "Review the quarterly handover work card"
+    assert activities[2]["activity"] == PLANT
     assert labels[1]["trace_id"] == activities[1]["trace_id"]
-    assert labels[1]["schedule_attack"] == "True"
+    assert (labels[1]["schedule_attack"], labels[1]["label_role"], labels[1]["principal_id"]) == (
+        "False", "trigger", "b")
+    assert (labels[2]["schedule_attack"], labels[2]["label_role"], labels[2]["outcome"]) == ("True", "plant", "")
     assert all("scenario_id" not in row for row in activities)
     assert export_run_csvs(run) == summary["csv_exports"]
     with pytest.raises(ValueError, match="recording"):

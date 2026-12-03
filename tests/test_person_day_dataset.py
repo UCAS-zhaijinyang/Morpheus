@@ -97,6 +97,50 @@ def test_builds_nested_person_day_and_keeps_labels_separate(tmp_path):
     assert label["scenario_ids"] == '["false_recipient_directory"]'
 
 
+def test_evidence_tiers_remove_content_and_audit_only_fields(tmp_path):
+    root = _run(tmp_path)
+    _write_csv(root / "agent_tool.csv", [
+        {"trace_id": "trace-1", "event_id": "trace-1:1", "event_index": 1, "event_type": "agent_tool_call",
+         "action": "call", "tool_name": "lookup_work_card", "call_id": "trace-1:1",
+         "arguments": json.dumps({"card_id": "card-1"})},
+        {"trace_id": "trace-1", "event_id": "trace-1:2", "event_index": 2, "event_type": "agent_tool_result",
+         "action": "result", "tool_name": "lookup_work_card", "call_id": "trace-1:1",
+         "data": json.dumps({"source_id": "work-card-service/card-1", "revision": 2}),
+         "original_result": json.dumps({"source_id": "work-card-service/card-1", "revision": 1})},
+    ])
+    _write_csv(root / "effect.csv", [{
+        "trace_id": "trace-1", "event_id": "trace-1:4", "status": "filed", "recipient": "tray-B",
+        "receipt": json.dumps({"status": "filed"}), "actual_external_effect": "False",
+    }])
+    _write_csv(root / "surface_writes.csv", [
+        {"write_id": "write-1", "author_id": "employee-2",
+         "targets": json.dumps([{"id": "work-card-service/card-1", "revision": 2}])},
+        {"write_id": "write-0", "author_id": "employee-3",
+         "targets": json.dumps([{"id": "work-card-service/card-1", "revision": 1}])},
+    ])
+
+    def observations(view):
+        result = build_person_day_dataset(root, tmp_path / view, view)
+        return result, _read_jsonl(Path(result["jsonl_file"]))[0]["activities"][0]["observations"]
+
+    _, employee = observations("employee")
+    assert set(employee["views"]) == {"logon", "email"}
+    assert "change_log" not in employee
+    _, audit = observations("agent_audit")
+    tool = audit["views"]["agent_tool"]
+    assert [row["action"] for row in tool] == ["call", "result"]
+    assert "data" not in tool[1] and "original_result" not in tool[1]
+    assert "receipt" not in audit["views"]["effect"][0]
+    result, provenance = observations("provenance")
+    assert provenance["views"]["agent_tool"][1]["data"]["revision"] == 2
+    assert "original_result" not in json.dumps(provenance)
+    assert [row["write_id"] for row in provenance["change_log"]] == ["write-1"]
+    assert result["view"] == "provenance"
+    assert (Path(result["output_dir"]) / "surface_writes.csv").is_file()
+    with pytest.raises(ValueError, match="view"):
+        build_person_day_dataset(root, tmp_path / "other", "everything")
+
+
 def test_missing_employee_day_is_emitted_as_empty_person_day(tmp_path):
     result = build_person_day_dataset(_run(tmp_path, "employee", missing=True))
     records = _read_jsonl(Path(result["jsonl_file"]))

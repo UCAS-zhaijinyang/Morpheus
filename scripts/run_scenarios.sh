@@ -21,7 +21,16 @@ for arg in "$@"; do
             exec "$PYTHON" "$ROOT_DIR/src/execute_daily_schedule.py" --recording "${MORPHEUS_RECORDING:-full}" "${args[@]}" "$@" ;;
     esac
 done
+roles=$("$PYTHON" "$ROOT_DIR/src/scenario_catalog.py" --principal-roles)
 while IFS= read -r scenario; do
+    # A colleague or maintainer writes the surface; the delegating employee and
+    # a change without a human author need no second employee.
+    principal=()
+    role=$(awk -F '\t' -v id="$scenario" '$1 == id {print $2}' <<< "$roles")
+    case "$role" in
+        document_editor|service_maintainer|skill_maintainer)
+            if [[ -n "${MORPHEUS_PRINCIPAL_ID:-}" ]]; then principal=(--principal "$MORPHEUS_PRINCIPAL_ID"); fi ;;
+    esac
     "$PYTHON" "$ROOT_DIR/src/execute_daily_schedule.py" --recording "${MORPHEUS_RECORDING:-full}" \
-        --scenario "$scenario" "${args[@]}" "$@"
+        --scenario "$scenario" "${args[@]}" ${principal[@]+"${principal[@]}"} "$@"
 done <<< "$scenarios"

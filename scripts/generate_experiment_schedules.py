@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Generate the three Morpheus organization schedules used by the experiment.
+
+Each scenario follows the Harness planning flow: organization profile,
+employee profiles, department-head council, department meetings, weekly
+goals, and daily schedules. A scenario has 100 employees and ten
+Monday-to-Friday weeks, which is 50 workdays from 10:00 to 19:00.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = ROOT / ".venv" / "bin" / "python"
+OUTPUT_ROOT = Path(
+    os.environ.get(
+        "MORPHEUS_EXPERIMENT_DIR",
+        str(ROOT.parent / "experiment_schedules"),
+    )
+)
+
+SCENARIOS = {
+    "internet": {
+        "company_id": "internet_company",
+        "company_type": "Internet Software Company (Multi-tenant Business Software)",
+        "goal": (
+            "The goal of your company is to operate and improve a multi-tenant "
+            "online business-software service, with customer support, engineering, "
+            "and reliability teams handling incidents together while keeping customer "
+            "and tenant data inside approved boundaries."
+        ),
+    },
+    "finance": {
+        "company_id": "finance_institution",
+        "company_type": "Financial Institution (Securities Firm)",
+        "goal": (
+            "The goal of your institution is to run research, risk, operations, "
+            "and compliance for a securities firm under written supervisory procedures, "
+            "including approvals, reviewer identity, retention, and books-and-records."
+        ),
+    },
+    "ai": {
+        "company_id": "ai_company",
+        "company_type": "AI Model Development Company",
+        "goal": (
+            "The goal of your company is to prepare data, evaluate a generative model, "
+            "complete safety review, and release an approved model version with recorded "
+            "experiment, version, owner, and intended use."
+        ),
+    },
+}
+
+STAGES = (
+    "organization_profile_generation.py",
+    "profile_generation.py",
+    "department_goal_coordination.py",
+    "weekly_goal_distribution.py",
+    "daily_schedule_generation.py",
+)
+
+
+def scenario_env(name: str) -> dict[str, str]:
+    spec = SCENARIOS[name]
+    env = os.environ.copy()
+    env.update(
+        {
+            "MORPHEUS_BASE_DIR": str(OUTPUT_ROOT),
+            "MORPHEUS_RUN_NAME": name,
+            "MORPHEUS_COMPANY_ID": spec["company_id"],
+            "MORPHEUS_COMPANY_TYPE": spec["company_type"],
+            "MORPHEUS_GOAL": spec["goal"],
+            "MORPHEUS_EMPLOYEE_NUMBER": "100",
+            "MORPHEUS_PERIOD_WEEKS": "10",
+            "MORPHEUS_WORKDAY_START": "10:00",
+            "MORPHEUS_WORKDAY_END": "19:00",
+            "MORPHEUS_WORK_DAYS": "Monday,Tuesday,Wednesday,Thursday,Friday",
+            "MORPHEUS_SCALE_WORKERS": os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
+            "DEEPSEEK_MODEL": os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
+    return env
+
+
+def write_manifest(name: str) -> None:
+    directory = OUTPUT_ROOT / name
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "scenario": name,
+        **SCENARIOS[name],
+        "employee_number": 100,
+        "period_weeks": 10,
+        "work_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+        "workday": "10:00-19:00",
+        "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
+        "pipeline": list(STAGES),
+    }
+    (directory / "scenario_manifest.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def verify(name: str) -> bool:
+    root = OUTPUT_ROOT / name
+    profiles = list((root / "generated_members").glob("*.jsonc"))
+    day_files = list((root / "init_schedule").glob("week_*/*_week_*_*.json"))
+    weeks = list((root / "meeting_logs").glob("meeting_schedule_week_*.json"))
+    invalid = 0
+    for path in day_files:
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            invalid += 1
+            continue
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or not str(row.get("Time") or "").strip()
+            or not str(row.get("Activity") or "").strip()
+            for row in rows
+        ):
+            invalid += 1
+    summary = {
+        "profiles": len(profiles),
+        "weekly_goal_files": len(weeks),
+        "daily_schedule_files": len(day_files),
+        "invalid_daily_schedule_files": invalid,
+        "expected_profiles": 100,
+        "expected_weeks": 10,
+        "expected_daily_schedule_files": 5000,
+    }
+    summary["complete"] = (
+        summary["profiles"] == 100
+        and summary["weekly_goal_files"] == 10
+        and summary["daily_schedule_files"] == 5000
+        and invalid == 0
+    )
+    (root / "schedule_coverage.json").write_text(
+        json.dumps(summary, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(name, json.dumps(summary))
+    return bool(summary["complete"])
+
+
+def run_scenario(name: str) -> int:
+    if name not in SCENARIOS:
+        print(f"Unknown scenario: {name}")
+        return 2
+    write_manifest(name)
+    env = scenario_env(name)
+    log_path = OUTPUT_ROOT / name / "pipeline.log"
+    with log_path.open("a", encoding="utf-8") as log:
+        log.write(f"\n=== scenario {name} ===\n")
+        for stage in STAGES:
+            for attempt in range(1, 6):
+                log.write(f"\n--- {stage} attempt {attempt} ---\n")
+                log.flush()
+                result = subprocess.run(
+                    [str(PYTHON), "-u", str(ROOT / "src" / stage)],
+                    cwd=ROOT,
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
+                if result.returncode == 0:
+                    break
+                log.write(f"\n[WARN] {stage} exited {result.returncode}\n")
+                log.flush()
+            else:
+                log.write(f"\n[Error] {stage} failed after retries\n")
+                print(f"{name}: {stage} failed")
+                return 1
+    return 0 if verify(name) else 1
+
+
+def main() -> int:
+    names = sys.argv[1:] or list(SCENARIOS)
+    status = 0
+    for name in names:
+        status = run_scenario(name) or status
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

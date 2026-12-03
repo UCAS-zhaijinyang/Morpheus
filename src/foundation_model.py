@@ -3,11 +3,11 @@
 #
 # SPDX-License-Identifier: MIT
 # ===============================================================================
-"""Compatibility wrapper for structured calls through DeepSeek Harness."""
+"""Compatibility wrapper for structured generation through TinyAgent."""
 
 from __future__ import annotations
 
-from deepseek_runtime import run_prompt, run_text_prompt
+from tinyagent_runtime import run_text_prompt
 
 
 def run_llm(
@@ -19,11 +19,9 @@ def run_llm(
 ) -> str:
     """Run a lightweight model request through the same Harness as tasks."""
 
-    if role == "employee":
-        return run_text_prompt(system_prompt, user_prompt, role=role)
-    return run_prompt(
+    return run_text_prompt(
         system_prompt,
         user_prompt,
-        temperature=temperature,
         role=role,
+        temperature=temperature,
     )

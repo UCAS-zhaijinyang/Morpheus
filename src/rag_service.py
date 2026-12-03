@@ -138,9 +138,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Serve Morpheus enterprise documents over loopback.")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--corpus", type=Path)
+    parser.add_argument("--rag-hybrid-models", nargs=2, metavar=("EMBEDDING", "RERANKER"))
     args = parser.parse_args(argv)
     try:
-        with RagServer(KnowledgeBase.from_file(args.corpus), args.port) as server:
+        with RagServer(KnowledgeBase.from_file(args.corpus, hybrid_models=args.rag_hybrid_models), args.port) as server:
             print(f"http://127.0.0.1:{server.server_port}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:

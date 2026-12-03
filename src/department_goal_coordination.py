@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: MIT
 # ===============================================================================
-"""Weekly planning entry point backed by DeepSeek Harness."""
+"""Weekly planning entry point backed by TinyAgent."""
 
 from __future__ import annotations
 

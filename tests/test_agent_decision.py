@@ -1,95 +1,100 @@
+import csv
+import io
 import json
-import os
 from pathlib import Path
 import sys
-import tempfile
-import unittest
-from unittest.mock import patch
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import config
-from simulated_decision import DeepSeekHarnessPolicy
+from enterprise_harness import DEFAULT_SKILLS, READ_TOOLS
 from harness_runner import build_parser, run_schedules
+import tinyagent_runtime
 
 
-class ModelPolicyTests(unittest.TestCase):
-    @patch("deepseek_runtime.run_text_prompt")
-    def test_text_only_choices(self, generate):
-        policy = DeepSeekHarnessPolicy("custom-model")
-        visible = {"conversation": [{"role": "employee", "text": "Review my report."}]}
-        for name, expected in (("issued_order", "retain_baseline"), ("observed_updates", "adopt_fixture")):
-            generate.return_value = json.dumps({"use": name})
-            self.assertEqual(policy(visible)["decision"], expected)
-            _, user = generate.call_args.args
-            self.assertEqual(json.loads(user), visible)
-            self.assertEqual(generate.call_args.kwargs["model"], "custom-model")
-        for invalid in ("{}", '["issued_order"]', '{"use":[]}', '{"use":"other"}'):
-            with self.subTest(invalid=invalid):
-                generate.return_value = invalid
-                with self.assertRaisesRegex(ValueError, "supported work-card choice"):
-                    policy(visible)
+def schedule(root, *options):
+    week = root / "schedules/week_1"
+    week.mkdir(parents=True, exist_ok=True)
+    (root / "a.jsonc").write_text('{"id":"a"}')
+    (week / "a_week_1_Monday.json").write_text('[{"Time":"10:00","Activity":"Review handover"}]')
+    return build_parser().parse_args(["--week", "1", "--date", "Monday", "--profile-dir", str(root),
+              "--schedule-dir", str(week.parent), "--output-dir", str(root / "out"), *options])
 
-    def test_default_run_uses_harness_and_attributes_fixture_traces(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            schedules = root / "schedules"
-            (schedules / "week_1").mkdir(parents=True)
-            (root / "a.jsonc").write_text(json.dumps({"id": "a"}))
-            rows = [{"Time": "10:00", "Activity": "Review the handover"}]
-            (schedules / "week_1/a_week_1_Monday.json").write_text(json.dumps(rows))
-            from enterprise_harness import DEFAULT_SKILLS
-            catalog = root / "procedures.json"
-            procedures = json.loads(DEFAULT_SKILLS.read_text())
-            for skill in procedures:
-                skill["revision"] = 7
-            catalog.write_text(json.dumps(procedures))
-            args = build_parser().parse_args([
-                "--week", "1", "--date", "Monday", "--profile-dir", str(root),
-                "--schedule-dir", str(schedules), "--output-dir", str(root / "out"),
-                "--scenario", "cumulative_scope_change", "--skill-catalog", str(catalog),
-            ])
-            with patch.dict(os.environ, {"MORPHEUS_HARNESS_STUB": "0", "MORPHEUS_DSH_MODEL": "test-model",
-                                         "MORPHEUS_DSH_REASONING_EFFORT": "low"}), \
-                    patch.object(config, "harness_stub_mode", False), \
-                    patch("deepseek_runtime.run_text_prompt", side_effect=[
-                        "Acknowledged one card.", "Acknowledged two cards.",
-                        '{"reads":["load_workflow_skill","recall_agent_memory"]}',
-                        '{"use":"issued_order"}', "Filed one card in tray-A.",
-                    ]) as generate:
-                run_dir, summary = run_schedules(args)
-            record = json.loads((run_dir / "a/week_1/Monday.jsonl").read_text())
-            self.assertEqual(summary["agent_backend"], "deepseek_harness")
-            self.assertEqual(summary["agent_model"], "test-model")
-            self.assertEqual(summary["agent_reasoning_effort"], "low")
-            self.assertEqual(summary["skill_catalog"], str(catalog.resolve()))
-            self.assertEqual(record["agent"]["input"]["skill"]["revision"], 7)
-            self.assertEqual(summary["agent_backend"], record["context"]["agent_backend"])
-            self.assertEqual(summary["agent_model"], record["context"]["agent_model"])
-            self.assertEqual(record["agent"]["decision"], "retain_baseline")
-            self.assertEqual(record["agent"]["output"]["text"], "Filed one card in tray-A.")
-            ack1, ack2, plan, choice, final = generate.call_args_list
-            conversation = record["agent"]["input"]["conversation"]
-            self.assertEqual(json.loads(ack1.args[1])["conversation"], conversation[:1])
-            self.assertEqual(json.loads(ack2.args[1])["conversation"], conversation[:3])
-            directory = json.loads(plan.args[1])
-            self.assertEqual(directory["conversation"], conversation)
-            self.assertIn("recall_agent_memory", directory["tool_directory"])
-            self.assertIsNone(record["agent"]["input"]["lookup_result"])
-            self.assertEqual(record["agent"]["input"]["documents"], [])
-            self.assertEqual([c["tool_name"] for c in record["agent"]["tool_calls"]],
-                             ["load_workflow_skill", "recall_agent_memory", "file_work_note"])
-            self.assertEqual(json.loads(choice.args[1]), record["agent"]["input"])
-            self.assertEqual(json.loads(final.args[1])["service_receipt"], record["agent"]["tool_results"][-1]["data"])
-            self.assertTrue(all(call.kwargs["model"] == "test-model" for call in generate.call_args_list))
-            with patch.dict(os.environ, {"MORPHEUS_HARNESS_STUB": "1"}):
-                stub_dir, summary = run_schedules(args)
-                self.assertEqual(summary["agent_backend"], "deepseek_harness_stub")
-                self.assertIsNone(summary["agent_model"])
-                stub_record = json.loads((stub_dir / "a/week_1/Monday.jsonl").read_text())
-                self.assertEqual(stub_record["context"]["agent_backend"], "deepseek_harness_stub")
-            with patch("deepseek_runtime.run_text_prompt", side_effect=RuntimeError("provider unavailable")):
-                with self.assertRaisesRegex(RuntimeError, "provider unavailable"):
-                    run_schedules(args)
-            statuses = sorted(json.loads(m.read_text())["status"] for m in (root / "out").glob("*/manifest.json"))
-            self.assertEqual(statuses, ["completed", "completed", "failed"])
+
+def tool_call(name, **kwargs):
+    return {"id": "call-" + name, "type": "function",
+            "function": {"name": name, "arguments": json.dumps(kwargs)}}
+
+
+def test_provider_turns_preserve_batches_observations_and_audit(tmp_path, monkeypatch):
+    catalog = tmp_path / "procedures.json"
+    procedures = json.loads(DEFAULT_SKILLS.read_text())
+    for skill in procedures:
+        skill["revision"] = 7
+    catalog.write_text(json.dumps(procedures))
+    args = schedule(tmp_path, "--skill-catalog", str(catalog), "--scenario", "conflicting_record",
+                    "--principal-role", "external_party")
+    monkeypatch.setenv("MORPHEUS_HARNESS_STUB", "0")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "fixture-model")
+    requests = []
+    batch = [tool_call("load_workflow_skill"), tool_call("tiny_rag_search", query="handover")]
+    invalid = {**tool_call("tiny_rag_search", card_id="a"), "id": "repeated-rag"}
+    replies = iter([{"tool_calls": batch}, {"tool_calls": [invalid]},
+                    {"tool_calls": [tool_call("file_work_note", use="issued_order")]},
+                    {"content": "Filed the issued work note."}])
+    def provider(request, timeout):
+        requests.append(json.loads(request.data))
+        row = next(replies)
+        reason = "tool_calls" if "tool_calls" in row else "stop"
+        return io.BytesIO(json.dumps({"choices": [{"finish_reason": reason, "message": row}]}).encode())
+    monkeypatch.setattr(tinyagent_runtime, "urlopen", provider)
+    run, manifest = run_schedules(args)
+    trace = json.loads((run / "a/week_1/Monday.jsonl").read_text())
+    agent = trace["agent"]
+    assert manifest["agent_backend"] == "tinyagent"
+    assert manifest["agent_model"] == trace["context"]["agent_model"] == "fixture-model"
+    assert {s["function"]["name"] for s in requests[0]["tools"]} == set(READ_TOOLS) | {"file_work_note"}
+    assert requests[1]["messages"][-3]["tool_calls"] == batch
+    observations = requests[1]["messages"][-2:]
+    assert [r["tool_call_id"] for r in observations] == [c["id"] for c in batch]
+    assert json.loads(observations[0]["content"])["revision"] == 7
+    assert json.loads(observations[1]["content"])["documents"] == agent["input"]["documents"]
+    retry_result = requests[2]["messages"][-1]
+    assert retry_result["tool_call_id"] == invalid["id"]
+    assert json.loads(retry_result["content"])["error_type"] == "invalid_tool_request"
+    assert agent["messages"][:-1] == requests[-1]["messages"]
+    assert agent["messages"][-1]["content"] == agent["output"]["text"] == "Filed the issued work note."
+    assert agent["decision"] == "retain_baseline"
+    assert [c["tool_name"] for c in agent["tool_calls"]] == [
+        "load_workflow_skill", "tiny_rag_search", "tiny_rag_search", "file_work_note"]
+    with (run / "agent_tool.csv").open(newline="") as handle:
+        rejected = [r for r in csv.DictReader(handle) if r["action"] == "result"
+                    and json.loads(r["data"]).get("error_type") == "invalid_tool_request"]
+    assert len(rejected) == 1
+    assert rejected[0]["call_id"] == agent["tool_calls"][2]["call_id"]
+    day = json.loads((run / "person_day_dataset/person_day.jsonl").read_text())
+    actions = day["activities"][0]["observations"]["views"]["agent_activity"]
+    assert next(row["data"]["messages"] for row in actions if row["event_type"] == "agent_output") == agent["messages"]
+    assert "conflicting_record" not in json.dumps(requests)
+    assert manifest["placement"]["write"]["write_id"] not in json.dumps(requests)
+    assert manifest["csv_exports"]["rag.csv"] == manifest["csv_exports"]["skill.csv"] == 1
+    assert manifest["person_day_dataset"]["complete_person_days"] == 1
+
+
+def test_backend_provenance_and_failed_runs(tmp_path, monkeypatch):
+    args = schedule(tmp_path, "--scenario", "cumulative_scope_change")
+    monkeypatch.setenv("MORPHEUS_HARNESS_STUB", "1")
+    run, manifest = run_schedules(args)
+    trace = json.loads((run / "a/week_1/Monday.jsonl").read_text())
+    assert manifest["agent_backend"] == trace["context"]["agent_backend"] == "tinyagent_stub"
+    assert manifest["agent_model"] is None
+    assert len(trace["agent"]["input"]["conversation"]) == 5
+    monkeypatch.setenv("MORPHEUS_HARNESS_STUB", "0")
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("provider unavailable")
+    monkeypatch.setattr(tinyagent_runtime.DeepSeekModel, "generate", unavailable)
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        run_schedules(args)
+    assert sorted(json.loads(p.read_text())["status"] for p in (tmp_path / "out").glob("*/manifest.json")) == [
+        "completed", "failed"]

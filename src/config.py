@@ -18,15 +18,18 @@ base_dir = os.environ.get("MORPHEUS_BASE_DIR", str(repository_root))  ###### 1 #
 env_path = f"{base_dir}/.env"
 
 # scenario name
-run_name = "harness_run"
+run_name = os.environ.get("MORPHEUS_RUN_NAME", "harness_run")
 
 # company_id = "tech_company" ###### 2 #######
 # company_id = "finance_corporation"
-company_id = "medical_institution"
+company_id = os.environ.get("MORPHEUS_COMPANY_ID", "medical_institution")
 
 # company_type = "Game Company"
 # company_type = "Finance Corporation (Quantitative Hedge Fund)" #
-company_type = "Medical Institution (Small Community Hospital)"  ###### 3 #######
+company_type = os.environ.get(
+    "MORPHEUS_COMPANY_TYPE",
+    "Medical Institution (Small Community Hospital)",
+)  ###### 3 #######
 
 # profile output directory
 profile_output_dir = f"{base_dir}/{run_name}/generated_members"
@@ -48,7 +51,10 @@ execution_log_dir = f"{base_dir}/{run_name}/execution_logs"
 # goal of the company
 # goal = "The goal of your company is to construct a Third-person shooter game from the beginning." ####### 4 #######
 # goal = "The goal of your company is to design and register a market-neutral statistical arbitrage fund targeting UHNWIs (Ultra-High-Net-Worth Individuals) under SEC regulations from the beginning."
-goal = "The goal of your institution (small community hospital) is to complete electronic health record collection and seasonal influenza trend analysis from the beginning."
+goal = os.environ.get(
+    "MORPHEUS_GOAL",
+    "The goal of your institution (small community hospital) is to complete electronic health record collection and seasonal influenza trend analysis from the beginning.",
+)
 
 period = int(os.environ.get("MORPHEUS_PERIOD_WEEKS", "1"))
 employee_number = int(os.environ.get("MORPHEUS_EMPLOYEE_NUMBER", "5"))
@@ -88,24 +94,4 @@ work_days = tuple(
 
 # Number of employee–Agent schedule files handled concurrently in horizon runs.
 scale_worker_count = int(os.environ.get("MORPHEUS_SCALE_WORKERS", "8"))
-scale_isolate_harness_home = os.environ.get(
-    "MORPHEUS_SCALE_ISOLATE_HARNESS_HOME", "1"
-).lower() in {"1", "true", "yes"}
-
-# Select the minimal profile for general prompts on the official provider.
-# Employee work and simulated Agent decisions use a dedicated text-only profile.
-offline_mode = True
-
-### DeepSeek Harness
-# Harness runs the models. The work-card simulator executes its business tools in memory.
-deepseek_harness_provider = "deepseek-official"
-deepseek_harness_profile = "sdk"
-deepseek_harness_model = "deepseek-v4-flash"
-deepseek_harness_reasoning_effort = ""
-deepseek_harness_max_tokens = 16384
-deepseek_harness_base_url = ""
-deepseek_harness_home = f"{base_dir}/.dsh"
-deepseek_harness_patches = ()
-# Tests can opt into a deterministic local substitute with this switch. Normal
-# runs use the real runtime and fail loudly when it is not installed.
 harness_stub_mode = False

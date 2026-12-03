@@ -1,4 +1,4 @@
-"""DeepSeek Search and Fetch API client."""
+"""DeepSeek public web search client."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ load_dotenv()
 
 
 class DeepSeekSearchError(RuntimeError):
-    """Raised when the DeepSeek Search or Fetch API cannot return a result."""
+    """Raised when the DeepSeek Search API cannot return a result."""
 
 
 def _base_url() -> str:
@@ -25,9 +25,11 @@ def _base_url() -> str:
 
 
 def _api_key() -> str:
-    api_key = os.environ.get("DEEPSEEK_SEARCH_API_KEY")
+    # Search uses the same official DeepSeek credential by default. A
+    # separate key remains available for deployments that isolate search.
+    api_key = os.environ.get("DEEPSEEK_SEARCH_API_KEY") or os.environ.get("DEEPSEEK_API_KEY")
     if not api_key:
-        raise DeepSeekSearchError("DEEPSEEK_SEARCH_API_KEY is not configured")
+        raise DeepSeekSearchError("DEEPSEEK_API_KEY is not configured for search")
     return api_key
 
 
@@ -85,14 +87,14 @@ def search_web(
         payload["localization"] = localization
 
     response = _post("/tools/search", payload)
-    results = response.get("results", [])
+    results = response.get("results")
     if not isinstance(results, list):
         raise DeepSeekSearchError("DeepSeek Search response has invalid results")
     return [item for item in results if isinstance(item, dict)]
 
 
 def fetch_webpage(url: str) -> dict[str, str]:
-    """Fetch one webpage as Markdown through DeepSeek Fetch API."""
+    """Fetch one webpage as Markdown through the DeepSeek Fetch API."""
 
     normalized_url = str(url or "").strip()
     if not normalized_url.startswith(("http://", "https://")):
@@ -106,7 +108,7 @@ def fetch_webpage(url: str) -> dict[str, str]:
 
 
 def format_search_context(results: list[dict[str, Any]], limit: int = 5) -> str:
-    """Format search results for a downstream employee or tool-agent prompt."""
+    """Format search results for a downstream text prompt or report."""
 
     rows = []
     for index, result in enumerate(results[:limit], start=1):

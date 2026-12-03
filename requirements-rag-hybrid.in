@@ -1,0 +1,6 @@
+-r requirements.txt
+faiss-cpu
+jieba
+loguru
+sentence-transformers>=3,<6
+transformers>=4.44,<5

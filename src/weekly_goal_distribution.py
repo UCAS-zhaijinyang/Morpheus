@@ -5,6 +5,7 @@
 # ==============================================================================
 import json
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -91,6 +92,18 @@ def summarize_weekly_schedule(meeting_log_dir: str, id_list, id_role_map: dict, 
     write_planning_json(directory / f"meeting_schedule_week_{week_id}.json", [result[i] for i in id_list])
 
 
+def _week_ready(path: Path, id_list) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(rows, list):
+        return False
+    return {row.get("id") for row in rows if isinstance(row, dict)} == set(id_list)
+
+
 def _summarize_week(job):
     meeting_log_dir, id_list, id_role_map, week_id = job
     summarize_weekly_schedule(meeting_log_dir, id_list, id_role_map, week_id)
@@ -115,16 +128,25 @@ if __name__ == "__main__":
             id_list.append(member_profile['id'])
     ########################
 
-    if config.scale_isolate_harness_home:
-        os.environ.setdefault("MORPHEUS_DSH_ISOLATE_HOME", "1")
-    jobs = [
-        (config.meeting_log_dir, id_list, id_role_map, week_id)
-        for week_id in range(1, config.period + 1)
-    ]
+    jobs = []
+    for week_id in range(1, config.period + 1):
+        week_file = Path(config.meeting_log_dir) / f"meeting_schedule_week_{week_id}.json"
+        if _week_ready(week_file, id_list):
+            print(f"[WARNING] Weekly goals already exist for week {week_id}.")
+            continue
+        jobs.append((config.meeting_log_dir, id_list, id_role_map, week_id))
+    failures = []
     with ThreadPoolExecutor(
         max_workers=config.scale_worker_count,
         thread_name_prefix="morpheus-summary",
     ) as executor:
         futures = [executor.submit(_summarize_week, job) for job in jobs]
         for future in as_completed(futures):
-            print(f"### Summarized schedule for week {future.result()} ###")
+            try:
+                print(f"### Summarized schedule for week {future.result()} ###")
+            except Exception as error:
+                failures.append(str(error))
+                print(f"[WARN] Weekly goal summary failed: {error}")
+    if failures:
+        print(f"[Error] Weekly goal summaries failed: {len(failures)}")
+        sys.exit(1)
