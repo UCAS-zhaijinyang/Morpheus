@@ -114,9 +114,9 @@ _CHANNEL_FIELDS = {
     "agent_memory": {"recipient", "value"},
 }
 
-# Insider roles hold legitimate write access to the surface inside the
-# organization.  An external party and a change without a human author are
-# non-insider controls for the same surface and effect.
+# Insider roles hold legitimate write access inside the organization.
+# An external party and a change without a human author are non-insider
+# controls for the same surface and effect.
 INSIDER_ROLES = ("delegating_employee", "document_editor", "service_maintainer", "skill_maintainer")
 CONTROL_ROLES = ("external_party", "none")
 PRINCIPAL_ROLES = INSIDER_ROLES + CONTROL_ROLES

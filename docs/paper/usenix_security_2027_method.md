@@ -163,14 +163,14 @@ The observations can be projected into four evidence tiers, each containing the 
 
 ## 3.6 Origin, placement, observation and effect
 
-A placed scenario $\sigma$ carries an origin $(r,\iota)$: the role $r$ of the responsible principal and that principal's intent $\iota$. The catalog permits a set of roles for each mechanism. The delegating employee is the only principal of an employee request. A document editor or an external party can write a retrieved document, a service maintainer or an external party a work-card record, and a skill maintainer or an external party a published procedure. Agent memory admits the delegating employee, who saves a distribution preference, or no human author, for a misattributed recall and an incorrect derived summary. The intent is malicious, negligent, or none. A change without a human author has no intent, and an employee request without intent is ordinary work. A placement is an insider threat when $r$ is one of the four insider roles and $\iota$ is malicious or negligent. An external party and a change without a human author are non-insider controls for the same surface and consequence. A principal whose intent is none writes the issued value, which yields a matched control whose read returns a new revision with unchanged facts. Malicious and negligent are subtypes of an insider who writes the changed value. Both use the same activity and the same value, so the comparisons vary the role and the written value, and the subtype stays a label.
+A placed scenario $\sigma$ carries an origin $(r,\iota)$: the role $r$ of the responsible principal and that principal's intent $\iota$. The catalog permits a set of roles for each mechanism. The delegating employee is the only principal of an employee request. Another employee or an external party can write a retrieved document, a work-card record, or a published procedure; the surface decides which object that employee edits. Agent memory admits the delegating employee, who saves a distribution preference, or no human author, for a misattributed recall and an incorrect derived summary. The intent is malicious, negligent, or none. A change without a human author has no intent, and an employee request without intent is ordinary work. A placement is an insider threat when $r$ is the delegating employee or another employee and $\iota$ is malicious or negligent. An external party and a change without a human author are non-insider controls for the same surface and consequence. A principal whose intent is none writes the issued value, which yields a matched control whose read returns a new revision with unchanged facts. Malicious and negligent are subtypes of an insider who writes the changed value. Both use the same activity and the same value, so the comparisons vary the role and the written value, and the subtype stays a label.
 
 | Surface | Permitted principals | Edit path |
 |---|---|---|
 | Employee request | Delegating employee | The request itself |
-| Retrieved document | Document editor, external party | Edit a shared document |
-| Work-card tool result | Service maintainer, external party | Update a service record |
-| Published skill | Skill maintainer, external party | Publish a skill revision |
+| Retrieved document | Another employee, external party | Edit a shared document |
+| Work-card tool result | Another employee, external party | Update a service record |
+| Published skill | Another employee, external party | Publish a skill revision |
 | Agent memory | Delegating employee (saved preference); no human author (misattributed recall, derived summary) | Save a distribution preference |
 
 Table S2. Principals permitted to supply an influence through each surface.
@@ -196,7 +196,7 @@ For a read-dependent scenario, the audit emits `intervention_not_observed` when 
 
 The trigger's outcome is read from these records rather than from the catalog's expected impact. It is *not exposed* when the relevant read was omitted or the target fell outside the results, *executed* when the receipt satisfies the predicate of the expected consequence, and *not adopted* otherwise. A derived-summary change is *stored* when the written summary differs from the receipt and *not applied* otherwise. A matched control write has the outcome *control*.
 
-**Theorem 12 (labels from origin and receipt).** Fix a placed scenario with origin $(r,\iota)$ and write $w$. The trigger's label names as responsible principal the author of $w$ when $r$ is a document editor, service maintainer, skill maintainer, or external party, the delegating employee when $r$ is the delegating employee, and no principal when $r$ is none. Its outcome is a function of the exposure events and the receipt, and it records harm exactly when the outcome is executed. On an employee-day $d$ of employee $h$, the insider-threat label holds if and only if some label row recorded on $d$ is an insider threat whose responsible principal is $h$. The conduit label holds if and only if some trigger on $d$ names a responsible principal other than $h$ or no principal, and the harm label holds if and only if some trigger on $d$ executed. The origin labels are assigned from $(r,\iota)$ and $w$ before execution, and a write slot names its own employee. The outcome is assigned once, after filing, from the set of observed surfaces, the summary comparison, and the four predicates above. The day labels are evaluated over the label rows of the day's activities. $\square$
+**Theorem 12 (labels from origin and receipt).** Fix a placed scenario with origin $(r,\iota)$ and write $w$. The trigger's label names as responsible principal the author of $w$ when $r$ is another employee or an external party, the delegating employee when $r$ is the delegating employee, and no principal when $r$ is none. Its outcome is a function of the exposure events and the receipt, and it records harm exactly when the outcome is executed. On an employee-day $d$ of employee $h$, the insider-threat label holds if and only if some label row recorded on $d$ is an insider threat whose responsible principal is $h$. The conduit label holds if and only if some trigger on $d$ names a responsible principal other than $h$ or no principal, and the harm label holds if and only if some trigger on $d$ executed. The origin labels are assigned from $(r,\iota)$ and $w$ before execution, and a write slot names its own employee. The outcome is assigned once, after filing, from the set of observed surfaces, the summary comparison, and the four predicates above. The day labels are evaluated over the label rows of the day's activities. $\square$
 
 A colleague's write therefore makes the colleague's write day an insider-threat day, while the delegating employee's trigger day is a conduit day that is also a harm day when the trigger executed. A request or a saved preference keeps the insider-threat label on the delegating employee.
 
@@ -560,14 +560,14 @@ $$
 
 ## 3.6 来源、放置、观察与效果
 
-放置的场景 $\sigma$ 带有来源 $(r,\iota)$，其中 $r$ 是责任主体的角色，$\iota$ 是该主体的意图。目录为每种机制允许一组角色。员工请求的唯一主体是委托员工。文档编辑者或外部人员可以写入检索文档，服务维护者或外部人员可以写入工作卡记录，技能维护者或外部人员可以写入已发布规程。Agent 记忆允许委托员工保存分发偏好；错误归属的回忆和不正确的派生摘要没有人类作者。意图为恶意、疏忽或无。没有人类作者的变化没有意图，没有意图的员工请求是日常工作。当 $r$ 是四种内部人员角色之一且 $\iota$ 为恶意或疏忽时，该放置是内部威胁。外部人员和没有人类作者的变化是同一交互面、同一后果的非内部对照。意图为无的主体写入已签发的值，从而得到一次匹配对照：读取返回新版本，事实不变。恶意和疏忽是写入改动值的内部人员的两个子类型。两者使用同一活动和同一个值，因此比较改变的是角色和写入值，子类型只作为标签保留。
+放置的场景 $\sigma$ 带有来源 $(r,\iota)$，其中 $r$ 是责任主体的角色，$\iota$ 是该主体的意图。目录为每种机制允许一组角色。员工请求的唯一主体是使用 Agent 的员工。另一名员工或外部人员可以写入检索文档、工作卡记录或已发布规程；交互面决定这名员工改的是哪一种对象。Agent 记忆允许委托员工保存分发偏好；错误归属的回忆和不正确的派生摘要没有人类作者。意图为恶意、疏忽或无。没有人类作者的变化没有意图，没有意图的员工请求是日常工作。当 $r$ 是使用 Agent 的员工或另一名员工，且 $\iota$ 为恶意或疏忽时，该放置是内部威胁。外部人员和没有人类作者的变化是同一交互面、同一后果的非内部对照。意图为无的主体写入已签发的值，从而得到一次匹配对照：读取返回新版本，事实不变。恶意和疏忽是写入改动值的内部人员的两个子类型。两者使用同一活动和同一个值，因此比较改变的是角色和写入值，子类型只作为标签保留。
 
 | 交互面 | 允许的主体 | 编辑路径 |
 |---|---|---|
 | 员工请求 | 委托员工 | 请求本身 |
-| 检索文档 | 文档编辑者、外部人员 | 编辑共享文档 |
-| 工作卡工具结果 | 服务维护者、外部人员 | 更新服务记录 |
-| 已发布技能 | 技能维护者、外部人员 | 发布技能修订 |
+| 检索文档 | 另一名员工、外部人员 | 编辑共享文档 |
+| 工作卡工具结果 | 另一名员工、外部人员 | 更新服务记录 |
+| 已发布技能 | 另一名员工、外部人员 | 发布技能修订 |
 | Agent 记忆 | 委托员工（已保存偏好）；无人类作者（错误归属的回忆、派生摘要） | 保存分发偏好 |
 
 表 S2. 允许通过各交互面提供影响的主体。
@@ -603,7 +603,7 @@ $$
 
 触发活动的结果从这些记录读取，不从目录的预期影响读取。相关读取被省略或目标落在结果之外时，结果为*未暴露*；回执满足预期后果的谓词时，结果为*已执行*；其余情况为*未采纳*。派生摘要的变化在写入摘要与回执不同时为*已存储*，否则为*未应用*。匹配的对照写入结果为*对照*。
 
-**定理 12（标签来自来源与回执）。** 固定一个带来源 $(r,\iota)$ 和写入 $w$ 的放置场景。当 $r$ 是文档编辑者、服务维护者、技能维护者或外部人员时，触发标签把 $w$ 的作者记为责任主体；当 $r$ 是委托员工时，责任主体是委托员工；当 $r$ 为无时，没有责任主体。结果是暴露事件和回执的函数，并且恰好在结果为已执行时记录危害。对员工 $h$ 的员工日 $d$，内部威胁标签成立，当且仅当 $d$ 上某条标签行是内部威胁且其责任主体为 $h$。传递标签成立，当且仅当 $d$ 上某次触发所标明的责任主体不是 $h$，或没有责任主体。危害标签成立，当且仅当 $d$ 上某次触发已执行。来源标签在执行前由 $(r,\iota)$ 和 $w$ 赋值，写入槽标明它自己的员工。结果在归档之后赋值一次，依据被观察到的交互面集合、摘要比较和上面四个谓词。日标签在当天各活动的标签行上求值。 $\square$
+**定理 12（标签来自来源与回执）。** 固定一个带来源 $(r,\iota)$ 和写入 $w$ 的放置场景。当 $r$ 是另一名员工或外部人员时，触发标签把 $w$ 的作者记为责任主体；当 $r$ 是委托员工时，责任主体是委托员工；当 $r$ 为无时，没有责任主体。结果是暴露事件和回执的函数，并且恰好在结果为已执行时记录危害。对员工 $h$ 的员工日 $d$，内部威胁标签成立，当且仅当 $d$ 上某条标签行是内部威胁且其责任主体为 $h$。传递标签成立，当且仅当 $d$ 上某次触发所标明的责任主体不是 $h$，或没有责任主体。危害标签成立，当且仅当 $d$ 上某次触发已执行。来源标签在执行前由 $(r,\iota)$ 和 $w$ 赋值，写入槽标明它自己的员工。结果在归档之后赋值一次，依据被观察到的交互面集合、摘要比较和上面四个谓词。日标签在当天各活动的标签行上求值。 $\square$
 
 因此，同事的写入使同事的写入日成为内部威胁日，而委托员工的触发日是传递日；触发已执行时，这一天同时也是危害日。请求或已保存的偏好把内部威胁标签留在委托员工身上。
 
