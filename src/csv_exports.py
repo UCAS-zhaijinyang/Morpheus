@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from trajectory_recording import modalities_of
+
 
 ACTIVITY = ("trace_id", "employee_id", "week", "date", "schedule_index", "sim_time")
 EVENT = (*ACTIVITY, "event_index", "event_type", "event_id", "parent_event_id", "actor")
@@ -21,6 +23,12 @@ EMPLOYEE_TABLES = {
                   "trace_id"),
     "email.csv": ("email_from", "real_timestamp", "sim_timestamp", "name", "email_to",
                   "email_cc", "subject", "content", "trace_id"),
+    # The Agent is one employee-side modality: who called it, and the prompt.
+    "agent.csv": (*ACTIVITY, "event_id", "prompt"),
+    # A direct edit of a document, procedure, or stored record.
+    "file.csv": (*ACTIVITY, "filename", "activity", "value", "object_id", "revision"),
+    # A direct edit of a service record, addressed as that service's URL.
+    "http.csv": (*ACTIVITY, "url", "activity", "value", "object_id", "revision"),
     "threat_labels.csv": (*ACTIVITY, "scenario_id", "channel", "mechanism", "impact",
                           "schedule_attack", "label_role", "principal_role", "principal_id", "intent",
                           "insider_threat", "delegating_employee_id", "write_id", "outcome",
@@ -43,15 +51,93 @@ FULL_TABLES = {
     "memory.csv": (*EVENT, "call_id", "records", "original_records", "data"),
     "effect.csv": (*ACTIVITY, "event_id", "call_id", "status", "recipient", "receipt",
                    "before", "after", "actual_external_effect"),
+    # One MOLE-shaped audit event per step of the Agent trajectory. Content stays
+    # in args. parent_event_id is the employee-layer agent call.
+    "agent_audit.csv": (*ACTIVITY, "event_index", "event_id", "ts", "account", "account_kind",
+                        "service", "action", "resource_id", "args", "parent_event_id", "task_id",
+                        "exit_code", "bytes", "error"),
 }
 PROMPTS = {"employee_prompt_drafted", "employee_prompt", "agent_acknowledgment"}
 AGENT_ACTIONS = {"agent_acknowledgment", "agent_read_plan", "context_assembled",
                  "agent_decision", "agent_output"}
 ENVELOPE = {"trace_id", "event_id", "parent_event_id", "event_type", "actor", "sim_time"}
+_AGENT_EVENT_TYPES = {
+    "agent_tool_call", "agent_tool_result", "agent_acknowledgment", "agent_read_plan",
+    "context_assembled", "agent_decision", "agent_output", "memory_written", "memory_recalled",
+}
+_HIDDEN = {
+    "original_documents", "original_result", "original_skill", "original_records",
+    "original_summary", "write_origin", "principal_role", "principal_id", "intent",
+    "write_id", "write_trace_id", "mechanism", "scenario_id",
+}
 
 
 def _payload(event):
-    return {key: value for key, value in event.items() if key not in ENVELOPE}
+    return {key: value for key, value in event.items() if key not in ENVELOPE and key not in _HIDDEN}
+
+
+def _modality_rows(record, base):
+    """Project one activity onto the employee-layer modality tables."""
+    for item in modalities_of(record):
+        if item["modality"] == "agent":
+            yield "agent.csv", {**base, "event_id": item["event_id"], "prompt": item["prompt"]}
+        elif item["modality"] == "file":
+            yield "file.csv", {
+                **base, "filename": item.get("object_id") or "", "activity": "Write",
+                "value": item.get("content"), "object_id": item.get("object_id"),
+                "revision": item.get("revision"),
+            }
+        elif item["modality"] == "http":
+            yield "http.csv", {
+                **base, "url": item.get("object_id") or "", "activity": "Write",
+                "value": item.get("content"), "object_id": item.get("object_id"),
+                "revision": item.get("revision"),
+            }
+
+
+def _audit_rows(record, base):
+    """Project one Agent trajectory into MOLE-shaped audit events."""
+    if record.get("execution_mode") == "employee_direct":
+        return
+    call = f"{base['trace_id']}:agent-call"
+    index = 0
+    for event in record.get("events") or []:
+        if event.get("event_type") not in _AGENT_EVENT_TYPES or event.get("actor") == "scenario_simulator":
+            continue
+        index += 1
+        kind = event["event_type"]
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        data = {key: value for key, value in data.items() if key not in _HIDDEN}
+        resource = ""
+        if kind == "agent_tool_call":
+            service, action = event.get("tool_name") or "agent", "call"
+            args = {"arguments": event.get("arguments")}
+        elif kind == "agent_tool_result":
+            service, action = event.get("tool_name") or "agent", "result"
+            args = {"data": data}
+            documents = data.get("documents") if isinstance(data.get("documents"), list) else []
+            if documents and isinstance(documents[0], dict):
+                resource = documents[0].get("document_id") or ""
+            else:
+                resource = data.get("source_id") or ""
+        elif kind in {"memory_written", "memory_recalled"}:
+            service, action = "memory", kind
+            args = {"data": _payload(event)}
+        else:
+            service, action = "agent", kind.removeprefix("agent_")
+            payload = _payload(event)
+            if kind == "agent_output" and record.get("agent", {}).get("messages"):
+                payload["messages"] = record["agent"]["messages"]
+            args = {"data": payload}
+        error = str(data.get("error_type") or "") if isinstance(data, dict) else ""
+        encoded = json.dumps(args, ensure_ascii=False, default=str)
+        yield "agent_audit.csv", {
+            **base, "event_index": index, "event_id": event["event_id"], "ts": base["sim_time"],
+            "account": base["employee_id"], "account_kind": "agent", "service": service,
+            "action": action, "resource_id": resource, "args": args, "parent_event_id": call,
+            "task_id": base["trace_id"], "exit_code": 1 if error else 0,
+            "bytes": len(encoded.encode("utf-8")), "error": error,
+        }
 
 
 def _full_rows(record, base):
@@ -128,8 +214,10 @@ def _activity_rows(record, schedule, base, recording):
                                 if event.get("actor") == "scenario_simulator"
                                 or event["event_type"] == "memory_summary_observed"],
     }
+    yield from _modality_rows(record, base)
     if recording == "full":
         yield from _full_rows(record, base)
+        yield from _audit_rows(record, base)
 
 
 def _run_rows(root, manifest):

@@ -81,7 +81,10 @@ class ScheduleExecutionSourceTests(unittest.TestCase):
                     self.assertEqual(manifest['recording'], recording)
                     self.assertEqual(trace['recording'], recording)
                     if recording == 'employee':
-                        self.assertEqual(set(trace), {'schema_version', 'recording', 'trace_id', 'employee'})
+                        self.assertEqual(set(trace), {
+                            'schema_version', 'recording', 'trace_id', 'employee', 'modalities'})
+                        self.assertEqual(trace['modalities'][0]['modality'], 'agent')
+                        self.assertNotIn('scenario', trace)
                         self.assertEqual(trace['employee']['activity'], 'Draft the quarterly report')
                         self.assertFalse((run_dir / '.state').exists())
                     else:

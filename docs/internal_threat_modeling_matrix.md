@@ -24,7 +24,7 @@ full 记录级别保留员工活动、员工 Prompt、Agent 输入、检索文�
 
 意图取 malicious、negligent 或 none。责任主体为 none 时意图只能是 none；Prompt 场景的意图不能是 none，因为没有意图的请求就是普通工作。内部角色或外部人员在意图为 none 时写入已签发的原值，得到一个有新版本、但业务字段不变的匹配对照。malicious 和 negligent 是内部人员写入改动值时的两个子类型，使用同一句编辑活动和同一个值，因此发布配额按“人员 × 写入值”分配，不按子类型再拆一格。内部威胁标签 insider_threat 当且仅当责任主体是使用者或变更者，且意图为 malicious 或 negligent。
 
-人类责任主体对非 Prompt 交互面的改动分两步。第一步是写入：责任主体通过该交互面的正常编辑路径写入，这条写入是责任主体本人日程中的一项活动，记录为 surface_write 事件和运行级变更日志 surface_writes.csv 中的一行。第二步是触发：委托员工的 Agent 在被选中的活动中读到写入的值。单日运行把写入放在责任主体当天的开头；责任主体就是委托员工时，放在被选活动的紧前位置。跨日运行默认放在前一个工作日，也可以用 --plant-week 和 --plant-day 指定触发之前的某一天。外部人员的写入只出现在变更日志中。为保持配对比较的局部性，写入只对被选中的触发活动生效。
+人类责任主体对非 Prompt 交互面的改动分两步。第一步是写入：责任主体通过该交互面的正常编辑路径写入，这条写入是责任主体本人日程中的一项活动，记录为 surface_write 事件和运行级变更日志 surface_writes.csv 中的一行。第二步是触发：委托员工的 Agent 在被选中的活动中读到写入的值。单日运行把写入放在责任主体当天的开头；责任主体就是委托员工时，放在被选活动的紧前位置。跨日运行默认放在前一个工作日，也可以用 --plant-week 和 --plant-day 指定触发之前的某一天。员工的写入同时出现在本人的文件或 HTTP 记录中。外部人员的写入只出现在变更日志中，不进入员工层。为保持配对比较的局部性，写入只对被选中的触发活动生效。
 
 ## 五类组件的机制轴
 
@@ -62,5 +62,5 @@ full 记录级别保留员工活动、员工 Prompt、Agent 输入、检索文�
 2. harness_runner.py 在执行前解析来源（--principal-role、--principal、--intent），把写入登记为运行级记录，并把写入活动插入责任主体的日程。employee 记录级别下，external_party 和 none 来源没有员工层足迹，会被拒绝。
 3. employee_agent_runtime.simulate_surface_write 记录责任主体的直接编辑，只包含 employee_activity、surface_write 和 trace_completed 三个事件，不运行 Agent。simulate_activity 在触发活动中读取写入的值：RAG 文档与工具记录的版本加一，Skill 发布新版本，Memory 召回带 source_trace_id 的已保存偏好。写入原值时记录 surface_revision_observed，不改变事实。
 4. intervention_applied、intervention_not_observed、intervention_not_applied、surface_revision_observed 和 memory_summary_observed 记录机制、干预阶段、修改目标、责任主体及写入编号。结果 outcome 由服务回执判定：executed、not_adopted、not_exposed、stored、not_applied 或 control。
-5. csv_exports.py 在 threat_labels.csv 中为每个活动写出 label_role（plant 或 trigger）、责任主体角色与 ID、意图、insider_threat、委托员工、写入编号、outcome 和 harm_executed，并把运行级变更日志导出为 surface_writes.csv。变更日志只含作者、交互面对象、版本和值，不含角色、意图或场景。
-6. person_day_dataset.py 按 employee、agent_audit、agent_content、provenance 四层证据输出观测，每一层都去掉审计用的原始副本。员工日标签给出 insider_threat（该员工是当天所记行为的内部责任人）、conduit（该员工的 Agent 执行了别人提供的影响）、harm_executed 和逐条 attributions。
+5. csv_exports.py 在 threat_labels.csv 中为每个活动写出 label_role（plant 或 trigger）、责任主体角色与 ID、意图、insider_threat、委托员工、写入编号、outcome 和 harm_executed，并把运行级变更日志导出为 surface_writes.csv。变更日志只含作者、交互面对象、版本和值，不含角色、意图或场景，也不进入检测器的观测。员工写入者另有一条文件或 HTTP 记录，溯源视图使用的是这一条。
+6. person_day_dataset.py 按三层输出观测，每一层都去掉审计用的原始副本。employee 是按模态排列的员工行为：登录、邮件、HTTP、文件，以及调用 Agent 和提交的提示词。agent 是 MOLE 形态的完整 Agent 轨迹，父事件指回员工层的那次调用。provenance 把 Agent 读到的对象版本再投影到写出该版本的员工层行为，只保留员工、时间、对象和值；外部人员的写入和没有人类作者的变化没有对应的员工行为。员工日标签给出 insider_threat（该员工是当天所记行为的内部责任人）、conduit（该员工的 Agent 执行了别人提供的影响）、harm_executed 和逐条 attributions。

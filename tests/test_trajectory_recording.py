@@ -1,4 +1,5 @@
 import copy
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -22,7 +23,10 @@ class TrajectoryRecordingTests(unittest.TestCase):
         employee = project_trace(record, "employee")
         self.assertEqual(employee["employee"], record["employee"])
         self.assertEqual(employee["trace_id"], record["trace_id"])
-        self.assertEqual(set(employee), {"schema_version", "recording", "trace_id", "employee"})
+        self.assertEqual(set(employee), {"schema_version", "recording", "trace_id", "employee", "modalities"})
+        self.assertEqual(employee["modalities"][0]["modality"], "agent")
+        self.assertIn("Review the handover", employee["modalities"][0]["prompt"])
+        self.assertNotIn("principal_role", json.dumps(employee["modalities"]))
         self.assertNotIn("agent", employee)
         self.assertNotIn("scenario", employee)
         self.assertNotIn("context", employee)

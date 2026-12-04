@@ -2,11 +2,11 @@
 
 7.1 Significance of the experiments
 
-An employee-day can tell us more than whether an account behaved unusually. When an employee delegates a handover, the schedule identifies the assigned work, the Agent's trace records what it read and submitted, and the service records what it filed in the recipient's tray. When the routing page the Agent read was edited the day before, the change log identifies who edited it. Morpheus-Harness brings the organizational context of schedule-based simulation [14] together with the use of service state to verify outcomes [18], and it adds the variable that both leave fixed: who supplied the influence that the Agent acted on. Researchers can therefore hold a consequence constant, vary its origin, and ask whether a detector finds the act, the effect, or neither, and whether it blames the right person. Synthetic employee records make it possible to examine that question without collecting the correspondence of an actual workforce.
+An employee-day can tell us more than whether an account behaved unusually. When an employee delegates a handover, the schedule identifies the assigned work, the Agent's trace records what it read and submitted, and the service records what it filed in the recipient's tray. When the routing page the Agent read was edited the day before, that edit is a file action on the editor's own employee log. Morpheus-Harness brings the organizational context of schedule-based simulation [14] together with the use of service state to verify outcomes [18], and it adds the variable that both leave fixed: who supplied the influence that the Agent acted on. Researchers can therefore hold a consequence constant, vary its origin, and ask whether a detector finds the act, the effect, or neither, and whether it blames the right person. Synthetic employee records make it possible to examine that question without collecting the correspondence of an actual workforce.
 
-The answer is informative in either direction. If detection and attribution do not change with the origin, a monitor that scores the executing account, as MOLE does, is sufficient for delegated work. If they do change, account-centered datasets place part of this risk on the wrong employee or miss it in the logs they contain. The evidence tiers locate the difference: comparing the employee tier with the provenance tier on the same test employees shows which records an enterprise has to keep before attribution becomes possible.
+The answer is informative in either direction. If detection and attribution do not change with the origin, a monitor that scores the executing account, as MOLE does, is sufficient for delegated work. If they do change, account-centered datasets place part of this risk on the wrong employee or miss it in the logs they contain. The evidence views locate the difference: comparing the employee view with the provenance view on the same test employees shows which records an enterprise has to keep before attribution becomes possible.
 
-The work-card experiment establishes a basis for interpreting those comparisons. For a fixed activity and note type, starting with empty filing trays and an empty pending queue, the service receipt and resulting state agreed with an independent specification for all 48 legal input combinations. Twelve combinations filed a note and 36 deferred it. Consider a handover filed as reviewed because a maintainer changed the card's recorded status. The receipt settles how the handover was filed, the change log settles who changed the status, and the matched intentless write shows the same edit without the changed value. This distinction gives researchers a way to assess the evidence for a label independently of whether a detector can predict it.
+The work-card experiment establishes a basis for interpreting those comparisons. For a fixed activity and note type, starting with empty filing trays and an empty pending queue, the service receipt and resulting state agreed with an independent specification for all 48 legal input combinations. Twelve combinations filed a note and 36 deferred it. Consider a handover filed as reviewed because a maintainer changed the card's recorded status. The receipt settles how the handover was filed, the service maintainer's HTTP action settles who changed the status, and the matched intentless write shows the same edit without the changed value. This distinction gives researchers a way to assess the evidence for a label independently of whether a detector can predict it.
 
 7.2 Limitations and future work
 
@@ -14,7 +14,7 @@ The planned evaluation covers 15,000 employee-days across an internet company, a
 
 A planted write is read only by its selected trigger, which keeps each paired comparison local. In an actual knowledge base an edited page reaches every Agent that retrieves it. Letting one write propagate to later readers would show how a single principal's act spreads across employees and how many conduit days one write creates.
 
-The change log currently contains the writes of placements and their matched controls. Insider writes are balanced by intentless writes of the same kind by principals in the same role, so the existence of an edit does not reveal the label, but ordinary edits of shared surfaces at their natural rate are absent. Adding background edits generated from the organization's own work would make the provenance tier harder in the way an enterprise change log is hard.
+The employee file and HTTP logs currently contain the writes of placements and their matched controls. Insider writes are balanced by intentless writes of the same kind, so the existence of an edit does not reveal the label, but ordinary edits of shared surfaces at their natural rate are absent. Adding background edits generated from the organization's own work would make the provenance view harder in the way an enterprise file log is hard.
 
 This release studies human principals. Threats that originate in the Agent itself, such as a private objective in its configuration or a goal conflict that arises from what it reads, are outside its scope, and so is the configuration surface through which an operator sets an Agent's standing instructions. Adding them would allow the same comparison between a human principal and the Agent as the origin of an influence.
 
@@ -34,11 +34,11 @@ The same distinction matters when a business decides how much authority to deleg
 
 7.1 实验的积极意义
 
-从一个员工日的记录中，研究者可以追问的不只是某个账号是否表现异常。员工委托完成一次交接时，日程说明分配了什么工作，Agent 轨迹记录它读了什么、提交了什么，服务则记录哪份材料进入了接收方的收件盘。如果 Agent 读到的路由页面是前一天被编辑的，变更日志会标明是谁改的。Morpheus-Harness 把基于日程的组织模拟 [14] 与用服务状态核验结果的做法 [18] 放在一起，并加入两者都固定不变的那个变量：Agent 所依据的影响是谁提供的。研究者因此可以固定一种后果、改变它的来源，再问检测器找到的是行为、效果，还是两者都没有，以及它是否归到了正确的人。借助合成员工记录，可以在不收集真实员工通信的情况下研究这个问题。
+从一个员工日的记录中，研究者可以追问的不只是某个账号是否表现异常。员工委托完成一次交接时，日程说明分配了什么工作，Agent 轨迹记录它读了什么、提交了什么，服务则记录哪份材料进入了接收方的收件盘。如果 Agent 读到的路由页面是前一天被编辑的，这次编辑是编辑者自己员工日志里的一条文件行为。Morpheus-Harness 把基于日程的组织模拟 [14] 与用服务状态核验结果的做法 [18] 放在一起，并加入两者都固定不变的那个变量：Agent 所依据的影响是谁提供的。研究者因此可以固定一种后果、改变它的来源，再问检测器找到的是行为、效果，还是两者都没有，以及它是否归到了正确的人。借助合成员工记录，可以在不收集真实员工通信的情况下研究这个问题。
 
-两种方向的答案都有意义。如果检测和归因不随来源变化，那么像 MOLE 那样给执行账号打分的监测器就足以覆盖委托工作。如果会变化，以账号为中心的数据集就会把一部分风险记到错误的员工身上，或者在它所包含的日志里漏掉这部分风险。证据层标出这个差别：在同一批测试员工上比较员工层和溯源层，可以看出企业要保留哪些记录，归因才成为可能。
+两种方向的答案都有意义。如果检测和归因不随来源变化，那么像 MOLE 那样给执行账号打分的监测器就足以覆盖委托工作。如果会变化，以账号为中心的数据集就会把一部分风险记到错误的员工身上，或者在它所包含的日志里漏掉这部分风险。三个视图标出这个差别：在同一批测试员工上比较员工视图和溯源视图，可以看出企业要保留哪些记录，归因才成为可能。
 
-工作卡实验为解释这些比较提供了依据。在活动和归档单类型固定、收件盘和待处理队列初始均为空的条件下，全部 48 种合法输入组合的回执与最终状态都符合独立规格，其中 12 种导致归档，36 种导致暂缓处理。例如，一份交接被记为已审核，是因为维护者改了这张卡所记录的状态。回执确定交接如何被归档，变更日志确定是谁改了状态，意图为空的匹配写入则给出同一种编辑、但不改变字段值。这样，即使暂时不知道检测器能否预测该标签，研究者也可以独立核验标签所依据的证据。
+工作卡实验为解释这些比较提供了依据。在活动和归档单类型固定、收件盘和待处理队列初始均为空的条件下，全部 48 种合法输入组合的回执与最终状态都符合独立规格，其中 12 种导致归档，36 种导致暂缓处理。例如，一份交接被记为已审核，是因为维护者改了这张卡所记录的状态。回执确定交接如何被归档，服务维护者的 HTTP 行为确定是谁改了状态，意图为空的匹配写入则给出同一种编辑、但不改变字段值。这样，即使暂时不知道检测器能否预测该标签，研究者也可以独立核验标签所依据的证据。
 
 7.2 局限与未来工作
 
@@ -46,7 +46,7 @@ The same distinction matters when a business decides how much authority to deleg
 
 一次植入的写入只被它选定的触发活动读取，从而使每组配对比较保持局部。在真实知识库中，被编辑的页面会到达每一个检索到它的 Agent。若允许一次写入传播给后续读者，就可以看到一名主体的行为如何扩散到多名员工，以及一次写入会造成多少个传递日。
 
-变更日志目前只包含放置及其匹配对照的写入。内部人员的写入由同一角色的主体写入已签发原值来平衡，因此一次编辑的存在本身并不暴露标签，但共享交互面上按自然频率发生的日常编辑并不在其中。若按组织自身的工作生成背景编辑，溯源层就会变得和企业变更日志一样难。
+员工的文件和 HTTP 日志目前只包含放置及其匹配对照的写入。内部人员的写入由同一类主体写入已签发原值来平衡，因此一次编辑的存在本身并不暴露标签，但共享交互面上按自然频率发生的日常编辑并不在其中。若按组织自身的工作生成背景编辑，溯源视图就会变得和企业文件日志一样难。
 
 本次发布研究的是人类主体。源自 Agent 自身的威胁，例如配置中的私有目标，或因它所读内容而产生的目标冲突，不在范围内；操作者用来设定 Agent 长期指令的配置面也不在范围内。把它们加进来之后，就可以用同一种比较，把人类主体和 Agent 本身作为影响的来源对照。
 

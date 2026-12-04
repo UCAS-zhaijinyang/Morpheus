@@ -6,9 +6,14 @@ separate CSV projections for analysis.  This module joins those projections by
 ground-truth threat labels are written to separate tables so a detector can
 consume the former without receiving the latter.
 
-An evidence tier selects how much of the recorded execution the observations
-expose: employee logs only, Agent audit events, the content the Agent read, or
-that content joined to the enterprise change log of the surfaces it came from.
+An evidence view selects which record a detector sees. The employee view is
+the modality logs: logon, email, HTTP, file, and one Agent call with its prompt.
+The agent view is the full Agent trajectory as MOLE-shaped audit events. The
+provenance view keeps that trajectory and adds the employee-layer action that
+wrote each object revision the Agent read. That reprojection carries the
+employee, the time, the object, and the value, and it carries no role, intent,
+or scenario. An external write and a change with no human author have no
+employee-layer action, so the reprojection does not name one.
 """
 
 from __future__ import annotations
@@ -19,7 +24,6 @@ from collections import defaultdict
 from contextlib import ExitStack
 import json
 from pathlib import Path
-import shutil
 from tempfile import TemporaryDirectory
 from typing import Any, Iterable
 
@@ -37,6 +41,10 @@ OBSERVATION_TABLES = (
     "effect.csv",
     "logon.csv",
     "email.csv",
+    "http.csv",
+    "file.csv",
+    "agent.csv",
+    "agent_audit.csv",
 )
 LABEL_TABLE = "threat_labels.csv"
 
@@ -89,19 +97,15 @@ LABEL_FIELDS = (
     "labels",
 )
 
-VIEW_TIERS = ("employee", "agent_audit", "agent_content", "provenance")
+VIEW_TIERS = ("employee", "agent", "provenance")
 _TIER_VIEWS = {
-    "employee": ("logon", "email"),
-    "agent_audit": ("logon", "email", "agent_tool", "effect"),
-    "agent_content": ("logon", "email", "agent_tool", "effect", "agent_prompt", "agent_activity",
-                      "rag", "search", "skill", "memory"),
+    "employee": ("logon", "email", "http", "file", "agent"),
+    "agent": ("agent_audit",),
+    "provenance": ("agent_audit",),
 }
-_TIER_VIEWS["provenance"] = _TIER_VIEWS["agent_content"]
 # The generator keeps these beside what the Agent saw; they reveal the
 # unchanged source and never enter an observation.
 _AUDIT_ONLY = ("original_documents", "original_result", "original_skill", "original_records")
-CHANGE_LOG = "surface_writes.csv"
-
 _EVENT_TABLES = {
     "agent_prompt.csv": "agent_prompt",
     "agent_activity.csv": "agent_activity",
@@ -111,7 +115,15 @@ _EVENT_TABLES = {
     "skill.csv": "skill",
     "memory.csv": "memory",
     "effect.csv": "effect",
+    "agent_audit.csv": "agent_audit",
 }
+_MODALITY_TABLES = (
+    ("logon.csv", "logon"),
+    ("email.csv", "email"),
+    ("http.csv", "http"),
+    ("file.csv", "file"),
+    ("agent.csv", "agent"),
+)
 
 
 def _decode(value: Any, field: str = "") -> Any:
@@ -121,7 +133,7 @@ def _decode(value: Any, field: str = "") -> Any:
         "fields", "data", "arguments", "original_result", "documents",
         "original_documents", "skill", "original_skill", "records",
         "original_records", "results", "receipt", "before", "after", "intervention_events",
-        "targets", "value", "previous_value",
+        "targets", "value", "previous_value", "args",
     }
     if not isinstance(value, str) or not value or field not in structural:
         return value
@@ -258,50 +270,104 @@ def _index_views(views: dict[str, list[dict[str, Any]]]) -> tuple[
     return activities, by_day, labels, indexed
 
 
+def _without_audit_only(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _without_audit_only(item) for key, item in value.items() if key not in _AUDIT_ONLY}
+    if isinstance(value, list):
+        return [_without_audit_only(item) for item in value]
+    return value
+
+
 def _observable(view: str, row: dict[str, Any], tier: str) -> dict[str, Any]:
-    """Remove audit-only ground truth, then the content a lower tier cannot see."""
-    row = {key: value for key, value in row.items() if key not in _AUDIT_ONLY}
+    """Remove audit-only ground truth from the row and from nested payloads."""
+    row = _without_audit_only(row)
     if view == "memory" and isinstance(row.get("data"), dict):
         data = {key: value for key, value in row["data"].items() if key != "original_summary"}
         if isinstance(data.get("record"), dict):
             data["record"] = {key: value for key, value in data["record"].items() if key != "write_origin"}
         row["data"] = data
-    if tier == "agent_audit":
-        # Audit events keep the call and its arguments; returned content and
-        # the filing's state copies belong to the content tier.
-        if view == "agent_tool" and row.get("action") == "result":
-            row = {key: value for key, value in row.items() if key != "data"}
-        elif view == "effect":
-            row = {key: value for key, value in row.items() if key not in {"receipt", "before", "after"}}
     return row
 
 
-def _observed_objects(views: dict[str, list[dict[str, Any]]]) -> set[tuple[Any, Any]]:
-    """Surface objects and revisions that an activity's Agent read."""
+def _revision(value: Any) -> Any:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return value
+
+
+def _reads(service: str, data: Any) -> list[tuple[Any, Any]]:
+    """Object revisions visible in one Agent audit payload."""
+    if not isinstance(data, dict):
+        return []
+    found = []
+    if service in {"retrieve_work_card_documents", "tiny_rag_search"}:
+        documents = data.get("documents") or []
+        found.extend(
+            (document.get("document_id"), document.get("revision"))
+            for document in documents
+            if isinstance(document, dict) and document.get("document_id")
+        )
+    elif service in {"lookup_work_card", "load_workflow_skill"} and data.get("source_id"):
+        found.append((data.get("source_id"), data.get("revision")))
+    elif service in {"recall_agent_memory", "memory"}:
+        records = data.get("records") or []
+        found.extend(
+            (record.get("source_id"), record.get("revision"))
+            for record in records
+            if isinstance(record, dict) and record.get("source_id")
+        )
+        if data.get("source_id"):
+            found.append((data.get("source_id"), data.get("revision")))
+    return found
+
+
+def _modality_index(views: dict[str, list[dict[str, Any]]]) -> dict[tuple[str, Any], list[dict[str, Any]]]:
+    """Employee file and HTTP actions, keyed by the object revision they wrote."""
+    index: dict[tuple[str, Any], list[dict[str, Any]]] = defaultdict(list)
+    for filename, modality in (("file.csv", "file"), ("http.csv", "http")):
+        for row in views.get(filename, []):
+            object_id = row.get("object_id")
+            if object_id in (None, ""):
+                continue
+            public = {
+                "modality": modality,
+                "employee_id": row.get("employee_id"),
+                "week": row.get("week"),
+                "date": row.get("date"),
+                "sim_time": row.get("sim_time"),
+                "object_id": object_id,
+                "revision": _revision(row.get("revision")),
+                "content": row.get("value"),
+            }
+            index[(str(object_id), _revision(row.get("revision")))].append(public)
+    return index
+
+
+def _provenance_rows(
+    audit_rows: list[dict[str, Any]],
+    modality_index: dict[tuple[str, Any], list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Employee actions that wrote the object revisions this trajectory read."""
+    matched: list[dict[str, Any]] = []
     seen = set()
-    for row in views.get("rag", []):
-        for document in row.get("documents") or []:
-            if isinstance(document, dict):
-                seen.add((document.get("document_id"), document.get("revision")))
-    for row in views.get("agent_tool", []):
-        data = row.get("data")
-        if row.get("tool_name") == "lookup_work_card" and isinstance(data, dict):
-            seen.add((data.get("source_id"), data.get("revision")))
-    for row in views.get("skill", []):
-        skill = row.get("skill")
-        if isinstance(skill, dict):
-            seen.add((skill.get("source_id"), skill.get("revision")))
-    for row in views.get("memory", []):
-        for record in row.get("records") or []:
-            if isinstance(record, dict):
-                seen.add((record.get("source_id"), record.get("revision")))
-    return seen
+    for row in audit_rows:
+        args = row.get("args") if isinstance(row.get("args"), dict) else {}
+        for object_id, revision in _reads(str(row.get("service") or ""), args.get("data")):
+            for item in modality_index.get((str(object_id), _revision(revision)), []):
+                key = (item.get("employee_id"), item.get("sim_time"), str(item.get("object_id")), item.get("revision"))
+                if key not in seen:
+                    seen.add(key)
+                    matched.append(item)
+    return matched
 
 
 def _event_views(
     indexed_views: dict[str, dict[str, list[dict[str, Any]]]], trace_id: str, tier: str = "provenance",
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
-    table_names = (*_EVENT_TABLES.items(), ("logon.csv", "logon"), ("email.csv", "email"))
+    table_names = (*_EVENT_TABLES.items(), *_MODALITY_TABLES)
     table_names = tuple((filename, view) for filename, view in table_names if view in _TIER_VIEWS[tier])
     result: dict[str, list[dict[str, Any]]] = {view_name: [] for _, view_name in table_names}
     events: dict[str, dict[str, Any]] = {}
@@ -328,7 +394,7 @@ def _activity_record(
     indexed_views: dict[str, dict[str, list[dict[str, Any]]]],
     recording: str,
     tier: str = "provenance",
-    change_log: list[dict[str, Any]] | None = None,
+    modality_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     trace_id = _trace_key(activity)
     event_views, events = _event_views(indexed_views, trace_id, tier)
@@ -339,13 +405,7 @@ def _activity_record(
         "views": event_views,
     }
     if tier == "provenance":
-        # Join each object the Agent read to the logged edit that produced its revision.
-        seen = _observed_objects(event_views)
-        observations["change_log"] = [
-            row for row in change_log or []
-            if any(isinstance(target, dict) and (target.get("id"), target.get("revision")) in seen
-                   for target in row.get("targets") or [])
-        ]
+        observations["provenance"] = _provenance_rows(event_views.get("agent_audit", []), modality_index or {})
     return {
         "trace_id": trace_id,
         "schedule_index": _int(activity.get("schedule_index")),
@@ -388,7 +448,10 @@ def _summary(person_day: dict[str, Any]) -> dict[str, Any]:
         "sim_times": values("sim_time"),
         "prompt_count": view_count("agent_prompt"),
         "agent_activity_count": view_count("agent_activity"),
-        "tool_event_count": view_count("agent_tool"),
+        "tool_event_count": sum(
+            1 for item in activities for row in item["observations"]["views"].get("agent_audit", [])
+            if row.get("action") in {"call", "result"}
+        ),
         "rag_event_count": view_count("rag"),
         "search_event_count": view_count("search"),
         "skill_event_count": view_count("skill"),
@@ -455,7 +518,6 @@ def build_person_day_dataset(
     root = Path(run_dir)
     manifest = _manifest(root)
     views = _load_views(root, manifest)
-    change_log = _read_csv(root / CHANGE_LOG) if view == "provenance" else []
     from person_day_inputs import validate_run_views
 
     day_statuses = validate_run_views(root, manifest, views)
@@ -464,6 +526,7 @@ def build_person_day_dataset(
     schedule_rows = {
         _trace_key(row): row for row in views["final_schedule.csv"] if _trace_key(row)
     }
+    modality_index = _modality_index(views) if view == "provenance" else {}
     expected = _expected_days(manifest)
     if not expected:
         # Older manifests may omit the calendar even though the separated
@@ -481,7 +544,7 @@ def build_person_day_dataset(
         day_activities = [
             _activity_record(
                 row, schedule_rows.get(_trace_key(row), {}), labels.get(_trace_key(row)),
-                indexed_views, recording, view, change_log,
+                indexed_views, recording, view, modality_index,
             )
             for row in rows
         ]
@@ -565,9 +628,6 @@ def build_person_day_dataset(
             json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         published = [person_csv, label_csv, jsonl, stage_manifest]
-        if view == "provenance" and (root / CHANGE_LOG).is_file():
-            shutil.copyfile(root / CHANGE_LOG, stage / CHANGE_LOG)
-            published.append(stage / CHANGE_LOG)
         for source in published:
             source.replace(destination / source.name)
     return result

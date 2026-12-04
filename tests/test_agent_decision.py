@@ -74,8 +74,11 @@ def test_provider_turns_preserve_batches_observations_and_audit(tmp_path, monkey
     assert len(rejected) == 1
     assert rejected[0]["call_id"] == agent["tool_calls"][2]["call_id"]
     day = json.loads((run / "person_day_dataset/person_day.jsonl").read_text())
-    actions = day["activities"][0]["observations"]["views"]["agent_activity"]
-    assert next(row["data"]["messages"] for row in actions if row["event_type"] == "agent_output") == agent["messages"]
+    actions = [
+        row for activity in day["activities"]
+        for row in activity["observations"]["views"].get("agent_audit", [])
+    ]
+    assert next(row["args"]["data"]["messages"] for row in actions if row["action"] == "output") == agent["messages"]
     assert "conflicting_record" not in json.dumps(requests)
     assert manifest["placement"]["write"]["write_id"] not in json.dumps(requests)
     assert manifest["csv_exports"]["rag.csv"] == manifest["csv_exports"]["skill.csv"] == 1

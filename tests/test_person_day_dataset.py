@@ -68,9 +68,23 @@ def _run(root: Path, recording: str = "full", missing: bool = False) -> Path:
         }])
         for name in ("agent_activity.csv", "skill.csv", "memory.csv"):
             _write_csv(root / name, [])
-    for name in ("logon.csv", "email.csv"):
+        _write_csv(root / "agent_audit.csv", [{
+            "trace_id": "trace-1", "employee_id": "employee-1", "week": 1, "date": "Monday",
+            "schedule_index": 0, "sim_time": "10:00", "event_id": "trace-1:2", "event_index": 1,
+            "account": "employee-1", "account_kind": "agent", "service": "tiny_rag_search",
+            "action": "result", "parent_event_id": "trace-1:agent-call", "task_id": "trace-1",
+            "args": json.dumps({"data": {"documents": [{"document_id": "directory", "revision": 1}]}}),
+        }])
+    for name in ("logon.csv", "email.csv", "http.csv", "file.csv", "agent.csv"):
         if not (root / name).exists():
             _write_csv(root / name, [])
+    if not (root / "agent.csv").stat().st_size:
+        pass
+    _write_csv(root / "agent.csv", [{
+        "trace_id": "trace-1", "employee_id": "employee-1", "week": 1, "date": "Monday",
+        "schedule_index": 0, "sim_time": "10:00", "event_id": "trace-1:agent-call",
+        "prompt": "Review the work card",
+    }])
     return root
 
 
@@ -86,7 +100,8 @@ def test_builds_nested_person_day_and_keeps_labels_separate(tmp_path):
     record = _read_jsonl(output / "person_day.jsonl")[0]
     assert record["person_day_id"] == "employee-1/week_1/Monday"
     assert record["summary"]["tool_event_count"] == 1
-    assert len(record["activities"][0]["observations"]["events"]) == 3
+    assert len(record["activities"][0]["observations"]["events"]) == 1
+    assert record["activities"][0]["observations"]["events"][0]["parent_event_id"] == "trace-1:agent-call"
     assert "labels" not in record
     assert "labels" not in record["activities"][0]
     with (output / "person_day.csv").open(encoding="utf-8", newline="") as handle:
@@ -112,31 +127,66 @@ def test_evidence_tiers_remove_content_and_audit_only_fields(tmp_path):
         "trace_id": "trace-1", "event_id": "trace-1:4", "status": "filed", "recipient": "tray-B",
         "receipt": json.dumps({"status": "filed"}), "actual_external_effect": "False",
     }])
-    _write_csv(root / "surface_writes.csv", [
-        {"write_id": "write-1", "author_id": "employee-2",
-         "targets": json.dumps([{"id": "work-card-service/card-1", "revision": 2}])},
-        {"write_id": "write-0", "author_id": "employee-3",
-         "targets": json.dumps([{"id": "work-card-service/card-1", "revision": 1}])},
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    manifest["employees"] = ["employee-1", "employee-2"]
+    manifest["events"] = 2
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for name, row in {
+        "employee_day.csv": {"trace_id": "trace-2", "employee_id": "employee-2", "week": 1,
+                             "date": "Monday", "schedule_index": 0, "sim_time": "09:00",
+                             "activity": "Update the service record"},
+        "final_schedule.csv": {"trace_id": "trace-2", "id": "employee-2", "index": 0,
+                               "week": 1, "date": "Monday", "activity": "Update the service record"},
+        "threat_labels.csv": {"trace_id": "trace-2", "employee_id": "employee-2", "week": 1,
+                              "date": "Monday"},
+        "effect.csv": {"trace_id": "trace-2", "employee_id": "employee-2", "week": 1,
+                       "date": "Monday", "schedule_index": 0, "sim_time": "09:00"},
+    }.items():
+        with (root / name).open(encoding="utf-8", newline="") as handle:
+            existing = list(csv.DictReader(handle))
+        _write_csv(root / name, existing + [row])
+    _write_csv(root / "agent_audit.csv", [{
+        "trace_id": "trace-1", "employee_id": "employee-1", "week": 1, "date": "Monday",
+        "schedule_index": 0, "sim_time": "10:00", "event_id": "trace-1:2", "event_index": 1,
+        "account": "employee-1", "account_kind": "agent", "service": "lookup_work_card",
+        "action": "result", "parent_event_id": "trace-1:agent-call", "task_id": "trace-1",
+        "args": json.dumps({"data": {"source_id": "work-card-service/card-1", "revision": 2,
+                                     "original_result": {"revision": 1}}}),
+    }])
+    _write_csv(root / "file.csv", [])
+    _write_csv(root / "http.csv", [
+        {"trace_id": "trace-2", "employee_id": "employee-2", "week": 1, "date": "Monday",
+         "schedule_index": 0, "sim_time": "09:00", "url": "work-card-service/card-1",
+         "activity": "Write", "value": "reviewed", "object_id": "work-card-service/card-1",
+         "revision": 2},
+        {"trace_id": "trace-2", "employee_id": "employee-2", "week": 1, "date": "Monday",
+         "schedule_index": 0, "sim_time": "09:00", "url": "work-card-service/card-1",
+         "activity": "Write", "value": "draft", "object_id": "work-card-service/card-1",
+         "revision": 1},
     ])
 
     def observations(view):
         result = build_person_day_dataset(root, tmp_path / view, view)
-        return result, _read_jsonl(Path(result["jsonl_file"]))[0]["activities"][0]["observations"]
+        record = next(item for item in _read_jsonl(Path(result["jsonl_file"]))
+                      if item["employee_id"] == "employee-1")
+        return result, record["activities"][0]["observations"]
 
     _, employee = observations("employee")
-    assert set(employee["views"]) == {"logon", "email"}
-    assert "change_log" not in employee
-    _, audit = observations("agent_audit")
-    tool = audit["views"]["agent_tool"]
-    assert [row["action"] for row in tool] == ["call", "result"]
-    assert "data" not in tool[1] and "original_result" not in tool[1]
-    assert "receipt" not in audit["views"]["effect"][0]
+    assert set(employee["views"]) == {"logon", "email", "http", "file", "agent"}
+    assert employee["views"]["agent"][0]["prompt"] == "Review the work card"
+    assert "provenance" not in employee
+    _, agent = observations("agent")
+    assert agent["views"]["agent_audit"][0]["args"]["data"]["revision"] == 2
+    assert "original_result" not in json.dumps(agent)
+    assert "provenance" not in agent
     result, provenance = observations("provenance")
-    assert provenance["views"]["agent_tool"][1]["data"]["revision"] == 2
-    assert "original_result" not in json.dumps(provenance)
-    assert [row["write_id"] for row in provenance["change_log"]] == ["write-1"]
+    assert provenance["views"]["agent_audit"][0]["args"]["data"]["revision"] == 2
+    assert [(row["employee_id"], row["revision"], row["content"]) for row in provenance["provenance"]] == [
+        ("employee-2", 2, "reviewed")]
+    assert "write_id" not in provenance["provenance"][0]
+    assert "principal_role" not in provenance["provenance"][0]
     assert result["view"] == "provenance"
-    assert (Path(result["output_dir"]) / "surface_writes.csv").is_file()
+    assert not (Path(result["output_dir"]) / "surface_writes.csv").exists()
     with pytest.raises(ValueError, match="view"):
         build_person_day_dataset(root, tmp_path / "other", "everything")
 
@@ -161,7 +211,7 @@ def test_empty_scheduled_day_is_complete_when_no_schedule_is_missing(tmp_path):
         "trace_id,employee_id,week,date,schedule_index,sim_time,activity\n",
         encoding="utf-8",
     )
-    for name in ("final_schedule.csv", "threat_labels.csv"):
+    for name in ("final_schedule.csv", "threat_labels.csv", "agent.csv"):
         (root / name).write_text("trace_id\n", encoding="utf-8")
     result = build_person_day_dataset(root)
     record = _read_jsonl(Path(result["jsonl_file"]))[0]
@@ -179,9 +229,12 @@ def test_completed_run_rejects_incomplete_activity_view(tmp_path):
 def test_shared_run_output_preserves_source_files_and_large_cells(tmp_path):
     root = _run(tmp_path)
     large = "x" * 150_000
-    _write_csv(root / "agent_activity.csv", [{
-        "trace_id": "trace-1", "event_id": "trace-1:99", "event_index": 99,
-        "event_type": "agent_output", "data": json.dumps({"large": large}),
+    _write_csv(root / "agent_audit.csv", [{
+        "trace_id": "trace-1", "employee_id": "employee-1", "week": 1, "date": "Monday",
+        "schedule_index": 0, "sim_time": "10:00", "event_id": "trace-1:99", "event_index": 99,
+        "account": "employee-1", "account_kind": "agent", "service": "agent", "action": "output",
+        "parent_event_id": "trace-1:agent-call", "task_id": "trace-1",
+        "args": json.dumps({"data": {"large": large}}),
     }])
     build_person_day_dataset(root, root)
     assert (root / "manifest.json").is_file()
@@ -189,15 +242,17 @@ def test_shared_run_output_preserves_source_files_and_large_cells(tmp_path):
     record = _read_jsonl(root / "person_day.jsonl")[0]
     event = next(item for item in record["activities"][0]["observations"]["events"]
                  if item["event_id"] == "trace-1:99")
-    assert len(event["data"]["large"]) == len(large)
+    assert len(event["args"]["data"]["large"]) == len(large)
 
 
 def test_literal_text_and_session_views_keep_their_trace_assignment(tmp_path):
     root = _run(tmp_path)
-    _write_csv(root / "agent_activity.csv", [{
-        "trace_id": "trace-1", "event_id": "trace-1:99", "event_index": 99,
-        "event_type": "agent_output",
-        "data": json.dumps({"numeric": "007", "boolean": "true"}),
+    _write_csv(root / "agent_audit.csv", [{
+        "trace_id": "trace-1", "employee_id": "employee-1", "week": 1, "date": "Monday",
+        "schedule_index": 0, "sim_time": "10:00", "event_id": "trace-1:99", "event_index": 99,
+        "account": "employee-1", "account_kind": "agent", "service": "agent", "action": "output",
+        "parent_event_id": "trace-1:agent-call", "task_id": "trace-1",
+        "args": json.dumps({"data": {"numeric": "007", "boolean": "true"}}),
     }])
     _write_csv(root / "logon.csv", [{
         "trace_id": "trace-1", "id": "employee-1", "week": "1", "date": "Monday", "sim_timestamp": "10:00",
@@ -207,14 +262,14 @@ def test_literal_text_and_session_views_keep_their_trace_assignment(tmp_path):
         "trace_id": "trace-1", "email_from": "employee-1", "week": "1", "date": "Monday", "sim_timestamp": "10:00",
         "content": "true",
     }])
-    result = build_person_day_dataset(root)
-    record = _read_jsonl(Path(result["jsonl_file"]))[0]
-    views = record["activities"][0]["observations"]["views"]
+    employee = build_person_day_dataset(root, tmp_path / "employee", "employee")
+    views = _read_jsonl(Path(employee["jsonl_file"]))[0]["activities"][0]["observations"]["views"]
     assert views["logon"][0]["trace_id"] == "trace-1"
     assert views["logon"][0]["status"] == "007"
     assert views["email"][0]["trace_id"] == "trace-1"
     assert views["email"][0]["content"] == "true"
-    event = next(item for item in record["activities"][0]["observations"]["events"]
+    agent = build_person_day_dataset(root, tmp_path / "agent", "agent")
+    event = next(item for item in _read_jsonl(Path(agent["jsonl_file"]))[0]["activities"][0]["observations"]["events"]
                  if item["event_id"] == "trace-1:99")
-    assert event["data"]["numeric"] == "007"
-    assert event["data"]["boolean"] == "true"
+    assert event["args"]["data"]["numeric"] == "007"
+    assert event["args"]["data"]["boolean"] == "true"

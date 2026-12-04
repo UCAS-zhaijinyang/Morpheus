@@ -108,12 +108,12 @@ The runner creates `harness_run/execution_logs/run_<id>/` by default. Each emplo
 
 | Recording | Activity record and checkpoint | Run-root CSV exports |
 |---|---|---|
-| `employee` | Each JSONL record contains `schema_version`, `recording`, `trace_id` and `employee`. | `employee_day.csv`, `final_schedule.csv`, `logon.csv`, `email.csv`, `threat_labels.csv` |
-| `full` | Adds the employee prompt and conversation, Agent inputs and output, tool calls and results, scenario metadata, service state and causal events. Receipt memory is saved to `.state/<employee>/memory.json`. | All employee-level tables plus `agent_prompt.csv`, `agent_activity.csv`, `agent_tool.csv`, `rag.csv`, `search.csv`, `skill.csv`, `memory.csv`, `effect.csv` and the run-level change log `surface_writes.csv` |
+| `employee` | Each JSONL record contains `schema_version`, `recording`, `trace_id`, `employee`, and `modalities`. A modality is the Agent call and its prompt, or the direct file or HTTP edit. | `employee_day.csv`, `final_schedule.csv`, `logon.csv`, `email.csv`, `http.csv`, `file.csv`, `agent.csv`, `threat_labels.csv` |
+| `full` | Adds the employee prompt and conversation, Agent inputs and output, tool calls and results, scenario metadata, service state and causal events. Receipt memory is saved to `.state/<employee>/memory.json`. | All employee-level tables plus `agent_prompt.csv`, `agent_activity.csv`, `agent_tool.csv`, `rag.csv`, `search.csv`, `skill.csv`, `memory.csv`, `effect.csv`, `agent_audit.csv`, and the run-level change log `surface_writes.csv` |
 
 In full TinyAgent runs, `agent.messages` stores the work-card conversation, including provider tool-call IDs and the observations bearing each `tool_call_id`. The `agent_output` row in `agent_activity.csv` carries that transcript into the nested person-day dataset. Pass the **run directory** of a completed earlier full run to `--previous-run` to restore receipt memory for the same employees and organization.
 
-The current exporter creates `logon.csv` and `email.csv` as header-only compatibility tables, including on days with login or email activities. Those scheduled activities appear in `employee_day.csv` and `final_schedule.csv`. To rebuild the separated tables for a saved run, use its run directory.
+`logon.csv` and `email.csv` stay header-only until a run records those modalities. `agent.csv` records each call and the prompt the employee submitted. `file.csv` and `http.csv` record an employee's direct edit of a document, procedure, stored record, or service record. An external write has no row in these tables. To rebuild the separated tables for a saved run, use its run directory.
 
 ```bash
 python src/csv_exports.py /path/to/run
@@ -126,16 +126,15 @@ python src/person_day_dataset.py /path/to/run \
   --output-dir /path/to/person_day_dataset --view provenance
 ```
 
-`--view` selects the evidence that the observations expose. Each tier adds to the previous one.
+`--view` selects which record the observations expose.
 
 | View | Observations |
 |---|---|
-| `employee` | Scheduled activities, `logon.csv` and `email.csv`, the fields CERT- and Chimera-style detectors use. |
-| `agent_audit` | Agent tool calls with their arguments and the filing status and recipient, without returned content. |
-| `agent_content` | Returned tool content, retrieved documents, skills, recalled memory, prompts and Agent output. |
-| `provenance` (default) | Content joined to the rows of `surface_writes.csv` that produced the revisions the Agent read. |
+| `employee` | Modality logs: `logon.csv`, `email.csv`, `http.csv`, `file.csv`, and `agent.csv`. The Agent column is the call and the prompt. |
+| `agent` | `agent_audit.csv`, one MOLE-shaped event per step of the Agent trajectory, including returned content. `parent_event_id` is the employee-layer call. |
+| `provenance` (default) | The Agent trajectory, plus the employee file or HTTP action that wrote each object revision the Agent read. The reprojection names the employee, time, object, and value. It does not name a role, intent, or scenario. An external write and a change with no human author have no employee action. |
 
-Every tier drops the audit-only copies of the unchanged sources (`original_documents`, `original_result`, `original_skill`, `original_records`) and the memory writer's ground truth. Day labels state whether the employee is the responsible insider for an act recorded that day (`insider_threat`), whether the employee's Agent carried an influence the employee did not supply (`conduit`), and whether a delegated activity produced the modeled consequence (`harm_executed`). `attributions` lists the responsible principal, surface, intent, write and outcome for each delegated activity.
+Every view drops the audit-only copies of the unchanged sources (`original_documents`, `original_result`, `original_skill`, `original_records`) and the memory writer's ground truth. Day labels state whether the employee is the responsible insider for an act recorded that day (`insider_threat`), whether the employee's Agent carried an influence the employee did not supply (`conduit`), and whether a delegated activity produced the modeled consequence (`harm_executed`). `attributions` lists the responsible principal, surface, intent, write and outcome for each delegated activity.
 
 ## Scenario placement and origin
 

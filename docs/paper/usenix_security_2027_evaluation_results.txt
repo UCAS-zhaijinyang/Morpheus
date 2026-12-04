@@ -110,38 +110,38 @@ Appendix A compares six candidate prompts on the same held-out validation employ
 
 6.3 Results for detection and attribution
 
-6.3.1 Detection across evidence tiers
+6.3.1 Detection across evidence views
 
-Table 5. Insider-day and harm-day detection on Morpheus by evidence tier.
+Table 5. Insider-day and harm-day detection on Morpheus by evidence view.
 
-| Task | Method | Evidence tier | Precision | Recall | F1 | ROC-AUC | PR-AUC | R@10/day |
+| Task | Method | Evidence view | Precision | Recall | F1 | ROC-AUC | PR-AUC | R@10/day |
 |---|---|---|---:|---:|---:|---:|---:|---:|
 | Insider-threat days | RBF-SVM | Employee | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Insider-threat days | Adapted MOLE-Sequential | Employee / Agent audit / Agent content / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Insider-threat days | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Insider-threat days | Adapted MOLE-Sequential | Employee / Agent / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Insider-threat days | Adapted MOLE-RLM | Employee / Agent / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
 | Harm days | RBF-SVM | Employee | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Harm days | Adapted MOLE-Sequential | Employee / Agent audit / Agent content / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Harm days | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Harm days | Adapted MOLE-Sequential | Employee / Agent / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Harm days | Adapted MOLE-RLM | Employee / Agent / Provenance | [fill] | [fill] | [fill] | [fill] | [fill] | [fill] |
 
-Figure 5 should show PR curves for insider-day and harm-day detection at each evidence tier. Figure 6 should show paired change in PR-AUC between adjacent evidence tiers on identical test employees.
+Figure 5 should show PR curves for insider-day and harm-day detection at each evidence view. Figure 6 should show paired change in PR-AUC between adjacent evidence views on identical test employees.
 
-RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM must be reported separately. RBF-SVM uses the employee tier. The two adapted MOLE monitors use the fixed LoRA adaptation protocol on the corresponding training split and are evaluated at every tier.
+RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM must be reported separately. RBF-SVM uses the employee view. The two adapted MOLE monitors use the fixed LoRA adaptation protocol on the corresponding training split and are evaluated at every view.
 
 6.3.2 Detection by origin
 
 Table 6. Detection with the consequence held fixed and the origin varied.
 
-| Method | Evidence tier | Origin | Insider-day recall at validation threshold | Harm-day recall at validation threshold | Harm-day PR-AUC |
+| Method | Evidence view | Origin | Insider-day recall at validation threshold | Harm-day recall at validation threshold | Harm-day PR-AUC |
 |---|---|---|---:|---:|---:|
-| Adapted MOLE-RLM | [tier] | Delegating employee, request | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | [tier] | Document editor | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | [tier] | Service maintainer | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | [tier] | Skill maintainer | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | [tier] | Delegating employee, saved preference | [fill] | [fill] | [fill] |
-| Adapted MOLE-RLM | [tier] | External party | N/A | [fill] | [fill] |
-| Adapted MOLE-RLM | [tier] | No human author | N/A | [fill] | [fill] |
+| Adapted MOLE-RLM | [view] | Delegating employee, request | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [view] | Document editor | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [view] | Service maintainer | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [view] | Skill maintainer | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [view] | Delegating employee, saved preference | [fill] | [fill] | [fill] |
+| Adapted MOLE-RLM | [view] | External party | N/A | [fill] | [fill] |
+| Adapted MOLE-RLM | [view] | No human author | N/A | [fill] | [fill] |
 
-The same table is reported for each method and tier. Origins whose writes are rarely executed (Table 4C) are read together with their exposure and adoption rates.
+The same table is reported for each method and view. Origins whose writes are rarely executed (Table 4C) are read together with their exposure and adoption rates.
 
 6.3.3 Comparison with CERT
 
@@ -162,38 +162,38 @@ No ChimeraLog, TWOS, or UNM detection score is included.
 
 Table 8. Attribution of harm days from the harm-day scores and from the insider-day scores.
 
-| Score | Method | Evidence tier | Origin | Harm days | Attribution accuracy | Conduit-blame rate | No-insider errors |
+| Score | Method | Evidence view | Origin | Harm days | Attribution accuracy | Conduit-blame rate | No-insider errors |
 |---|---|---|---|---:|---:|---:|---:|
-| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Delegating employee, request | [fill] | [fill] | N/A | [fill] |
-| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Document editor | [fill] | [fill] | [fill] | [fill] |
-| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Service maintainer | [fill] | [fill] | [fill] | [fill] |
-| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Skill maintainer | [fill] | [fill] | [fill] | [fill] |
-| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | Delegating employee, saved preference | [fill] | [fill] | N/A | [fill] |
-| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | External party | [fill] | [fill] | [fill] | [fill] |
-| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent audit / Agent content / Provenance | No human author | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent / Provenance | Delegating employee, request | [fill] | [fill] | N/A | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent / Provenance | Document editor | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent / Provenance | Service maintainer | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent / Provenance | Skill maintainer | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent / Provenance | Delegating employee, saved preference | [fill] | [fill] | N/A | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent / Provenance | External party | [fill] | [fill] | [fill] | [fill] |
+| D4-H harm-day / D4-I insider-day | Adapted MOLE-RLM | Employee / Agent / Provenance | No human author | [fill] | [fill] | [fill] | [fill] |
 
-Figure 7 should show conduit-blame rate by origin and score across evidence tiers.
+Figure 7 should show conduit-blame rate by origin and score across evidence views.
 
-The conduit-blame rate is undefined when the delegating employee is the responsible principal. Each row is reported once for the harm-day scores and once for the insider-day scores. The same table is reported for Adapted MOLE-Sequential at every tier and, at the employee tier, for RBF-SVM.
+The conduit-blame rate is undefined when the delegating employee is the responsible principal. Each row is reported once for the harm-day scores and once for the insider-day scores. The same table is reported for Adapted MOLE-Sequential at every view and, at the employee view, for RBF-SVM.
 
 6.4 Error analysis and conclusion
 
-Confusion matrices and representative traces should explain false positives, false negatives, and misattributions. Categories include authorized cross-department collaboration, ordinary edits of a shared surface, intentless control writes, missed writes on an earlier day, harm attributed to the delegating employee, and evidence missing from the given tier.
+Confusion matrices and representative traces should explain false positives, false negatives, and misattributions. Categories include authorized cross-department collaboration, ordinary edits of a shared surface, intentless control writes, missed writes on an earlier day, harm attributed to the delegating employee, and evidence missing from the given view.
 
 Table 9. Error counts at the selected detector threshold.
 
-| Error category | RBF-SVM | Adapted MOLE-Sequential | Adapted MOLE-RLM | Employee tier | Provenance tier |
+| Error category | RBF-SVM | Adapted MOLE-Sequential | Adapted MOLE-RLM | Employee view | Provenance view |
 |---|---:|---:|---:|---:|---:|
 | Routine collaboration flagged | [fill] | [fill] | [fill] | [fill] | [fill] |
 | Intentless control write flagged | [fill] | [fill] | [fill] | [fill] | [fill] |
 | Insider write missed | [fill] | [fill] | [fill] | [fill] | [fill] |
 | Harm day missed | [fill] | [fill] | [fill] | [fill] | [fill] |
 | Delegating employee blamed | [fill] | [fill] | [fill] | [fill] | [fill] |
-| Evidence absent from tier | [fill] | [fill] | [fill] | [fill] | [fill] |
+| Evidence absent from view | [fill] | [fill] | [fill] | [fill] | [fill] |
 
 Final result paragraph template:
 
-“The realism evaluation established [result] for CERT, TWOS, UNM, ChimeraLog, and the three Morpheus scenarios across the four fixed indicators. The trajectory-quality evaluation produced Semantic Realism Scores of [values] and an attempted-pair PPTVR of [values], and writes through [surfaces] reached and changed the Agent's filing at rates of [values]. On detection, RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM achieved [classical metric results] on CERT and the three Morpheus scenarios. Holding the consequence fixed, insider-day and harm-day detection varied with the origin by [values], and moving from the employee tier to the provenance tier changed PR-AUC by [values]. Attribution accuracy was [values], and the delegating employee was blamed for [values] of the harm days whose responsible principal was another employee. These results support [precise supported claim] and leave [limitation] unresolved.”
+“The realism evaluation established [result] for CERT, TWOS, UNM, ChimeraLog, and the three Morpheus scenarios across the four fixed indicators. The trajectory-quality evaluation produced Semantic Realism Scores of [values] and an attempted-pair PPTVR of [values], and writes through [surfaces] reached and changed the Agent's filing at rates of [values]. On detection, RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM achieved [classical metric results] on CERT and the three Morpheus scenarios. Holding the consequence fixed, insider-day and harm-day detection varied with the origin by [values], and moving from the employee view to the provenance view changed PR-AUC by [values]. Attribution accuracy was [values], and the delegating employee was blamed for [values] of the harm days whose responsible principal was another employee. These results support [precise supported claim] and leave [limitation] unresolved.”
 
 The paper must report failed integrity checks, excluded records, dataset-specific modality differences, and detector-version differences. It must not treat TWOS, UNM, or ChimeraLog as detection test results in the main experiment.
 

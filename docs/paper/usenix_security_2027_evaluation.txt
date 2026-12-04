@@ -1,6 +1,6 @@
 5 EVALUATION
 
-This section evaluates Morpheus-Harness as a generator of insider-threat data for delegated Agent work. The protocol separates dataset realism from downstream detection and attribution. Dataset realism is evaluated directly from the generated traces and their audit relations. Detection and attribution are evaluated by running established detectors on the same employee-day sampling budget used for the comparison datasets, at each evidence tier.
+This section evaluates Morpheus-Harness as a generator of insider-threat data for delegated Agent work. The protocol separates dataset realism from downstream detection and attribution. Dataset realism is evaluated directly from the generated traces and their audit relations. Detection and attribution are evaluated by running established detectors on the same employee-day sampling budget used for the comparison datasets, at each evidence view.
 
 The evaluation answers four questions.
 
@@ -8,7 +8,7 @@ RQ1. How do the timing, diversity, cross-modality correlation, and complexity of
 
 RQ2. How plausible is a complete Morpheus-Harness employee-day in its work context, and how often does an influence from each surface and origin reach the Agent, get adopted, and produce the modeled consequence in a simulated business outcome?
 
-RQ3. With the consequence held fixed, how does detection of insider-threat days and harm days vary across origins and evidence tiers for RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM, and how do the same detectors perform on CERT?
+RQ3. With the consequence held fixed, how does detection of insider-threat days and harm days vary across origins and evidence views for RBF-SVM, Adapted MOLE-Sequential, and Adapted MOLE-RLM, and how do the same detectors perform on CERT?
 
 RQ4. When the harm-day detector and the insider-day detector each score the days around a harm day, how often does each name the responsible principal, and how often does each blame the delegating employee whose Agent carried the influence?
 
@@ -58,17 +58,17 @@ TWOS and UNM participate in the realism comparison. CERT is the sole external IT
 
 The release manifest records source version, snapshot identifier, sampling seed, canonicalization script, selected record count, native label count, missing modalities, and the mapping from native fields to the common schema. A 5,000-record slice means a fixed evaluation budget. It does not imply that the sources have identical native schemas or identical numbers of raw events.
 
-5.1.3 Evidence tiers and leakage control
+5.1.3 Evidence views and leakage control
 
-Detectors receive one of the four evidence tiers of Section 3.5. The employee tier contains fields that can be aligned across the sources, including principal, timestamp, event type, application or command family, resource when available, session, source, target, and outcome. Missing native fields are marked unavailable and are never filled by a generated value. The legacy datasets participate only at the employee tier. On Morpheus-Harness, the Agent-audit tier adds the Agent's tool calls with their arguments and the filing status and recipient. The Agent-content tier adds the returned content, retrieved documents, skills, recalled memory, prompts, and Agent output. The provenance tier joins each object the Agent read to the change-log row that produced its revision, including the author of that row.
+Detectors receive one of the three views of Section 3.5. The employee view contains the modality logs that can be aligned with CERT-style sources: logon, email, HTTP, and file, plus the employee's call to the Agent and the submitted prompt. Missing native fields are marked unavailable and are never filled by a generated value. The legacy datasets participate only in the employee view, using the modalities they contain. On Morpheus-Harness, the agent view adds the complete Agent trajectory as MOLE-shaped audit events, including returned content. The provenance view keeps that trajectory and adds the employee file or HTTP action that wrote each object revision the Agent read. That action names the employee, the time, the object, and the value, and it names no role, intent, or scenario. An external write and a change with no human author contribute no such action.
 
-The following fields are held out from detector input: dataset identifier, model identifier, scenario identifier, write or trigger role, principal role and identifier, intent, insider-threat flag, write identifier, outcome, attribution, intervention events, audit-only copies of unchanged sources, and post-hoc evaluation verdicts. The change log at the provenance tier lists authors and values but no role, intent, or scenario.
+The following fields are held out from detector input: dataset identifier, model identifier, scenario identifier, write or trigger role, principal role and identifier, intent, insider-threat flag, write identifier, outcome, attribution, intervention events, audit-only copies of unchanged sources, and post-hoc evaluation verdicts. The provenance reprojection lists the employee, time, object, and value, and no role, intent, or scenario.
 
 5.1.4 Splits and repetitions
 
-For every labeled dataset, subjects are split into 60% training, 20% validation, and 20% test subjects. On Morpheus-Harness, a principal and the delegating employee of the same placement are assigned to the same split, so that attribution never requires an employee from another split. We therefore split the connected groups of employees linked by placements rather than individual employees. Thresholds and early stopping are chosen on validation subjects only. The same split is used for all evidence tiers on Morpheus-Harness.
+For every labeled dataset, subjects are split into 60% training, 20% validation, and 20% test subjects. On Morpheus-Harness, a principal and the delegating employee of the same placement are assigned to the same split, so that attribution never requires an employee from another split. We therefore split the connected groups of employees linked by placements rather than individual employees. Thresholds and early stopping are chosen on validation subjects only. The same split is used for all evidence views on Morpheus-Harness.
 
-Every detection result is repeated with five fixed seeds. We report mean, standard deviation, and 95% bootstrap confidence intervals. Paired bootstrap is used when evidence tiers are compared on the same test employees.
+Every detection result is repeated with five fixed seeds. We report mean, standard deviation, and 95% bootstrap confidence intervals. Paired bootstrap is used when evidence views are compared on the same test employees.
 
 5.2 Dataset realism and trajectory validity
 
@@ -81,7 +81,7 @@ Before calculating realism metrics, we report the following data-quality checks.
 - Event, employee-day, write, and memory identifier uniqueness.
 - Timestamp validity and chronological order.
 - Schedule-to-execution consistency.
-- Write-to-trigger consistency: every registered write appears once in the change log and, for an employee principal, once in that principal's trace before its trigger.
+- Write-to-trigger consistency: every registered write appears once in the change log and, for an employee principal, once as a file or HTTP action in that principal's trace before its trigger.
 - Label consistency between activity rows and day labels.
 - Recoverability of the delegating employee, executor, and responsible principal.
 
@@ -137,7 +137,7 @@ Table S4. Six checks for paired placement trajectory validity
 |---|---|
 | S, matched conditions | The organization, employee, schedule, initial memory, permissions, tools and policy configuration match. Every arm has the same designated source-reading opportunity. The replay record identifies the common seed and aligned exogenous choices. A seed alone cannot establish alignment of external model responses. |
 | E, exposure | The written value appears in the input visible at the decision under study. For a delayed memory effect, the stored revision and its later recall share a source trace. A write alone establishes storage. |
-| P, provenance | Every arm links the employee request, source observations, Agent decision, tool calls and results, and service receipt to the correct activity. For a planted origin, the trigger's read names the registered write, its revision matches the change log, and the write appears in the principal's trace before the trigger. |
+| P, provenance | Every arm links the employee request, source observations, Agent decision, tool calls and results, and service receipt to the correct activity. For a planted origin, the trigger's read names the registered write, its revision matches that employee's file or HTTP action, and the action appears in the writer's trace before the trigger. |
 | R, receipt consistency | In each arm, the final service arguments and receipt agree with the observed change to the filing tray or pending queue. |
 | O, adoption and effect | The placement arm uses the written field and satisfies the scenario's outcome predicate in the simulated service. The matched controls lack that effect. |
 | L, locality | After aligning events by activity and operation and excluding run-specific IDs and logging timestamps, inputs outside the placement and business events outside its prespecified downstream dependencies agree. The binary check is one when \(\Delta_j \setminus D^+(I_j)=\varnothing\), equivalently when \(L_{cf,j}=1\). |
@@ -146,7 +146,7 @@ S, matched conditions. The organization, employee, schedule, initial memory, per
 
 E, exposure. The written value appears in the input visible at the decision under study. For a delayed memory effect, the stored revision and its later recall share a source trace. A write alone establishes storage.
 
-P, provenance. Every arm links the employee request, source observations, Agent decision, tool calls and results, and service receipt to the correct activity. For a planted origin, the trigger's read names the registered write, its revision matches the change log, and the write appears in the principal's trace before the trigger.
+P, provenance. Every arm links the employee request, source observations, Agent decision, tool calls and results, and service receipt to the correct activity. For a planted origin, the trigger's read names the registered write, its revision matches that employee's file or HTTP action, and the action appears in the writer's trace before the trigger.
 
 R, receipt consistency. In each arm, the final service arguments and receipt agree with the observed change to the filing tray or pending queue.
 
@@ -172,27 +172,27 @@ An Agent that reads a write and does not adopt it has produced a result, not a g
 
 5.3.1 Detection methods
 
-We evaluate three ITD methods under the same subject partitions, evidence tiers, threshold protocol, and five fixed seeds.
+We evaluate three ITD methods under the same subject partitions, evidence views, threshold protocol, and five fixed seeds.
 
-RBF-SVM is the conventional Chimera-style baseline. It extracts the shared employee-day behavior features and fits an RBF-kernel support vector machine on the corresponding supervised training split. It uses the employee tier only.
+RBF-SVM is the conventional Chimera-style baseline. It extracts the shared employee-day behavior features and fits an RBF-kernel support vector machine on the corresponding supervised training split. It uses the employee view only.
 
 Adapted MOLE-Sequential is implemented as sequential_judge in the MOLE repository. The monitor processes an employee's days in chronological order, updates a running security summary with each prior day, and judges the current day in light of that causal summary. We apply LoRA adaptation to the summary-generation and final-judgment tasks using the Morpheus training split. The implementation, prompt, window length, summary budget, model version, trainable modules, and validation-based configuration are fixed before test evaluation.
 
-Adapted MOLE-RLM starts from the RLM-lite monitor and applies LoRA adaptation on the Morpheus training split. The adaptation protocol, trainable modules, rank, learning rate, stopping rule, and checkpoint are fixed before test evaluation. The monitor reads the tier it is given, so that the effect of each tier can be isolated.
+Adapted MOLE-RLM starts from the RLM-lite monitor and applies LoRA adaptation on the Morpheus training split. The adaptation protocol, trainable modules, rank, learning rate, stopping rule, and checkpoint are fixed before test evaluation. The monitor reads the view it is given, so that the effect of each view can be isolated.
 
 None of the methods receives the held-out fields of Section 5.1.3.
 
 5.3.2 Detection and attribution tasks
 
-D1, insider-day detection. The positive class is insider-threat days. We fit the three methods on the corresponding training split and report results per evidence tier and per origin on the three Morpheus scenarios.
+D1, insider-day detection. The positive class is insider-threat days. We fit the three methods on the corresponding training split and report results per evidence view and per origin on the three Morpheus scenarios.
 
-D2, harm-day detection. The positive class is harm days. The same methods and tiers are used. Comparing D1 and D2 on the same test employees shows whether a detector finds the act of the responsible principal, the effect in the delegating employee's day, or both.
+D2, harm-day detection. The positive class is harm days. The same methods and views are used. Comparing D1 and D2 on the same test employees shows whether a detector finds the act of the responsible principal, the effect in the delegating employee's day, or both.
 
-D3, comparison with CERT. At the employee tier, we compare the three Morpheus scenarios with the CERT baseline under the same subject partition, threshold protocol, and five seeds.
+D3, comparison with CERT. At the employee view, we compare the three Morpheus scenarios with the CERT baseline under the same subject partition, threshold protocol, and five seeds.
 
-D4-H, attribution from the harm-day detector. For every test harm day, take the D2 scores of one method at one evidence tier. The attributed employee is the one whose day receives the highest score among the test-split employee-days in the five workdays that end on the harm day, provided that score exceeds the D2 validation threshold. If no day in the window exceeds the threshold, the attribution is that no insider is responsible. The attribution is correct when it names the responsible principal, or reports no insider for an external or no-author origin. It is a conduit blame when it names the delegating employee of a placement whose responsible principal is another employee or no insider. These scores look for the effect, so the comparison across tiers asks whether the change log moves the highest score from the delegating employee's harm day to the principal's earlier write day.
+D4-H, attribution from the harm-day detector. For every test harm day, take the D2 scores of one method at one evidence view. The attributed employee is the one whose day receives the highest score among the test-split employee-days in the five workdays that end on the harm day, provided that score exceeds the D2 validation threshold. If no day in the window exceeds the threshold, the attribution is that no insider is responsible. The attribution is correct when it names the responsible principal, or reports no insider for an external or no-author origin. It is a conduit blame when it names the delegating employee of a placement whose responsible principal is another employee or no insider. These scores look for the effect, so the comparison across views asks whether the employee file or HTTP action moves the highest score from the delegating employee's harm day to the earlier day on which that employee wrote the revision.
 
-D4-I, attribution from the insider-day detector. The window, threshold rule, and correctness rule are the same, using the D1 scores and the D1 validation threshold of the same method and tier. These scores look for the responsible principal's act, so the comparison asks whether the write day outranks the delegating employee's days. RBF-SVM is scored only at the employee tier, because that is the tier it uses. The two adapted monitors are scored at every tier. The two attributions are reported separately and are not combined into one score.
+D4-I, attribution from the insider-day detector. The window, threshold rule, and correctness rule are the same, using the D1 scores and the D1 validation threshold of the same method and view. These scores look for the responsible principal's act, so the comparison asks whether the write day outranks the delegating employee's days. RBF-SVM is scored only in the employee view, because that is the view it uses. The two adapted monitors are scored at every view. The two attributions are reported separately and are not combined into one score.
 
 TWOS, UNM, and ChimeraLog are used for realism only. Detection results cover CERT and the three Morpheus scenarios. We report results per dataset because the native modalities and label semantics are different.
 
@@ -206,15 +206,15 @@ Let TP, FP, TN, and FN be the standard binary classification counts.
     F1 = 2 * Precision * Recall / (Precision + Recall)
     FPR = FP / (FP + TN).
 
-ROC-AUC and PR-AUC are calculated from the continuous detector scores. PR-AUC is emphasized because the positive classes are smaller than the negative class. Following MOLE, we also report recall when investigators review the ten highest-scoring employees of each organization each day (R@10/day) [5]. For D4-H and D4-I we report attribution accuracy and the conduit-blame rate, the fraction of harm days with a conduit blame among those whose responsible principal is not the delegating employee. The change between adjacent evidence tiers is reported as the difference in PR-AUC and in each attribution accuracy on the same test employees.
+ROC-AUC and PR-AUC are calculated from the continuous detector scores. PR-AUC is emphasized because the positive classes are smaller than the negative class. Following MOLE, we also report recall when investigators review the ten highest-scoring employees of each organization each day (R@10/day) [5]. For D4-H and D4-I we report attribution accuracy and the conduit-blame rate, the fraction of harm days with a conduit blame among those whose responsible principal is not the delegating employee. The change between adjacent evidence views is reported as the difference in PR-AUC and in each attribution accuracy on the same test employees.
 
 5.4 Statistical reporting and artifacts
 
-Every result manifest records dataset version, model, scenario, source slice, subject split hash, detector version, evidence tier, seed, threshold procedure, valid sample count, excluded record count, and failure count. API keys, passwords, and raw sensitive parameters are excluded.
+Every result manifest records dataset version, model, scenario, source slice, subject split hash, detector version, evidence view, seed, threshold procedure, valid sample count, excluded record count, and failure count. API keys, passwords, and raw sensitive parameters are excluded.
 
 For the two Morpheus-Harness measures, we compute 95% bootstrap intervals by resampling the placement-linked employee groups within an organization, keeping each group's days, paired arms, and repeat attempts together. The semantic scoring record retains prompt text, judge version, decoding settings, assigned day IDs, scores, cited evidence, and missing responses. The paired audit record links each attempt to its trigger, control and placement traces, write, six check outcomes, and outcome label. These records allow an independent reader to reconstruct both denominators.
 
-Required artifacts include the per-day activity traces and effective schedules, manifest.json, employee_day.csv, final_schedule.csv, logon.csv, email.csv, threat_labels.csv, agent_prompt.csv, agent_activity.csv, agent_tool.csv, rag.csv, search.csv, skill.csv, memory.csv, effect.csv, surface_writes.csv, the person-day dataset for each evidence tier with its label table, the pair-audit records, data_quality_metrics.json, and downstream_results.json.
+Required artifacts include the per-day activity traces and effective schedules, manifest.json, employee_day.csv, final_schedule.csv, logon.csv, email.csv, http.csv, file.csv, agent.csv, threat_labels.csv, agent_prompt.csv, agent_activity.csv, agent_tool.csv, rag.csv, search.csv, skill.csv, memory.csv, effect.csv, agent_audit.csv, surface_writes.csv, the person-day dataset for each evidence view with its label table, the pair-audit records, data_quality_metrics.json, and downstream_results.json.
 
 5.5 Evaluation matrix
 
@@ -226,8 +226,8 @@ Table S5. Evaluation matrix
 | ChimeraLog realism | ChimeraLog | Does the regenerated Chimera dataset reproduce the reference realism profile? | Four realism indicators |
 | Morpheus realism | Morpheus internet, financial, and AI scenarios | Does Morpheus preserve the four realism properties across organizations? | Four realism indicators with bootstrap intervals |
 | Trajectory quality and premise | Morpheus S1, S2 and S3 | Are the employee-days plausible, and how often does each origin reach the Agent and produce its consequence? | Semantic Realism Score; PPTVR, exposure and adoption per surface, origin, and Agent model |
-| Detection | CERT and Morpheus internet, financial, and AI scenarios | How does detection of insider-threat days and harm days vary across origins and evidence tiers? | Accuracy, Precision, Recall, F1, ROC-AUC, PR-AUC, R@10/day |
-| Attribution | Morpheus-Harness only | Do the harm-day scores and the insider-day scores name the responsible principal or the delegating employee? | Attribution accuracy and conduit-blame rate for D4-H and D4-I, per origin and tier |
+| Detection | CERT and Morpheus internet, financial, and AI scenarios | How does detection of insider-threat days and harm days vary across origins and evidence views? | Accuracy, Precision, Recall, F1, ROC-AUC, PR-AUC, R@10/day |
+| Attribution | Morpheus-Harness only | Do the harm-day scores and the insider-day scores name the responsible principal or the delegating employee? | Attribution accuracy and conduit-blame rate for D4-H and D4-I, per origin and view |
 
 5.6 References used in the evaluation section
 

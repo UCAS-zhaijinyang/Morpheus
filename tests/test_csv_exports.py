@@ -80,7 +80,22 @@ def test_full_csv_projection_roundtrips_the_observed_events(tmp_path):
         ("b", "rag_document", "tray-B", [{"id": "handover/directory", "revision": 2}])]
     assert set(log[0]) == {"write_id", "week", "date", "sim_time", "author_id", "author_kind", "surface",
                            "write_path", "targets", "field", "previous_value", "value", "trace_id"}
-    assert counts["logon.csv"] == counts["email.csv"] == 0
+    assert counts["logon.csv"] == counts["email.csv"] == counts["http.csv"] == 0
+    files = _rows(run, "file.csv")
+    assert [(row["employee_id"], row["object_id"], row["value"], row["revision"]) for row in files] == [
+        ("b", "handover/directory", "tray-B", "2")]
+    assert "principal_role" not in files[0] and "write_id" not in files[0]
+    calls = {row["event_id"] for row in _rows(run, "agent.csv")}
+    audit = _rows(run, "agent_audit.csv")
+    assert audit and {row["parent_event_id"] for row in audit} <= calls
+    assert all(row["account_kind"] == "agent" for row in audit)
+    assert labels[2]["trace_id"] not in {row["task_id"] for row in audit}
+    with (run / "person_day_dataset/person_day.jsonl").open(encoding="utf-8") as handle:
+        days = [json.loads(line) for line in handle]
+    trigger = next(day for day in days if day["employee_id"] == "a")["activities"][1]["observations"]
+    assert [(row["employee_id"], row["object_id"], row["content"]) for row in trigger["provenance"]] == [
+        ("b", "handover/directory", "tray-B")]
+    assert "write_id" not in trigger["provenance"][0] and "principal_role" not in trigger["provenance"][0]
     assert export_run_csvs(run) == counts
     with (run / "person_day_dataset/person_day_labels.csv").open(encoding="utf-8", newline="") as handle:
         days = {row["employee_id"]: row for row in csv.DictReader(handle)}
@@ -93,7 +108,8 @@ def test_full_csv_projection_roundtrips_the_observed_events(tmp_path):
 def test_employee_projection_uses_only_the_saved_employee_and_schedule(tmp_path):
     run, summary = _run(tmp_path, "employee")
     assert set(summary["csv_exports"]) == {
-        "employee_day.csv", "final_schedule.csv", "email.csv", "logon.csv", "threat_labels.csv",
+        "employee_day.csv", "final_schedule.csv", "email.csv", "logon.csv",
+        "agent.csv", "file.csv", "http.csv", "threat_labels.csv",
     }
     assert not (run / "agent_tool.csv").exists()
     activities = _rows(run, "employee_day.csv")

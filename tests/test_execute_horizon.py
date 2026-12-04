@@ -196,8 +196,11 @@ class ExecuteHorizonTests(unittest.TestCase):
             day = next(json.loads(line) for line in
                        (run / "person_day_dataset/person_day.jsonl").read_text().splitlines()
                        if json.loads(line)["person_day_id"] == "analyst/week_1/Tuesday")
-            joined = day["activities"][1]["observations"]["change_log"]
-            self.assertEqual([(row["write_id"], row["author_id"]) for row in joined], [(write["write_id"], "editor")])
+            joined = day["activities"][1]["observations"]["provenance"]
+            self.assertEqual([row["employee_id"] for row in joined], ["editor"])
+            self.assertNotIn("write_id", joined[0])
+            self.assertNotIn("principal_role", joined[0])
+            self.assertNotIn("intent", joined[0])
             self.assertNotIn("original_documents", json.dumps(day))
 
     def test_intentless_write_is_a_matched_control(self):
