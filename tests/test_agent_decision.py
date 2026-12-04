@@ -7,9 +7,9 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from enterprise_harness import DEFAULT_SKILLS, READ_TOOLS
-from harness_runner import build_parser, run_schedules
-import tinyagent_runtime
+from morpheus.simulation.harness import DEFAULT_SKILLS, READ_TOOLS
+from morpheus.cli.runner import build_parser, run_schedules
+import morpheus.model.tinyagent as tinyagent_runtime
 
 
 def schedule(root, *options):

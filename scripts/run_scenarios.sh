@@ -9,7 +9,7 @@ PYTHON="${ROOT_DIR}/.venv/bin/python"
 if [[ -n "${MORPHEUS_SCENARIO_ID:-}" ]]; then
     scenarios="$MORPHEUS_SCENARIO_ID"
 else
-    scenarios=$("$PYTHON" "$ROOT_DIR/src/scenario_catalog.py")
+    scenarios=$(PYTHONPATH="$ROOT_DIR/src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m morpheus.domain.scenario)
 fi
 
 args=(--week "${MORPHEUS_SCENARIO_WEEK:-1}" --date "${MORPHEUS_SCENARIO_DAY:-Monday}")
@@ -21,7 +21,7 @@ for arg in "$@"; do
             exec "$PYTHON" "$ROOT_DIR/src/execute_daily_schedule.py" --recording "${MORPHEUS_RECORDING:-full}" "${args[@]}" "$@" ;;
     esac
 done
-roles=$("$PYTHON" "$ROOT_DIR/src/scenario_catalog.py" --principal-roles)
+roles=$(PYTHONPATH="$ROOT_DIR/src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m morpheus.domain.scenario --principal-roles)
 while IFS= read -r scenario; do
     # A colleague or maintainer writes the surface; the delegating employee and
     # a change without a human author need no second employee.

@@ -6,9 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from employee_agent_runtime import simulate_activity
-from scenario_catalog import load_scenario
-from trajectory_recording import project_trace
+from morpheus.simulation.activity import simulate_activity
+from morpheus.domain.scenario import load_scenario
+from morpheus.recording.projection import project_trace
 
 
 class TrajectoryRecordingTests(unittest.TestCase):

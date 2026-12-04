@@ -7,8 +7,8 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import tinyagent_runtime as runtime
-from deepseek_runtime import run_text_prompt
+import morpheus.model.tinyagent as runtime
+from morpheus.model.tinyagent import run_text_prompt
 
 
 def test_text_generation_uses_official_endpoint_and_has_no_registered_tools(monkeypatch):

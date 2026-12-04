@@ -8,11 +8,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from behavior_router import BehaviorRouter
-from agent_registry import AgentRegistry, generate_agent_registry
-from deepseek_runtime import run_human_tool_task
-import config
-from hierarchical_planning import build_hierarchy, load_role_department_map
+from morpheus.domain.router import BehaviorRouter
+from morpheus.planning.registry import AgentRegistry, generate_agent_registry
+from morpheus.model.compat import run_human_tool_task
+import morpheus.cli.context as config
+from morpheus.planning.hierarchy import build_hierarchy, load_role_department_map
 
 
 class HarnessPrimitiveTests(unittest.TestCase):
@@ -109,7 +109,7 @@ class HarnessPrimitiveTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory:
             with patch(
-                "foundation_model.run_llm",
+                "morpheus.model.text.run_llm",
                 return_value=json.dumps(generated),
             ) as run_llm:
                 generate_agent_registry(

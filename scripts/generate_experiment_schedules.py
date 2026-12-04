@@ -56,11 +56,11 @@ SCENARIOS = {
 }
 
 STAGES = (
-    "organization_profile_generation.py",
-    "profile_generation.py",
-    "department_goal_coordination.py",
-    "weekly_goal_distribution.py",
-    "daily_schedule_generation.py",
+    "morpheus.planning.organization",
+    "morpheus.planning.profiles",
+    "morpheus.planning.department_goals",
+    "morpheus.planning.weekly_goals",
+    "morpheus.planning.daily_schedules",
 )
 
 
@@ -82,6 +82,7 @@ def scenario_env(name: str) -> dict[str, str]:
             "MORPHEUS_SCALE_WORKERS": os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
             "DEEPSEEK_MODEL": os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
             "PYTHONUNBUFFERED": "1",
+            "PYTHONPATH": str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", ""),
         }
     )
     return env
@@ -161,7 +162,7 @@ def run_scenario(name: str) -> int:
                 log.write(f"\n--- {stage} attempt {attempt} ---\n")
                 log.flush()
                 result = subprocess.run(
-                    [str(PYTHON), "-u", str(ROOT / "src" / stage)],
+                    [str(PYTHON), "-u", "-m", stage],
                     cwd=ROOT,
                     env=env,
                     stdout=log,

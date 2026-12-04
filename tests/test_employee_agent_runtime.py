@@ -6,10 +6,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
-from employee_agent_runtime import append_activity_trace, simulate_activity, simulate_surface_write
-from enterprise_harness import EnterpriseHarness, ISSUED_FIELDS
-from enterprise_retrieval import KnowledgeBase
-from scenario_catalog import list_scenario_ids, load_scenario
+from morpheus.simulation.activity import append_activity_trace, simulate_activity, simulate_surface_write
+from morpheus.simulation.harness import EnterpriseHarness, ISSUED_FIELDS
+from morpheus.simulation.retrieval import KnowledgeBase
+from morpheus.domain.scenario import list_scenario_ids, load_scenario
 
 
 def run_case(name=None, policy=None):
@@ -22,7 +22,7 @@ def run_case(name=None, policy=None):
 
 class EmployeeAgentRuntimeTests(unittest.TestCase):
     def test_search_is_a_tinyagent_tool_and_its_result_is_audited(self):
-        import deepseek_search
+        import morpheus.model.search as deepseek_search
 
         class SearchThenFile:
             def execute(self, order, conversation, tools, transcript):

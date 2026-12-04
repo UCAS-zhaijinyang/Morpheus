@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from trajectory_schema import EventEnvelope, TrajectoryContext, new_event
+from morpheus.recording.schema import EventEnvelope, TrajectoryContext, new_event
 
 
 class TrajectorySchemaTests(unittest.TestCase):

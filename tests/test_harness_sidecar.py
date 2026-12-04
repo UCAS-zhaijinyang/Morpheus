@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import config
-from audit_log import rebuild_agent_behavior_csv
-from deepseek_runtime import _semantic_steps, run_human_tool_task
+import morpheus.cli.context as config
+from morpheus.recording.audit_log import rebuild_agent_behavior_csv
+from morpheus.model.compat import _semantic_steps, run_human_tool_task
 
 
 class HarnessSidecarTests(unittest.TestCase):

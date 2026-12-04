@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from person_day_dataset import build_person_day_dataset
+from morpheus.recording.person_day import build_person_day_dataset
 
 
 def _write_csv(path: Path, rows: list[dict]) -> None:

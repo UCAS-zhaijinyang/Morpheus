@@ -7,11 +7,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-import config
-from daily_schedule_generation import export_weekly_schedule_to_daily
-from scenario_catalog import load_scenario
-from schedule_constraints import planning_source
-from harness_runner import build_parser, run_schedules
+import morpheus.cli.context as config
+from morpheus.planning.daily_schedules import export_weekly_schedule_to_daily
+from morpheus.domain.scenario import load_scenario
+from morpheus.domain.schedule import planning_source
+from morpheus.cli.runner import build_parser, run_schedules
 
 
 class ScheduleExecutionSourceTests(unittest.TestCase):
@@ -64,8 +64,8 @@ class ScheduleExecutionSourceTests(unittest.TestCase):
             ))
             model_schedule = {"Monday": [{"Time": "11:00", "Activity": "Draft the quarterly report"}]}
             with patch.multiple(config, meeting_log_dir=str(root), profile_output_dir=str(root)), \
-                    patch('daily_schedule_generation.days', ('Monday', 'Tuesday')), \
-                    patch('daily_schedule_generation.run_llm', return_value=json.dumps(model_schedule)):
+                    patch('morpheus.planning.daily_schedules.days', ('Monday', 'Tuesday')), \
+                    patch('morpheus.planning.daily_schedules.run_llm', return_value=json.dumps(model_schedule)):
                 export_weekly_schedule_to_daily(str(schedules), 1, profile['id'], roles, [profile])
             common = ['--profile-dir', str(root), '--schedule-dir', str(schedules),
                       '--output-dir', str(root / 'runs'), '--date', 'Monday', '--week', '1']

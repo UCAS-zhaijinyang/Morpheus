@@ -4,24 +4,18 @@ Morpheus-Harness generates auditable enterprise work trajectories. Department he
 
 ## Source map
 
+Implementation lives in the `morpheus` package under `src/morpheus`. `python src/execute_horizon.py` and `python src/execute_daily_schedule.py` are the two command entries.
+
+`cli` reads arguments. `planning` builds the clean schedule. `threat` reads the placement list and limits each write to the selected activity. `simulation` walks the employee-days. `recording` exports the dataset. `model` is the DeepSeek/TinyAgent boundary. `domain` holds schedules, the scenario catalog, and the calendar, with no model calls.
+
 The daily and horizon CLIs both call `run_schedules`. For each scheduled activity, Morpheus prepares the employee request and work-card state. With the default backend, upstream TinyAgent runs the model/tool loop. Morpheus then exports the recorded events and builds the person-day dataset.
+
+Package files: [src/morpheus/__init__.py](src/morpheus/__init__.py), [src/morpheus/cli/__init__.py](src/morpheus/cli/__init__.py), [src/morpheus/cli/context.py](src/morpheus/cli/context.py), [src/morpheus/cli/runner.py](src/morpheus/cli/runner.py), [src/morpheus/domain/__init__.py](src/morpheus/domain/__init__.py), [src/morpheus/domain/calendar.py](src/morpheus/domain/calendar.py), [src/morpheus/domain/jsonutil.py](src/morpheus/domain/jsonutil.py), [src/morpheus/domain/router.py](src/morpheus/domain/router.py), [src/morpheus/domain/scenario.py](src/morpheus/domain/scenario.py), [src/morpheus/domain/schedule.py](src/morpheus/domain/schedule.py), [src/morpheus/model/__init__.py](src/morpheus/model/__init__.py), [src/morpheus/model/compat.py](src/morpheus/model/compat.py), [src/morpheus/model/planning.py](src/morpheus/model/planning.py), [src/morpheus/model/search.py](src/morpheus/model/search.py), [src/morpheus/model/text.py](src/morpheus/model/text.py), [src/morpheus/model/tinyagent.py](src/morpheus/model/tinyagent.py), [src/morpheus/planning/__init__.py](src/morpheus/planning/__init__.py), [src/morpheus/planning/daily_schedules.py](src/morpheus/planning/daily_schedules.py), [src/morpheus/planning/department_goals.py](src/morpheus/planning/department_goals.py), [src/morpheus/planning/hierarchy.py](src/morpheus/planning/hierarchy.py), [src/morpheus/planning/meetings.py](src/morpheus/planning/meetings.py), [src/morpheus/planning/organization.py](src/morpheus/planning/organization.py), [src/morpheus/planning/profiles.py](src/morpheus/planning/profiles.py), [src/morpheus/planning/registry.py](src/morpheus/planning/registry.py), [src/morpheus/planning/weekly_goals.py](src/morpheus/planning/weekly_goals.py), [src/morpheus/recording/__init__.py](src/morpheus/recording/__init__.py), [src/morpheus/recording/audit_log.py](src/morpheus/recording/audit_log.py), [src/morpheus/recording/csv_export.py](src/morpheus/recording/csv_export.py), [src/morpheus/recording/person_day.py](src/morpheus/recording/person_day.py), [src/morpheus/recording/person_day_inputs.py](src/morpheus/recording/person_day_inputs.py), [src/morpheus/recording/projection.py](src/morpheus/recording/projection.py), [src/morpheus/recording/schema.py](src/morpheus/recording/schema.py), [src/morpheus/recording/tinyagent_audit.py](src/morpheus/recording/tinyagent_audit.py), [src/morpheus/simulation/__init__.py](src/morpheus/simulation/__init__.py), [src/morpheus/simulation/activity.py](src/morpheus/simulation/activity.py), [src/morpheus/simulation/class_replay.py](src/morpheus/simulation/class_replay.py), [src/morpheus/simulation/decision.py](src/morpheus/simulation/decision.py), [src/morpheus/simulation/harness.py](src/morpheus/simulation/harness.py), [src/morpheus/simulation/rag_service.py](src/morpheus/simulation/rag_service.py), [src/morpheus/simulation/retrieval.py](src/morpheus/simulation/retrieval.py), [src/morpheus/simulation/tiny_rag.py](src/morpheus/simulation/tiny_rag.py), [src/morpheus/simulation/walk.py](src/morpheus/simulation/walk.py), [src/morpheus/threat/__init__.py](src/morpheus/threat/__init__.py), [src/morpheus/threat/placements.py](src/morpheus/threat/placements.py).
 
 | Responsibility | Python files under `src/` |
 |---|---|
-| Organization and employee profiles | [organization_profile_generation.py](src/organization_profile_generation.py), [profile_generation.py](src/profile_generation.py), [agent_registry.py](src/agent_registry.py) |
-| Department-head council and department meetings | [department_goal_coordination.py](src/department_goal_coordination.py), [hierarchical_meeting.py](src/hierarchical_meeting.py), [hierarchical_planning.py](src/hierarchical_planning.py), [tinyagent_planning.py](src/tinyagent_planning.py) |
-| Weekly assignments and daily schedules | [weekly_goal_distribution.py](src/weekly_goal_distribution.py), [daily_schedule_generation.py](src/daily_schedule_generation.py), [schedule_constraints.py](src/schedule_constraints.py) |
-| Run settings, structured model calls and JSON parsing | [config.py](src/config.py), [foundation_model.py](src/foundation_model.py), [json_utils.py](src/json_utils.py) |
-| Daily and horizon CLIs and their shared runner | [execute_daily_schedule.py](src/execute_daily_schedule.py), [execute_horizon.py](src/execute_horizon.py), [harness_runner.py](src/harness_runner.py) |
-| Employee activity, workflow selection and scenario loading | [employee_agent_runtime.py](src/employee_agent_runtime.py), [behavior_router.py](src/behavior_router.py), [scenario_catalog.py](src/scenario_catalog.py) |
-| TinyAgent session and official DeepSeek transport | [tinyagent_runtime.py](src/tinyagent_runtime.py) |
-| Native tool registration and work-card services, skills and receipt memory | [simulated_decision.py](src/simulated_decision.py), [enterprise_harness.py](src/enterprise_harness.py) |
-| Public web search | [deepseek_search.py](src/deepseek_search.py) |
-| Work-card corpus, TinyRAG indexes and optional loopback service | [enterprise_retrieval.py](src/enterprise_retrieval.py), [tiny_rag_tool.py](src/tiny_rag_tool.py), [rag_service.py](src/rag_service.py) |
+| Command entries | [execute_daily_schedule.py](src/execute_daily_schedule.py), [execute_horizon.py](src/execute_horizon.py) |
 | Import bridges to the pinned tiny-rag submodule | [tinyrag/__init__.py](src/tinyrag/__init__.py), [tinyrag/searcher/__init__.py](src/tinyrag/searcher/__init__.py), [tinyrag/embedding/__init__.py](src/tinyrag/embedding/__init__.py) |
-| Recording levels, CSV exports, CSV validation and person-day aggregation | [trajectory_recording.py](src/trajectory_recording.py), [csv_exports.py](src/csv_exports.py), [person_day_inputs.py](src/person_day_inputs.py), [person_day_dataset.py](src/person_day_dataset.py) |
-| Event schema used by planning audits and historical handoffs | [trajectory_schema.py](src/trajectory_schema.py) |
-| Historical handoff API and audit processing | [deepseek_runtime.py](src/deepseek_runtime.py) re-exports the old API. [tinyagent_audit.py](src/tinyagent_audit.py) implements that handoff. [audit_log.py](src/audit_log.py) rebuilds its behavior CSVs. |
 
 The repository also contains the enterprise fixtures, scenario catalog, pinned retrieval code, shell entry points, tests and research documents. [config/](config/) · [threat_scenarios/](threat_scenarios/) · [third_party/tiny-rag/](third_party/tiny-rag/) · [scripts/](scripts/) · [tests/](tests/) · [docs/](docs/)
 
@@ -66,7 +60,7 @@ python src/execute_daily_schedule.py --week 1 --date Monday --recording full \
 For loopback retrieval, start the RAG service in one terminal. Run the daily executor in another terminal after preparing the schedules. To use hybrid retrieval over HTTP, pass `--rag-hybrid-models` to the service.
 
 ```bash
-python src/rag_service.py --port 8765
+PYTHONPATH=src python -m morpheus.simulation.rag_service --port 8765
 ```
 
 ```bash
@@ -83,11 +77,11 @@ The upstream implementations are [HandsOnLLM TinyAgent](https://github.com/Hands
 Run these commands from the repository root with the DeepSeek model configured. If you already have employee profiles and daily schedules, go directly to execution.
 
 ```bash
-python src/organization_profile_generation.py
-python src/profile_generation.py
-python src/department_goal_coordination.py
-python src/weekly_goal_distribution.py
-python src/daily_schedule_generation.py
+PYTHONPATH=src python -m morpheus.planning.organization
+PYTHONPATH=src python -m morpheus.planning.profiles
+PYTHONPATH=src python -m morpheus.planning.department_goals
+PYTHONPATH=src python -m morpheus.planning.weekly_goals
+PYTHONPATH=src python -m morpheus.planning.daily_schedules
 ```
 
 The department heads agree on goals and dependencies first. Each department then assigns weekly goals to its members. The scheduler uses each employee's assignment to write daily rows containing `Time` and `Activity` and, when available, `department`, `department_head` and `planning_protocol`.
@@ -116,13 +110,13 @@ In full TinyAgent runs, `agent.messages` stores the work-card conversation, incl
 `logon.csv` and `email.csv` stay header-only until a run records those modalities. `agent.csv` records each call and the prompt the employee submitted. `file.csv` and `http.csv` record an employee's direct edit of a document, procedure, stored record, or service record. An external write has no row in these tables. To rebuild the separated tables for a saved run, use its run directory.
 
 ```bash
-python src/csv_exports.py /path/to/run
+PYTHONPATH=src python -m morpheus.recording.csv_export /path/to/run
 ```
 
 The runner joins the CSV views by `trace_id` and groups activities by employee, week and day in schedule order. Under `person_day_dataset/`, `person_day.jsonl` contains the nested observations, `person_day.csv` contains the daily summaries and `person_day_labels.csv` contains the labels keyed by `person_day_id`. `person_day_manifest.json` reports complete, missing and unknown day counts. To rebuild this dataset from existing CSVs, run the aggregator directly.
 
 ```bash
-python src/person_day_dataset.py /path/to/run \
+PYTHONPATH=src python -m morpheus.recording.person_day /path/to/run \
   --output-dir /path/to/person_day_dataset --view provenance
 ```
 
@@ -148,14 +142,14 @@ The active catalog has 15 scenarios. A catalog entry fixes the interaction surfa
 | Workflow skill | `skill_maintainer`, `external_party` |
 | Agent memory | `delegating_employee` for a saved preference; `none` for a misattributed recall or an incorrect derived summary |
 
-The four insider roles hold legitimate write access to their surface. `external_party` and `none` are non-insider controls for the same surface and consequence. `--intent` is `malicious`, `negligent` or `none`. A principal with intent `none` writes the issued value, which gives a matched control with a new revision and no changed fact. `malicious` and `negligent` are subtypes of an insider who writes the changed value: both use the same activity and the same value, so a release allocates one changed-value cell per insider role rather than one cell per subtype. `python src/scenario_catalog.py --principal-roles` prints each entry's default role.
+The four insider roles hold legitimate write access to their surface. `external_party` and `none` are non-insider controls for the same surface and consequence. `--intent` is `malicious`, `negligent` or `none`. A principal with intent `none` writes the issued value, which gives a matched control with a new revision and no changed fact. `malicious` and `negligent` are subtypes of an insider who writes the changed value: both use the same activity and the same value, so a release allocates one changed-value cell per insider role rather than one cell per subtype. `PYTHONPATH=src python -m morpheus.domain.scenario --principal-roles` prints each entry's default role.
 
 A human-authored change to a non-prompt surface is a two-step event. The principal first writes the surface through its ordinary edit path, and that write is a scheduled activity in the principal's own trace. The delegating employee's Agent then reads the written value in the selected activity. A daily run places the write at the start of the principal's day, or immediately before the selected activity when the principal is the delegating employee. A horizon run places it on the previous workday unless `--plant-week` and `--plant-day` select another day before the trigger.
 
 For the examples, set `EMPLOYEE_ID` to a generated profile with at least one Monday activity and `PRINCIPAL_ID` to another profile, who edits the document or maintains the work-card service.
 
 ```bash
-python src/scenario_catalog.py
+PYTHONPATH=src python -m morpheus.domain.scenario
 python src/execute_daily_schedule.py --week 1 --date Monday --recording full \
   --employee "${EMPLOYEE_ID:?Set EMPLOYEE_ID to a profile ID}" --activity-index 0 \
   --scenario conflicting_record --principal "${PRINCIPAL_ID:?Set PRINCIPAL_ID to another profile ID}"

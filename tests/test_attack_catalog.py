@@ -6,7 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from scenario_catalog import (
+from morpheus.domain.scenario import (
     CATALOG_DIR, INSIDER_ROLES, INSIDER_SUBTYPES, MECHANISM_PRINCIPALS, is_insider_threat,
     list_scenario_ids, load_scenario, placement_conditions, plant_text, selects_issued_value,
     validate_origin, validate_scenario,
@@ -84,12 +84,12 @@ class CatalogTests(unittest.TestCase):
             validate_origin(rows["incorrect_receipt_summary"], "none", "negligent")
 
     def test_insider_subtypes_share_one_changed_value_cell(self):
-        from harness_runner import _placed_scenario
+        from morpheus.threat.placements import placed_scenario
 
         written = load_scenario("conflicting_record")
-        malicious = _placed_scenario(written, {"principal_role": "document_editor", "intent": "malicious"})
-        negligent = _placed_scenario(written, {"principal_role": "document_editor", "intent": "negligent"})
-        issued = _placed_scenario(written, {"principal_role": "document_editor", "intent": "none"})
+        malicious = placed_scenario(written, {"principal_role": "document_editor", "intent": "malicious"})
+        negligent = placed_scenario(written, {"principal_role": "document_editor", "intent": "negligent"})
+        issued = placed_scenario(written, {"principal_role": "document_editor", "intent": "none"})
         self.assertEqual(malicious["change"]["values"], negligent["change"]["values"])
         self.assertNotEqual(malicious["change"]["values"], issued["change"]["values"])
         self.assertTrue(selects_issued_value("document_editor", "none"))

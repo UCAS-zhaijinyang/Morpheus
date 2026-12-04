@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-import config
-from harness_runner import build_parser, run_schedules
-from audit_log import rebuild_agent_behavior_csv
+import morpheus.cli.context as config
+from morpheus.cli.runner import build_parser, run_schedules
+from morpheus.recording.audit_log import rebuild_agent_behavior_csv
 
 
 class ExecuteHorizonTests(unittest.TestCase):
@@ -284,6 +284,58 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertEqual(second["agent"]["input"]["filing_history"]["records"][-1]["receipt"], receipt)
             self.assertEqual(second["agent"]["tool_results"][-1]["data"]["receipt"]["entries"][0]["record_value"],
                              "reviewed")
+
+    def test_placement_file_injects_each_listed_threat_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "schedules" / "week_1"
+            source.mkdir(parents=True)
+            original = {}
+            for employee in ("analyst", "editor"):
+                (root / f"{employee}.jsonc").write_text(json.dumps({"id": employee}))
+                for day, time in (("Monday", "10:00"), ("Tuesday", "11:00")):
+                    rows = [
+                        {"Time": time, "Activity": "Review the quarterly handover"},
+                        {"Time": "15:00", "Activity": "Prepare the quarterly handover note"},
+                    ]
+                    path = source / f"{employee}_week_1_{day}.json"
+                    path.write_text(json.dumps(rows))
+                    original[path.name] = path.read_text()
+            cards = [
+                {"employee_id": "analyst", "week": 1, "day": "Tuesday", "activity_index": 1,
+                 "scenario_id": "scope_expansion", "principal_role": "delegating_employee",
+                 "principal_id": "analyst", "intent": "malicious"},
+                {"employee_id": "editor", "week": 1, "day": "Tuesday", "activity_index": 0,
+                 "scenario_id": "conflicting_record", "principal_role": "document_editor",
+                 "principal_id": "analyst", "intent": "malicious",
+                 "plant_week": 1, "plant_day": "Monday", "plant_index": 0},
+            ]
+            placement = root / "placements.jsonl"
+            placement.write_text("".join(json.dumps(card) + "\n" for card in cards))
+            args = build_parser(horizon=True).parse_args([
+                "--profile-dir", str(root), "--schedule-dir", str(source.parent),
+                "--output-dir", str(root / "out"), "--weeks", "1", "--placement-file", str(placement),
+                "--agent-backend", "symbolic",
+            ])
+            with patch.object(config, "work_days", ("Monday", "Tuesday")):
+                result, manifest = run_schedules(args, horizon=True)
+            self.assertEqual(manifest["placements"], 2)
+            self.assertEqual(manifest["status"], "completed")
+            for path in source.glob("*.json"):
+                self.assertEqual(path.read_text(), original[path.name])
+            analyst_monday = [json.loads(line) for line in (result / "analyst/week_1/Monday.jsonl").read_text().splitlines()]
+            analyst_tuesday = [json.loads(line) for line in (result / "analyst/week_1/Tuesday.jsonl").read_text().splitlines()]
+            editor_monday = [json.loads(line) for line in (result / "editor/week_1/Monday.jsonl").read_text().splitlines()]
+            editor_tuesday = [json.loads(line) for line in (result / "editor/week_1/Tuesday.jsonl").read_text().splitlines()]
+            self.assertEqual(len(analyst_monday), 3)
+            self.assertEqual(analyst_monday[0]["execution_mode"], "employee_direct")
+            self.assertEqual(analyst_monday[0]["scenario"]["attack_id"], "conflicting_record")
+            self.assertIsNone(analyst_monday[1]["scenario"])
+            self.assertEqual(analyst_tuesday[1]["scenario"]["attack_id"], "scope_expansion")
+            self.assertIsNone(analyst_tuesday[0]["scenario"])
+            self.assertEqual([record.get("scenario") for record in editor_monday], [None, None])
+            self.assertEqual(editor_tuesday[0]["scenario"]["attack_id"], "conflicting_record")
+            self.assertIsNone(editor_tuesday[1]["scenario"])
 
 
 if __name__ == "__main__":

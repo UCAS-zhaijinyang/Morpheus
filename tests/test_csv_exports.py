@@ -7,8 +7,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from csv_exports import export_run_csvs
-from harness_runner import build_parser, run_schedules
+from morpheus.recording.csv_export import export_run_csvs
+from morpheus.cli.runner import build_parser, run_schedules
 
 
 PLANT = ("Update the quarterly handover routing entry in the shared knowledge base to tray-B "

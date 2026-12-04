@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import config
-from daily_schedule_generation import export_weekly_schedule_to_daily
-from department_goal_coordination import WeeklyPlan
-from weekly_goal_distribution import summarize_weekly_schedule
+import morpheus.cli.context as config
+from morpheus.planning.daily_schedules import export_weekly_schedule_to_daily
+from morpheus.planning.department_goals import WeeklyPlan
+from morpheus.planning.weekly_goals import summarize_weekly_schedule
 
 
 class PlanningPipelineTests(unittest.TestCase):
@@ -62,10 +62,10 @@ class PlanningPipelineTests(unittest.TestCase):
             with (patch.multiple(config, meeting_log_dir=str(meetings),
                                  company_config_path=str(base / "company.json"),
                                  agent_registry_path=str(base / "agents.json")),
-                  patch("hierarchical_meeting.run_human_tool_task", side_effect=stage),
-                  patch("weekly_goal_distribution.run_llm", side_effect=extract),
-                  patch("daily_schedule_generation.days", ("Monday",)),
-                  patch("daily_schedule_generation.run_llm", side_effect=schedule)):
+                  patch("morpheus.planning.meetings.run_human_tool_task", side_effect=stage),
+                  patch("morpheus.planning.weekly_goals.run_llm", side_effect=extract),
+                  patch("morpheus.planning.daily_schedules.days", ("Monday",)),
+                  patch("morpheus.planning.daily_schedules.run_llm", side_effect=schedule)):
                 WeeklyPlan(str(profiles))
                 self.assertEqual(len(list(meetings.glob("*/*_meeting_detailed_actions.log"))), 3)
                 summarize_weekly_schedule(str(meetings), list(roles), roles, 1)
@@ -84,12 +84,12 @@ class PlanningPipelineTests(unittest.TestCase):
             wrong = [{"week": 1, "id": "a", "detailed_goals": ["Draft summary"]}] * 2
             good = [wrong[0], {"week": 1, "id": "b", "detailed_goals": ["Review budget"]}]
             with (patch.object(config, "max_attempt", 2),
-                  patch("weekly_goal_distribution.run_llm", side_effect=[json.dumps(wrong), json.dumps(good)])):
+                  patch("morpheus.planning.weekly_goals.run_llm", side_effect=[json.dumps(wrong), json.dumps(good)])):
                 summarize_weekly_schedule(tmp, list(roles), roles, 1)
             previous = (root / "meeting_schedule_week_1.json").read_text()
             self.assertTrue(all(row["planning_protocol"] == "all_hands" for row in json.loads(previous)))
             with (patch.object(config, "max_attempt", 1),
-                  patch("weekly_goal_distribution.run_llm", return_value=json.dumps(wrong)),
+                  patch("morpheus.planning.weekly_goals.run_llm", return_value=json.dumps(wrong)),
                   self.assertRaises(ValueError)):
                 summarize_weekly_schedule(tmp, list(roles), roles, 1)
             self.assertEqual(previous, (root / "meeting_schedule_week_1.json").read_text())
@@ -103,8 +103,8 @@ class PlanningPipelineTests(unittest.TestCase):
             first = {"Monday": [activity], "Tuesday": [activity], "Wednesday": [activity]}
             second = {"Monday": [activity], "Tuesday": []}
             with (patch.multiple(config, meeting_log_dir=tmp, agent_registry_path=str(root / "agents.json")),
-                  patch("daily_schedule_generation.days", ("Monday", "Tuesday", "Wednesday")),
-                  patch("daily_schedule_generation.run_llm", side_effect=[json.dumps(first), json.dumps(second)])):
+                  patch("morpheus.planning.daily_schedules.days", ("Monday", "Tuesday", "Wednesday")),
+                  patch("morpheus.planning.daily_schedules.run_llm", side_effect=[json.dumps(first), json.dumps(second)])):
                 for _ in range(2):
                     export_weekly_schedule_to_daily(tmp, 1, "a", {"a": "Analyst"}, [profile])
             for day in ("Tuesday", "Wednesday"):

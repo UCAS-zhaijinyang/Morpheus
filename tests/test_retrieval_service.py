@@ -10,8 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from enterprise_retrieval import KnowledgeBase
-from rag_service import LocalRagClient, RagServer
+from morpheus.simulation.retrieval import KnowledgeBase
+from morpheus.simulation.rag_service import LocalRagClient, RagServer
 
 
 @contextmanager

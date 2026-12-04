@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Run one scenario's real behavior simulation, applying its threat placement list."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = ROOT / ".venv" / "bin" / "python"
+SCENARIOS = Path(os.environ.get(
+    "MORPHEUS_EXPERIMENT_DIR",
+    str(ROOT.parent / "experiment_schedules"),
+))
+
+
+def main() -> int:
+    name = sys.argv[1]
+    manifest = json.loads((SCENARIOS / name / "scenario_manifest.json").read_text(encoding="utf-8"))
+    env = os.environ.copy()
+    env.update({
+        "MORPHEUS_BASE_DIR": str(SCENARIOS),
+        "MORPHEUS_RUN_NAME": name,
+        "MORPHEUS_COMPANY_ID": manifest["company_id"],
+        "MORPHEUS_COMPANY_TYPE": manifest["company_type"],
+        "MORPHEUS_GOAL": manifest["goal"],
+        "MORPHEUS_EMPLOYEE_NUMBER": "100",
+        "MORPHEUS_PERIOD_WEEKS": "10",
+        "DEEPSEEK_MODEL": "deepseek-flash",
+        "PYTHONUNBUFFERED": "1",
+    })
+    scenario = SCENARIOS / name
+    command = [
+        str(PYTHON), "-u", str(ROOT / "src" / "execute_horizon.py"),
+        "--weeks", "10",
+        "--workers", os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
+        "--recording", "full",
+        "--agent-model", "deepseek-flash",
+        "--placement-file", str(scenario / "threat_placements.jsonl"),
+        "--profile-dir", str(scenario / "generated_members"),
+        "--schedule-dir", str(scenario / "init_schedule"),
+        "--output-dir", str(scenario / "execution_logs"),
+    ]
+    return subprocess.call(command, cwd=ROOT, env=env)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

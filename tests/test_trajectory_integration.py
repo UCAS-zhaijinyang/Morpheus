@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import config
-from deepseek_runtime import run_human_tool_task
+import morpheus.cli.context as config
+from morpheus.model.compat import run_human_tool_task
 
 
 class TrajectoryIntegrationTests(unittest.TestCase):

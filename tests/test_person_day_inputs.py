@@ -7,8 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest
 
-from csv_exports import EMPLOYEE_TABLES, FULL_TABLES
-from person_day_inputs import validate_run_views
+from morpheus.recording.csv_export import EMPLOYEE_TABLES, FULL_TABLES
+from morpheus.recording.person_day_inputs import validate_run_views
 
 
 def _write_table(root: Path, name: str, rows: list[dict]) -> None:

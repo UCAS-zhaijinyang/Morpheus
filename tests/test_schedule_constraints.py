@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from schedule_constraints import compact_schedule_entries, enforce_daily_schedule_limit
+from morpheus.domain.schedule import compact_schedule_entries, enforce_daily_schedule_limit
 
 
 class ScheduleConstraintTests(unittest.TestCase):
