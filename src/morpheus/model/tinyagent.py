@@ -10,12 +10,14 @@ from __future__ import annotations
 import json
 import os
 import time
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from dotenv import load_dotenv
 from illustrated_agents import Memory, NativeReAct, NativeTools, Response, TinyAgent
 
-ENDPOINT = "https://api.deepseek.com/chat/completions"
+load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
 
 def _stub_enabled() -> bool:
@@ -48,39 +50,69 @@ def harness_text_provenance(model=None) -> dict[str, str | None]:
     return {
         "agent_provider": "deepseek-official",
         "agent_model": model_name(model),
-        "agent_reasoning_effort": None,
+        "agent_reasoning_effort": None if _thinking_disabled() else reasoning_effort(),
     }
 
 
 def model_name(override=None):
-    return (override or os.environ.get("DEEPSEEK_MODEL") or "deepseek-v4-flash").strip()
+    return (override or os.environ.get("DEEPSEEK_MODEL") or "deepseek-v4.1-flash").strip()
+
+
+def reasoning_effort():
+    return (os.environ.get("DEEPSEEK_REASONING_EFFORT") or "low").strip().lower()
+
+
+def _thinking_disabled():
+    return reasoning_effort() in {"", "disabled", "none", "off"}
+
+
+def chat_endpoint():
+    """Chat-completions URL. A bare gateway origin uses its OpenAI-compatible /v1 path."""
+    raw = (os.environ.get("DEEPSEEK_BASE_URL") or "").strip().rstrip("/") or "https://api.deepseek.com"
+    if raw.endswith("/chat/completions"):
+        return raw
+    if raw.endswith("/v1") or raw.endswith("://api.deepseek.com") or raw.endswith("api.deepseek.com"):
+        return raw + "/chat/completions"
+    return raw + "/v1/chat/completions"
 
 
 class DeepSeekModel:
-    def __init__(self, model=None, temperature=0):
+    def __init__(self, model=None, temperature=0, *, thinking=None, max_tokens=32768):
         self.model = model_name(model)
         self.temperature = temperature
+        self.thinking = thinking
+        self.max_tokens = max_tokens
 
     def generate(self, messages, tools=None):
         key = os.environ.get("DEEPSEEK_API_KEY")
         if not key:
-            raise RuntimeError("Set DEEPSEEK_API_KEY for the official DeepSeek API")
+            raise RuntimeError("Set DEEPSEEK_API_KEY for the DeepSeek API")
         body = {"model": self.model, "messages": messages, "temperature": self.temperature,
-                "max_tokens": 16384, "thinking": {"type": "disabled"}}
+                "max_tokens": self.max_tokens}
+        thinking_off = self.thinking is False or (self.thinking is None and _thinking_disabled())
+        if thinking_off:
+            body["thinking"] = {"type": "disabled"}
+        else:
+            body["thinking"] = {"type": "enabled"}
+            body["reasoning_effort"] = reasoning_effort()
         if tools:
             body["tools"] = tools
-        request = Request(ENDPOINT, data=json.dumps(body).encode(), headers={
+        request = Request(chat_endpoint(), data=json.dumps(body).encode(), headers={
             "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         payload = None
-        for attempt in range(6):
+        retryable = {403, 429, 500, 502, 503, 504}
+        max_attempts = 12
+        for attempt in range(max_attempts):
             try:
                 with urlopen(request, timeout=180) as response:
                     payload = json.load(response)
                 break
             except HTTPError as exc:
-                if exc.code not in {429, 500, 502, 503, 504} or attempt == 5:
+                if exc.code not in retryable or attempt == max_attempts - 1:
                     raise RuntimeError(f"Official DeepSeek API returned HTTP {exc.code}") from None
-                time.sleep(min(60, 2 ** attempt))
+                # A 403 from the gateway has been a short upstream refusal, not a bad key.
+                delay = 120 if exc.code == 403 else 60
+                time.sleep(min(delay, 2 ** attempt))
             except (URLError, TimeoutError, OSError) as exc:
                 if attempt == 5:
                     reason = getattr(exc, "reason", exc)
@@ -96,10 +128,14 @@ class DeepSeekModel:
         if choice["finish_reason"] not in {"stop", "tool_calls"}:
             raise ValueError(f"Incomplete DeepSeek response ({choice['finish_reason']})")
         # TinyAgent 0.1.1 consumes one call per step. Never drop a sibling call.
+        metadata = {}
+        if message.get("reasoning_content"):
+            metadata["reasoning_content"] = message["reasoning_content"]
         if len(calls) > 1:
-            return Response(content=message.get("content") or "", tool_call=calls[0],
-                            metadata={"remaining": calls[1:]})
-        return Response(content=message.get("content") or "", tool_call=calls[0] if calls else None)
+            metadata["remaining"] = calls[1:]
+            return Response(content=message.get("content") or "", tool_call=calls[0], metadata=metadata)
+        return Response(content=message.get("content") or "", tool_call=calls[0] if calls else None,
+                        metadata=metadata or None)
 
 
 class SerialCalls:
@@ -119,6 +155,9 @@ class SerialCalls:
         self.consumed = len(messages)
         result = self.model.generate(self.history, tools=tools)
         turn = {"role": "assistant", "content": result.content}
+        reasoning = (result.metadata or {}).get("reasoning_content")
+        if reasoning:
+            turn["reasoning_content"] = reasoning
         if result.tool_call:
             self.pending = list((result.metadata or {}).get("remaining", ()))
             turn["tool_calls"] = [result.tool_call, *self.pending]
@@ -171,6 +210,8 @@ def run_text_prompt(
     role: str = "assistant",
     stub_response: str | None = None,
     temperature: float = 0,
+    thinking: bool | None = None,
+    max_tokens: int = 32768,
 ) -> str:
     """Run a text-only turn through TinyAgent's official model adapter."""
 
@@ -179,6 +220,6 @@ def run_text_prompt(
     return run_agent(
         system_prompt,
         user_prompt,
-        DeepSeekModel(model, temperature),
+        DeepSeekModel(model, temperature, thinking=thinking, max_tokens=max_tokens),
         max_steps=1,
     )

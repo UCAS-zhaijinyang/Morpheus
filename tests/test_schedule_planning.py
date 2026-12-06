@@ -109,4 +109,6 @@ class PlanningPipelineTests(unittest.TestCase):
                     export_weekly_schedule_to_daily(tmp, 1, "a", {"a": "Analyst"}, [profile])
             for day in ("Tuesday", "Wednesday"):
                 self.assertEqual(json.loads((root / "week_1" / f"a_week_1_{day}.json").read_text()), [])
-            self.assertEqual(json.loads((root / "week_1/a_week_1_Monday.json").read_text()), [activity])
+            saved = json.loads((root / "week_1/a_week_1_Monday.json").read_text())
+            self.assertEqual(saved[0]["Activity"], activity["Activity"])
+            self.assertRegex(saved[0]["Time"], r"^(1[0-8]):[0-5][0-9]$")

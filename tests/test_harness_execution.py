@@ -124,5 +124,94 @@ class ScheduleExecutionSourceTests(unittest.TestCase):
                 self.assertTrue(any(event['event_type'] == 'intervention_applied'
                                     for event in full_trace['events']))
 
+
+class ActivityRetryTests(unittest.TestCase):
+    def test_step_budget_retries_without_keeping_a_partial_filing(self):
+        from morpheus.simulation.walk import _ACTIVITY_ATTEMPTS, _simulate_recorded_activity
+
+        class Memory:
+            def __init__(self):
+                self.records = []
+
+            def export_memory(self):
+                return {"records": list(self.records)}
+
+            def restore_memory(self, snapshot):
+                self.records = list(snapshot["records"])
+
+        harness = Memory()
+        calls = []
+
+        def simulate():
+            calls.append(1)
+            harness.records.append("partial")
+            if len(calls) < _ACTIVITY_ATTEMPTS:
+                raise RuntimeError("TinyAgent did not complete the activity within the step budget")
+            harness.records.append("kept")
+            return "ok"
+
+        result = _simulate_recorded_activity(harness, simulate, "acct-1 week 1 Monday activity 0")
+        self.assertEqual(result, "ok")
+        self.assertEqual(len(calls), _ACTIVITY_ATTEMPTS)
+        self.assertEqual(harness.records, ["partial", "kept"])
+
+    def test_unrelated_errors_are_not_retried(self):
+        from morpheus.simulation.walk import _simulate_recorded_activity
+
+        class Memory:
+            def export_memory(self):
+                return {"records": ["before"]}
+
+            def restore_memory(self, snapshot):
+                self.records = list(snapshot["records"])
+
+        harness = Memory()
+        calls = []
+
+        def simulate():
+            calls.append(1)
+            raise ValueError("profile id must match its filename")
+
+        with self.assertRaisesRegex(ValueError, "filename"):
+            _simulate_recorded_activity(harness, simulate, "acct-1 week 1 Monday activity 0")
+        self.assertEqual(calls, [1])
+        self.assertEqual(harness.records, ["before"])
+
+
+class ResumeRunTests(unittest.TestCase):
+    def test_resume_keeps_finished_employees_and_reruns_the_rest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profiles = root / "profiles"
+            schedules = root / "schedules" / "week_1"
+            profiles.mkdir()
+            schedules.mkdir(parents=True)
+            for employee in ("analyst-a", "analyst-b"):
+                (profiles / f"{employee}.jsonc").write_text(json.dumps({"id": employee}))
+                (schedules / f"{employee}_week_1_Monday.json").write_text(json.dumps([
+                    {"Time": "10:00", "Activity": f"Review the {employee} handover"},
+                ]))
+            common = [
+                "--profile-dir", str(profiles), "--schedule-dir", str(schedules.parent),
+                "--output-dir", str(root / "runs"), "--weeks", "1", "--recording", "full",
+                "--agent-backend", "symbolic", "--workers", "1",
+            ]
+            with patch.object(config, "work_days", ("Monday",)):
+                run_dir, _ = run_schedules(build_parser(horizon=True).parse_args(common), horizon=True)
+                kept = (run_dir / "analyst-a" / "week_1" / "Monday.jsonl").read_bytes()
+                shutil = __import__("shutil")
+                shutil.rmtree(run_dir / "analyst-b")
+                shutil.rmtree(run_dir / ".state" / "analyst-b")
+                resumed, manifest = run_schedules(build_parser(horizon=True).parse_args(
+                    common + ["--resume-run", run_dir.name]
+                ), horizon=True)
+            self.assertEqual(resumed, run_dir)
+            self.assertEqual(manifest["status"], "completed")
+            self.assertEqual(manifest["resumed_complete_employees"], 1)
+            self.assertEqual((run_dir / "analyst-a" / "week_1" / "Monday.jsonl").read_bytes(), kept)
+            self.assertTrue((run_dir / "analyst-b" / "week_1" / "Monday.jsonl").is_file())
+            self.assertTrue((run_dir / ".state" / "analyst-b" / "memory.json").is_file())
+
+
 if __name__ == '__main__':
     unittest.main()

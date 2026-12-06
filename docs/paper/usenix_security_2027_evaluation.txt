@@ -99,7 +99,7 @@ Within-modality user behavior diversity. For each user u and comparable log moda
 
 We report per-user entropy distributions and macro-average entropy separately for logon, email, web history, and file operation logs. A comparison is made only when the modality exists in both sources.
 
-Cross-modality event correlation. For a common user-day or time window, we calculate event co-occurrence or correlation between pairs of available modalities, including logon, email, web history, and file operation activity. We report the modality-pair matrix and its average over available pairs. This measures whether events across log types form a coordinated activity pattern.
+Cross-modality event correlation. For each person-day on which both modalities have at least one timed event, each modality is a 24-bin vector of event counts. The pair score is the cosine of those two vectors. We average that cosine over such days, then take the unweighted mean over modality pairs that have at least one such day. A day is left out of a pair when either modality has an event without a clock.
 
 Sequence compression ratio as a complexity proxy. For each serialized user sequence S_u, we use the normalized compression ratio
 

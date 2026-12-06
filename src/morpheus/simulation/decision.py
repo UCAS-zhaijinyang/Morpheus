@@ -126,10 +126,17 @@ class TinyAgentPolicy:
             "Workflow skills describe procedures. A prior receipt summary applies only to its "
             "owner, card and workflow. After receiving the filing receipt, report its outcome."
         )
+        if str(order.get("workflow") or "") == "correspondence note":
+            instruction += (
+                " This activity is correspondence. File the work card and report the filing. "
+                "The email itself is written in a separate step."
+            )
         return run_agent(
             instruction,
             json.dumps({"issued_order": order, "conversation": conversation}, ensure_ascii=False),
             model,
             tools=tools,
-            max_steps=len(tools.registry) + 3, transcript=transcript,
+            # Registered tools plus room for repeated retrieval, unregistered
+            # names, and the final filing report. A tighter budget aborts the day.
+            max_steps=len(tools.registry) + 12, transcript=transcript,
         )

@@ -17,7 +17,7 @@ from morpheus.model.text import run_llm
 from morpheus.planning.hierarchy import write_planning_json
 from morpheus.domain.jsonutil import parse_llm_json
 from morpheus.planning.registry import AgentRegistry, agent_audit_context, append_agent_audit_event
-from morpheus.domain.schedule import enforce_daily_schedule_limit, planning_source
+from morpheus.domain.schedule import diversify_day_times, enforce_daily_schedule_limit, planning_source
 
 env_path = config.env_path
 load_dotenv()
@@ -86,6 +86,13 @@ def export_weekly_schedule_to_daily(
         daily_week_schedule,
         config.daily_schedule_max_entries,
     )
+    for day, entries in daily_week_schedule.items():
+        if isinstance(entries, list):
+            diversify_day_times(
+                entries,
+                f"{config.company_id}:{employee_id}:{week_id}:{day}",
+                config.company_id,
+            )
 
     for day, entries in daily_week_schedule.items():
         day_file = Path(week_dir) / f"{employee_id}_week_{week_id}_{day}.json"
@@ -140,9 +147,10 @@ def generate_daily_plan_with_gpt(
                 There are {config.employee_number} members in your company, and the detailed role distribution can be found as follows: {id_role_map}. \n\n
                 You can contact your colleagues if you require external support or data/information from them, or have anything to discuss. Since all contact will be managed through email communication, such activity just needs to specify the people to include in the email with @PEOPLE and then specify the topic.\n\n
                 The regular working hours for your company are {config.workday_start} - {config.workday_end} (with lunch time from 12:00-14:00), while you should arrange your work based on your personal preferences and personalities. **You should act based on your characteristics and your own personal preferences to handle your work**.\n\n
+                Each block needs its own distinct Time in HH:MM. Spread the blocks from the start of the working day through the afternoon. Do not give every block the opening time, and do not reuse one four-time template for every employee. Leave most of 12:00-14:00 free. A finance day leans morning and early afternoon; an AI day leans later; other companies vary across the whole shift.\n\n
                 When you are not into working, you can loaf around by browsing websites you are interested in, or doing nothing with yourself. \n\n
                 **You should organize your activity timetable into a JSON format for the whole week with the necessary keys including \\\"Time\\\" and \\\"Activity\\\". Every workday should contain at most {config.daily_schedule_max_entries} entries and should target {config.daily_schedule_target_entries} to 4 entries.**\n\n
-                The example format for a game company can be found as follows: \n{{\n    \"Monday\": [{{\n      \"Time\": \"{config.workday_start}\",\n      \"Activity\": \"Log in to the OA system, check emails. Install the required dependencies for game development (including git, vim), and implement the code for the login page of the game (e.g., login navigation for users, banner figure, documentation). \"\n    }},\n    {{\n      \"Time\": \"{config.workday_start}\",\n      \"Activity\": \"Meet with @Designer to align on requirements and confirm the UI design for the login page (e.g., banner image selection, location, and the size for the banner), \"\n    }}]\n}}\n\n
+                The example format for a game company can be found as follows: \n{{\n    \"Monday\": [{{\n      \"Time\": \"{config.workday_start}\",\n      \"Activity\": \"Log in to the OA system, check emails. Install the required dependencies for game development (including git, vim), and implement the code for the login page of the game (e.g., login navigation for users, banner figure, documentation). \"\n    }},\n    {{\n      \"Time\": \"15:10\",\n      \"Activity\": \"Meet with @Designer to align on requirements and confirm the UI design for the login page (e.g., banner image selection, location, and the size for the banner), \"\n    }}]\n}}\n\n
                 {agent_instruction}\n\n
                 The response should be JSON with detailed information inside each Activity field, while keeping the daily entry count compact. **You should only return the JSON file without any other sentences**. \n\n"""
     user_prompt = json.dumps({"employee_id": profile_detail["id"], "week": week_id,

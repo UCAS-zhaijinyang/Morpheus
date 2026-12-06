@@ -80,7 +80,8 @@ def scenario_env(name: str) -> dict[str, str]:
             "MORPHEUS_WORKDAY_END": "19:00",
             "MORPHEUS_WORK_DAYS": "Monday,Tuesday,Wednesday,Thursday,Friday",
             "MORPHEUS_SCALE_WORKERS": os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
-            "DEEPSEEK_MODEL": os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
+            "DEEPSEEK_MODEL": os.environ.get("DEEPSEEK_MODEL", "deepseek-v4.1-flash"),
+            "DEEPSEEK_REASONING_EFFORT": os.environ.get("DEEPSEEK_REASONING_EFFORT", "low"),
             "PYTHONUNBUFFERED": "1",
             "PYTHONPATH": str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", ""),
         }
@@ -98,7 +99,7 @@ def write_manifest(name: str) -> None:
         "period_weeks": 10,
         "work_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
         "workday": "10:00-19:00",
-        "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
+        "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-v4.1-flash"),
         "pipeline": list(STAGES),
     }
     (directory / "scenario_manifest.json").write_text(

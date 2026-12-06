@@ -129,6 +129,71 @@ def test_employee_projection_uses_only_the_saved_employee_and_schedule(tmp_path)
         export_run_csvs(run, "full")
 
 
+def test_correspondence_exports_the_letter_and_its_own_time(tmp_path):
+    profiles = tmp_path / "members"
+    days = tmp_path / "schedules" / "week_1"
+    profiles.mkdir()
+    days.mkdir(parents=True)
+    (profiles / "a.jsonc").write_text(json.dumps({"id": "a"}), encoding="utf-8")
+    (days / "a_week_1_Monday.json").write_text(json.dumps([
+        {"Time": "10:00", "Activity": "Send the ranking notes to @editor before the review."},
+        {"Time": "14:00", "Activity": "Review the quarterly handover work card"},
+    ]), encoding="utf-8")
+    args = build_parser().parse_args([
+        "--profile-dir", str(profiles), "--schedule-dir", str(days.parent),
+        "--output-dir", str(tmp_path / "runs"), "--week", "1", "--date", "Monday",
+        "--recording", "full", "--agent-backend", "symbolic",
+    ])
+    run, _summary = run_schedules(args)
+    letters = _rows(run, "email.csv")
+    assert len(letters) == 1
+    assert letters[0]["email_from"] == "a"
+    assert letters[0]["email_to"] == "editor"
+    assert "ranking notes" in letters[0]["subject"]
+    assert "ranking notes" in letters[0]["content"]
+    assert "Please prepare" not in letters[0]["content"]
+    assert _rows(run, "employee_day.csv")[0]["sim_time"] == "10:00"
+    assert _rows(run, "logon.csv") == []
+    lines = [json.loads(line) for line in (run / "a" / "week_1" / "Monday.jsonl").read_text().splitlines()]
+    first_times = [event["sim_time"] for event in lines[0]["events"] if event["event_type"] != "employee_activity"]
+    second_times = [event["sim_time"] for event in lines[1]["events"] if event["event_type"] != "employee_activity"]
+    assert first_times[-1] <= second_times[0]
+    assert min(first_times) < "12:00" and max(second_times) >= "14:00"
+    assert letters[0]["sim_timestamp"] == next(
+        event["sim_time"] for event in lines[0]["events"] if event["event_type"] == "email_sent")
+    assert len({row["ts"] for row in _rows(run, "agent_audit.csv")}) > 1
+
+
+def test_sign_in_exports_logon_and_keeps_the_work(tmp_path):
+    profiles = tmp_path / "members"
+    days = tmp_path / "schedules" / "week_1"
+    profiles.mkdir()
+    days.mkdir(parents=True)
+    (profiles / "a.jsonc").write_text(json.dumps({"id": "a"}), encoding="utf-8")
+    (days / "a_week_1_Monday.json").write_text(json.dumps([
+        {"Time": "10:00", "Activity": "Log in to the desk and review the morning queue."},
+        {"Time": "11:00", "Activity": "Review the quarterly handover work card"},
+    ]), encoding="utf-8")
+    args = build_parser().parse_args([
+        "--profile-dir", str(profiles), "--schedule-dir", str(days.parent),
+        "--output-dir", str(tmp_path / "runs"), "--week", "1", "--date", "Monday",
+        "--recording", "employee", "--agent-backend", "symbolic",
+    ])
+    run, _summary = run_schedules(args)
+    logons = _rows(run, "logon.csv")
+    assert len(logons) == 1
+    assert logons[0]["name"] == "a"
+    assert logons[0]["status"] == "logon"
+    traced = [json.loads(line) for line in (run / "a" / "week_1" / "Monday.jsonl").read_text().splitlines()]
+    later = min(item["sim_time"] for item in traced[1]["modalities"])
+    assert logons[0]["sim_timestamp"] <= later
+    assert _rows(run, "employee_day.csv")[0]["sim_time"] == "10:00"
+    prompts = [row["prompt"] for row in _rows(run, "agent.csv")]
+    assert any("morning queue" in prompt for prompt in prompts)
+    assert all("Log in" not in prompt for prompt in prompts)
+    assert _rows(run, "email.csv") == []
+
+
 def test_bad_jsonl_does_not_replace_previously_exported_tables(tmp_path):
     run, summary = _run(tmp_path, "full")
     files = list(summary["csv_exports"])

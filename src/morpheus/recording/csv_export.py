@@ -93,6 +93,28 @@ def _modality_rows(record, base):
                 "value": item.get("content"), "object_id": item.get("object_id"),
                 "revision": item.get("revision"),
             }
+        elif item["modality"] == "logon":
+            yield "logon.csv", {
+                "id": base["employee_id"],
+                "real_timestamp": "",
+                "sim_timestamp": item.get("sim_time") or base["sim_time"],
+                "name": base["employee_id"],
+                "container_id": "",
+                "status": item.get("status") or "",
+                "trace_id": base["trace_id"],
+            }
+        elif item["modality"] == "email":
+            yield "email.csv", {
+                "email_from": item.get("email_from") or base["employee_id"],
+                "real_timestamp": "",
+                "sim_timestamp": item.get("sim_time") or base["sim_time"],
+                "name": base["employee_id"],
+                "email_to": item.get("email_to") or "",
+                "email_cc": item.get("email_cc") or "",
+                "subject": item.get("subject") or "",
+                "content": item.get("content") or "",
+                "trace_id": base["trace_id"],
+            }
 
 
 def _audit_rows(record, base):
@@ -132,7 +154,8 @@ def _audit_rows(record, base):
         error = str(data.get("error_type") or "") if isinstance(data, dict) else ""
         encoded = json.dumps(args, ensure_ascii=False, default=str)
         yield "agent_audit.csv", {
-            **base, "event_index": index, "event_id": event["event_id"], "ts": base["sim_time"],
+            **base, "event_index": index, "event_id": event["event_id"],
+            "ts": event.get("sim_time") or base["sim_time"],
             "account": base["employee_id"], "account_kind": "agent", "service": service,
             "action": action, "resource_id": resource, "args": args, "parent_event_id": call,
             "task_id": base["trace_id"], "exit_code": 1 if error else 0,

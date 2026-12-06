@@ -110,6 +110,10 @@ def _check_coordinates(
         (("sim_time", "sim_timestamp"), "sim_time"),
     )
     for names, activity_name in coordinate_pairs:
+        # Email and logon timestamps are the event clock. trace_id joins the row
+        # to its activity; the activity clock stays on employee_day.
+        if table in {"email.csv", "logon.csv"} and activity_name == "sim_time":
+            continue
         value = next((row[name] for name in names if row.get(name) not in (None, "")), None)
         expected = activity.get(activity_name)
         if value in (None, "") or expected in (None, ""):

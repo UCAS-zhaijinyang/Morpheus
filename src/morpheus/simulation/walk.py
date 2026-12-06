@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 from copy import deepcopy
 from dataclasses import dataclass, field
 from concurrent.futures import ThreadPoolExecutor
@@ -78,6 +79,7 @@ def build_parser(*, horizon=False, require_scenario=False):
                             help="number of employees processed concurrently")
         parser.add_argument("--include-weekends", action="store_true")
         parser.add_argument("--allow-missing-schedules", action="store_true")
+        parser.add_argument("--resume-run", help="continue this interrupted run directory, keeping finished employees")
         parser.add_argument("--scenario-week", type=positive, help="default is the first week of the horizon")
         parser.add_argument("--scenario-day", choices=DAYS, help="default is the first configured workday")
         parser.add_argument("--plant-week", type=positive, help="week of the principal's write (default: the previous workday)")
@@ -267,6 +269,69 @@ def _record_for_level(record, recording):
     return project_trace(record, recording)
 
 
+_ACTIVITY_ATTEMPTS = 3
+
+
+def _activity_error_can_retry(error):
+    """Model paths that spend the step budget or stop before filing can be rerun."""
+    text = str(error)
+    return (
+        isinstance(error, RuntimeError) and "step budget" in text
+        or isinstance(error, ValueError) and (
+            "work-card receipt" in text or "Incomplete DeepSeek response" in text
+        )
+    )
+
+
+def _simulate_recorded_activity(harness, simulate, where):
+    """Rerun one activity when the model stops early, without keeping a partial filing."""
+    snapshot = harness.export_memory()
+    for attempt in range(1, _ACTIVITY_ATTEMPTS + 1):
+        try:
+            return simulate()
+        except (RuntimeError, ValueError) as error:
+            harness.restore_memory(snapshot)
+            if attempt == _ACTIVITY_ATTEMPTS or not _activity_error_can_retry(error):
+                raise
+            print(f"activity retry {attempt} {where}: {error}", flush=True)
+
+
+def _clock_text(minutes):
+    minutes = max(0, min(23 * 60 + 59, int(minutes)))
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _day_windows(rows):
+    """Equal shares of the span from the first schedule time through 19:00.
+
+    The gap before the next activity is often one hour, and a whole trajectory
+    then lands in that single hour. Sharing the workday keeps later activities
+    in order without packing the morning block onto 10:00.
+    """
+    times = []
+    for row in rows:
+        value = _clock(str(row.get("Time") or ""))
+        times.append(10 * 60 if value is None else value)
+    if not times:
+        return []
+    start = min(times)
+    end = max(19 * 60, max(times) + 1)
+    span = max(end - start, len(times))
+    widths = [span // len(times)] * len(times)
+    for index in range(span % len(times)):
+        widths[index] += 1
+    windows = []
+    cursor = start
+    for width in widths:
+        width = max(width, 1)
+        nxt = min(end, cursor + width)
+        if nxt <= cursor:
+            nxt = cursor + 1
+        windows.append((_clock_text(cursor), _clock_text(nxt)))
+        cursor = nxt
+    return windows
+
+
 def _agent_day(job, agent_policy, model_context, harness, previous, recording="full"):
     from morpheus.simulation.activity import append_activity_trace, simulate_activity, simulate_surface_write
 
@@ -278,6 +343,8 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
     partial = job.output.with_suffix(".partial.jsonl")
     partial.touch(exist_ok=False)
     try:
+        windows = _day_windows(job.rows)
+        pending = []
         for index, row in enumerate(job.rows):
             context = {
                 "run_id": job.run_id, "week": job.week, "date": job.day, "schedule_index": index,
@@ -286,6 +353,7 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
                 "department": job.profile.get("department", ""), **planning_source(row), **model_context,
             }
             planted = job.planted.get(index)
+            window_start, window_end = windows[index]
             if planted is not None or index == job.plant_index:
                 active_write = planted["write"] if planted is not None else job.write
                 active_scenario = planted["scenario"] if planted is not None else job.plant_scenario
@@ -294,18 +362,32 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
                 record = simulate_surface_write(
                     employee_id=job.profile["id"], activity=row["Activity"], sim_time=row["Time"],
                     scenario=active_scenario, write=active_write, context=context,
+                    window_end=window_end, window_start=window_start,
                 )
             else:
                 trigger = index == job.selected_index
-                record = simulate_activity(
-                    employee_id=job.profile["id"], activity=row["Activity"], sim_time=row["Time"],
-                    scenario=job.scenario if trigger else None, context=context,
-                    agent_policy=agent_policy, harness=harness,
-                    apply_environment_intervention=(recording == "full"),
-                    plant=job.write if trigger else None,
-                )
-            append_activity_trace(partial, _record_for_level(record, recording))
+                where = f"{job.profile['id']} week {job.week} {job.day} activity {index}"
+
+                def simulate(trigger=trigger, context=context, row=row, window_end=window_end,
+                             window_start=window_start):
+                    return simulate_activity(
+                        employee_id=job.profile["id"], activity=row["Activity"], sim_time=row["Time"],
+                        scenario=job.scenario if trigger else None, context=context,
+                        agent_policy=agent_policy, harness=harness,
+                        apply_environment_intervention=(recording == "full"),
+                        plant=job.write if trigger else None,
+                        window_end=window_end, window_start=window_start,
+                    )
+
+                record = _simulate_recorded_activity(harness, simulate, where)
+            pending.append(record)
             previous = record["trace_id"]
+        from morpheus.simulation.workday import assign_workday_times
+        assign_workday_times(
+            pending, f"{job.run_id}:{job.profile['id']}:{job.week}:{job.day}",
+        )
+        for record in pending:
+            append_activity_trace(partial, _record_for_level(record, recording))
         partial.replace(job.output)
     finally:
         partial.unlink(missing_ok=True)
@@ -338,6 +420,30 @@ def _employee_agent_days(employee, jobs, agent_policy, model_context, knowledge_
         partial.write_text(snapshot, encoding="utf-8")
         partial.replace(destination)
     return count
+
+
+def _finished_employee(run_dir, employee, calendar):
+    """An employee is finished only when every day and its memory checkpoint exist."""
+    memory = run_dir / ".state" / employee / "memory.json"
+    if not memory.is_file() or memory.stat().st_size <= 0:
+        return False
+    return all((run_dir / employee / f"week_{week}" / f"{day}.jsonl").is_file()
+               and (run_dir / employee / f"week_{week}" / f"{day}.jsonl").stat().st_size > 0
+               for week, day in calendar)
+
+
+def _discard_employee_progress(run_dir, employee):
+    shutil.rmtree(run_dir / employee, ignore_errors=True)
+    shutil.rmtree(run_dir / ".state" / employee, ignore_errors=True)
+
+
+def _count_traces(run_dir, employee, calendar):
+    total = 0
+    for week, day in calendar:
+        path = run_dir / employee / f"week_{week}" / f"{day}.jsonl"
+        with path.open(encoding="utf-8") as handle:
+            total += sum(1 for line in handle if line.strip())
+    return total
 
 
 def run_schedules(args, *, horizon=False):
@@ -391,7 +497,15 @@ def run_schedules(args, *, horizon=False):
     triggers = {}
     plant_groups = {}
     placement_writes = []
-    run_id = f"run_{uuid4().hex}"
+    resume_run = getattr(args, "resume_run", None)
+    if resume_run:
+        if not horizon:
+            raise ValueError("--resume-run requires a horizon run")
+        if "/" in resume_run or resume_run in {".", ".."} or not resume_run.startswith("run_"):
+            raise ValueError("--resume-run must be a run directory name")
+        run_id = resume_run
+    else:
+        run_id = f"run_{uuid4().hex}"
     if placement_file:
         triggers, plant_groups, placement_writes = load_placement_file(
             placement_file, profiles, args.schedule_dir, calendar, run_id, recording,
@@ -514,6 +628,18 @@ def run_schedules(args, *, horizon=False):
         raise ValueError("selected scenario was not placed")
     if len(missing_employee_days) == len(calendar) * len(profiles):
         raise ValueError("no schedules found for the selected calendar and employees")
+    kept_events = 0
+    resumed_complete = 0
+    if resume_run:
+        if not (run_dir / "manifest.json").is_file():
+            raise ValueError(f"resume run was not found: {run_dir}")
+        for employee in list(jobs):
+            if _finished_employee(run_dir, employee, calendar):
+                kept_events += _count_traces(run_dir, employee, calendar)
+                resumed_complete += 1
+                del jobs[employee]
+            else:
+                _discard_employee_progress(run_dir, employee)
     from morpheus.model.tinyagent import harness_text_backend, harness_text_provenance
 
     agent_policy = None
@@ -521,7 +647,7 @@ def run_schedules(args, *, horizon=False):
                      "agent_reasoning_effort": None}
     if args.decision_batch == "class":
         model_context["agent_backend"] = "tinyagent_class_replay"
-        model_context["agent_model"] = args.agent_model or os.environ.get("DEEPSEEK_MODEL") or "deepseek-flash"
+        model_context["agent_model"] = args.agent_model or os.environ.get("DEEPSEEK_MODEL") or "deepseek-v4.1-flash"
         model_context["agent_provider"] = "deepseek-official"
     elif args.agent_backend == "symbolic":
         model_context["agent_backend"] = "symbolic"
@@ -532,7 +658,7 @@ def run_schedules(args, *, horizon=False):
         if model_context["agent_backend"] == "tinyagent":
             model_context.update(harness_text_provenance(args.agent_model))
         agent_policy = TinyAgentPolicy(model_context["agent_model"], stub=model_context["agent_backend"] == "tinyagent_stub")
-    run_dir.mkdir(parents=True)
+    run_dir.mkdir(parents=True, exist_ok=bool(resume_run))
     summary = {
         "run_id": run_id, "execution_chain": "employee_agent", "recording": recording,
         "employees": [profile["id"] for profile in profiles],
@@ -542,7 +668,8 @@ def run_schedules(args, *, horizon=False):
         "scenario": args.scenario, "placement": None,
         "placement_file": str(placement_file) if placement_file else None,
         "placements": len(triggers),
-        "events": 0, "status": "running",
+        "events": kept_events, "status": "running",
+        "resumed_complete_employees": resumed_complete,
         **model_context,
     }
     if selection:
@@ -598,7 +725,7 @@ def run_schedules(args, *, horizon=False):
         if write is not None:
             write["trigger_activity"] = trigger_activity
             logged_writes.append((scenario, write))
-        if logged_writes and recording == "full":
+        if logged_writes and recording == "full" and not (resume_run and (run_dir / WRITE_LOG).is_file()):
             # The enterprise change log lists who edited which surface object;
             # it carries no role, intent or scenario.
             lines = []
@@ -613,8 +740,9 @@ def run_schedules(args, *, horizon=False):
                                    knowledge_base, skills_path, run_dir,
                                    args.previous_run if previous and employee in previous["employees"] else None,
                                    recording)
-                       for employee, days in jobs.items()]
-            summary["events"] = sum(future.result() for future in futures)
+                       for employee, days in jobs.items()
+                       if days or (previous and employee in previous["employees"])]
+            summary["events"] = kept_events + sum(future.result() for future in futures)
         from morpheus.recording.csv_export import export_run_csvs
         from morpheus.recording.person_day import build_person_day_dataset
 

@@ -191,7 +191,8 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         self.assertEqual(run(env, "day2"), restored)
         prior = restored["agent"]["input"]["memory"][-1]
         self.assertEqual(prior["source_trace_id"], "day1")
-        self.assertEqual(prior["receipt"], first["agent"]["tool_results"][-1]["data"])
+        self.assertEqual(prior["activity"], "Review")
+        self.assertNotIn("receipt", prior)
         history = restored["agent"]["input"]["filing_history"]["records"]
         self.assertEqual(history, [{k: v for k, v in prior.items() if k != "summary_facts"}])
         # A prior delivery is remembered; it does not become the next order's default.
@@ -238,7 +239,9 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         self.assertEqual(memory["summary_facts"], {"value": "reviewed"})
         entry = downstream["agent"]["input"]["filing_history"]["records"][0]
         self.assertNotIn("summary_facts", entry)
-        self.assertEqual(entry["receipt"], first["agent"]["tool_results"][-1]["data"])
+        self.assertEqual(entry["source_trace_id"], "producer")
+        self.assertEqual(entry["record_value"], "draft")
+        self.assertNotIn("receipt", entry)
         self.assertEqual(downstream["agent"]["tool_results"][-1]["data"]["receipt"]["entries"][0]["record_value"],
                          "reviewed")
         for retain, skip in ((True, False), (False, True)):

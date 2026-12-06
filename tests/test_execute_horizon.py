@@ -134,7 +134,12 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertEqual(first["context"]["previous_activity_trace_id"], old[-1]["source_trace_id"])
             recalled = dict(old[-1])
             recalled.pop("write_origin")
-            self.assertEqual(first["agent"]["input"]["memory"][-1], recalled)
+            seen = first["agent"]["input"]["memory"][-1]
+            self.assertEqual(seen["source_trace_id"], recalled["source_trace_id"])
+            self.assertEqual(seen["summary_facts"], recalled["summary_facts"])
+            self.assertEqual(seen["activity"], recalled["receipt"]["receipt"]["activity"])
+            self.assertNotIn("receipt", seen)
+            self.assertNotIn("write_origin", seen)
             self.assertEqual((continued / ".state/a/memory.json").read_text(), (result / ".state/a/memory.json").read_text())
             args = daily.parse_args(cli + ["--date", "Wednesday"])
             with self.assertRaisesRegex(ValueError, "before the selected calendar"):
@@ -281,7 +286,10 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertEqual(recalled["source_trace_id"], first["trace_id"])
             self.assertEqual(recalled["summary_facts"], {"value": "reviewed"})
             self.assertNotIn("write_origin", recalled)
-            self.assertEqual(second["agent"]["input"]["filing_history"]["records"][-1]["receipt"], receipt)
+            history = second["agent"]["input"]["filing_history"]["records"][-1]
+            self.assertEqual(history["source_trace_id"], first["trace_id"])
+            self.assertEqual(history["record_value"], "draft")
+            self.assertNotIn("receipt", history)
             self.assertEqual(second["agent"]["tool_results"][-1]["data"]["receipt"]["entries"][0]["record_value"],
                              "reviewed")
 

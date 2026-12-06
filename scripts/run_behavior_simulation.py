@@ -29,7 +29,8 @@ def main() -> int:
         "MORPHEUS_GOAL": manifest["goal"],
         "MORPHEUS_EMPLOYEE_NUMBER": "100",
         "MORPHEUS_PERIOD_WEEKS": "10",
-        "DEEPSEEK_MODEL": "deepseek-flash",
+        "DEEPSEEK_MODEL": os.environ.get("DEEPSEEK_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash-1017"),
+        "DEEPSEEK_REASONING_EFFORT": "low",
         "PYTHONUNBUFFERED": "1",
     })
     scenario = SCENARIOS / name
@@ -38,7 +39,7 @@ def main() -> int:
         "--weeks", "10",
         "--workers", os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
         "--recording", "full",
-        "--agent-model", "deepseek-flash",
+        "--agent-model", os.environ.get("DEEPSEEK_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash-1017"),
         "--placement-file", str(scenario / "threat_placements.jsonl"),
         "--profile-dir", str(scenario / "generated_members"),
         "--schedule-dir", str(scenario / "init_schedule"),
