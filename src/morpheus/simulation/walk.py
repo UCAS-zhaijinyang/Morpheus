@@ -269,7 +269,7 @@ def _record_for_level(record, recording):
     return project_trace(record, recording)
 
 
-_ACTIVITY_ATTEMPTS = 3
+_ACTIVITY_ATTEMPTS = 6
 
 
 def _activity_error_can_retry(error):

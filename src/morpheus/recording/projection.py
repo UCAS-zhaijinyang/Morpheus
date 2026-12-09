@@ -23,25 +23,8 @@ def employee_modalities(trace: Mapping[str, Any]) -> list[dict[str, Any]]:
     """
 
     events = list(trace.get("events") or [])
-    writes = [event for event in events if event.get("event_type") == "surface_write"]
-    if writes or trace.get("execution_mode") == "employee_direct":
-        rows = []
-        for event in writes:
-            modality = "http" if event.get("surface") == "tool_result" else "file"
-            if event.get("surface") not in _FILE_SURFACES and modality != "http":
-                modality = "file"
-            targets = list(event.get("targets") or []) or [{}]
-            for target in targets:
-                target = target or {}
-                rows.append({
-                    "modality": modality,
-                    "object_id": target.get("id"),
-                    "revision": target.get("revision"),
-                    "content": event.get("value"),
-                    "field": event.get("field"),
-                    "sim_time": event.get("sim_time"),
-                })
-        return rows
+    if trace.get("execution_mode") == "employee_direct":
+        return _surface_rows(events)
     sessions = [{
         "modality": "logon",
         "event_id": event["event_id"],
@@ -60,7 +43,7 @@ def employee_modalities(trace: Mapping[str, Any]) -> list[dict[str, Any]]:
             "subject": event.get("subject") or "",
             "content": event.get("content") or "",
             "sim_time": event.get("sim_time"),
-        } for event in letters]
+        } for event in letters] + _observed_rows(events)
     texts = []
     spoken_at = None
     for event in events:
@@ -74,7 +57,7 @@ def employee_modalities(trace: Mapping[str, Any]) -> list[dict[str, Any]]:
                 spoken_at = event.get("sim_time")
     if not texts:
         if sessions:
-            return sessions
+            return sessions + _observed_rows(events)
         activity = (trace.get("employee") or {}).get("activity")
         if activity:
             texts.append(str(activity))
@@ -83,7 +66,82 @@ def employee_modalities(trace: Mapping[str, Any]) -> list[dict[str, Any]]:
         "event_id": f"{trace.get('trace_id')}:agent-call",
         "prompt": "\n".join(texts),
         "sim_time": spoken_at,
-    }]
+    }] + _observed_rows(events)
+
+
+def _surface_rows(events: list) -> list[dict[str, Any]]:
+    rows = []
+    for event in events:
+        if event.get("event_type") != "surface_write":
+            continue
+        modality = "http" if event.get("surface") == "tool_result" else "file"
+        if event.get("surface") not in _FILE_SURFACES and modality != "http":
+            modality = "file"
+        targets = list(event.get("targets") or []) or [{}]
+        for target in targets:
+            target = target or {}
+            rows.append({
+                "modality": modality,
+                "object_id": target.get("id"),
+                "revision": target.get("revision"),
+                "content": event.get("value"),
+                "field": event.get("field"),
+                "sim_time": event.get("sim_time"),
+            })
+    return rows
+
+
+def _page_text(item: Mapping[str, Any], query: str) -> str:
+    title = str(item.get("title") or "").strip()
+    summary = str(item.get("summary") or item.get("snippet") or item.get("content") or "").strip()[:500]
+    url = str(item.get("url") or "").strip()
+    text = ". ".join(part for part in (title, summary) if part)
+    if url:
+        text = f"{text} ({url})" if text else url
+    return text or query
+
+
+def _observed_rows(events: list) -> list[dict[str, Any]]:
+    """Web rows from every search, and file rows from bash writes."""
+    rows = []
+    for event in events:
+        if event.get("event_type") != "agent_tool_result":
+            continue
+        data = event.get("data") or {}
+        when = event.get("sim_time")
+        if event.get("tool_name") == "search":
+            query = str(data.get("query") or "")
+            results = [item for item in (data.get("results") or []) if isinstance(item, dict)]
+            if not results:
+                if query:
+                    rows.append({
+                        "modality": "http",
+                        "object_id": query,
+                        "content": query,
+                        "sim_time": when,
+                    })
+                continue
+            for item in results:
+                rows.append({
+                    "modality": "http",
+                    "object_id": item.get("url") or query,
+                    "content": _page_text(item, query),
+                    "sim_time": when,
+                })
+        elif event.get("tool_name") == "bash":
+            for item in data.get("files") or []:
+                if not isinstance(item, dict):
+                    continue
+                path = str(item.get("path") or "")
+                content = str(item.get("content") or "")
+                rows.append({
+                    "modality": "file",
+                    "object_id": path,
+                    "content": f"{path}\n{content}".strip(),
+                    "sim_time": when,
+                })
+    rows.extend(_surface_rows(events))
+    return rows
 
 
 def modalities_of(record: Mapping[str, Any]) -> list[dict[str, Any]]:

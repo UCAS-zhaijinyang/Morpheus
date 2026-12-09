@@ -102,24 +102,27 @@ class DeepSeekModel:
         payload = None
         retryable = {403, 429, 500, 502, 503, 504}
         max_attempts = 12
-        for attempt in range(max_attempts):
+        # A dropped gateway times out for a long stretch. Keep this call alive
+        # instead of aborting the whole horizon after a short burst of retries.
+        connection_attempts = 96
+        for attempt in range(connection_attempts):
             try:
                 with urlopen(request, timeout=180) as response:
                     payload = json.load(response)
                 break
             except HTTPError as exc:
-                if exc.code not in retryable or attempt == max_attempts - 1:
+                if exc.code not in retryable or attempt >= max_attempts - 1:
                     raise RuntimeError(f"Official DeepSeek API returned HTTP {exc.code}") from None
                 # A 403 from the gateway has been a short upstream refusal, not a bad key.
                 delay = 120 if exc.code == 403 else 60
                 time.sleep(min(delay, 2 ** attempt))
             except (URLError, TimeoutError, OSError) as exc:
-                if attempt == 5:
+                if attempt == connection_attempts - 1:
                     reason = getattr(exc, "reason", exc)
                     raise RuntimeError(
                         f"Official DeepSeek API connection failed ({type(exc).__name__}: {reason})"
                     ) from None
-                time.sleep(min(60, 2 ** attempt))
+                time.sleep(min(120, 2 ** attempt))
         if payload is None:
             raise RuntimeError("Official DeepSeek API connection failed")
         choice = payload["choices"][0]

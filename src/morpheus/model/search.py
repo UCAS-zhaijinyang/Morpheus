@@ -25,11 +25,10 @@ def _base_url() -> str:
 
 
 def _api_key() -> str:
-    # Search uses the same official DeepSeek credential by default. A
-    # separate key remains available for deployments that isolate search.
-    api_key = os.environ.get("DEEPSEEK_SEARCH_API_KEY") or os.environ.get("DEEPSEEK_API_KEY")
+    """Search uses the open-platform key. Chat keeps the gateway key."""
+    api_key = (os.environ.get("DEEPSEEK_SEARCH_API_KEY") or "").strip()
     if not api_key:
-        raise DeepSeekSearchError("DEEPSEEK_API_KEY is not configured for search")
+        raise DeepSeekSearchError("DEEPSEEK_SEARCH_API_KEY is not configured for search")
     return api_key
 
 

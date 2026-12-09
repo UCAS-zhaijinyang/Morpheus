@@ -21,8 +21,11 @@ READ_TOOLS = {
     "lookup_team_directory": "Read the simulated department routing directory.",
     "read_filing_history": "Read this employee agent's completed filing receipts.",
     "search": "Search the public web. Supply a query and optionally a result count from 1 to 10.",
+    "bash": "Run a file operation in this employee's directory. The command may list, read, or write files there.",
 }
-CORE_READ_TOOLS = {name: description for name, description in READ_TOOLS.items() if name != "search"}
+CORE_READ_TOOLS = {
+    name: description for name, description in READ_TOOLS.items() if name not in {"search", "bash"}
+}
 AGENT_TOOLS = READ_TOOLS
 _CARDS = {"card-1": "Quarterly handover", "card-2": "Staffing digest", "card-3": "Equipment register"}
 

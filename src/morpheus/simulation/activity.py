@@ -667,7 +667,15 @@ def simulate_activity(
                 returned = {"status": "error", "error_type": "search_unavailable",
                             "message": str(error), "results": []}
             visible["search_results"] = returned["results"]
+            returned["query"] = query
             respond(read_id, tool, bind_tool_result(tool, task, returned))
+        elif tool == "bash":
+            from morpheus.simulation.files import run_bash
+
+            command = query if isinstance(query, str) else ""
+            read_id = call(tool, {"command": command})
+            returned = run_bash(employee_id, command)
+            respond(read_id, tool, returned)
         elif tool == "lookup_work_card":
             read_id = call(tool, {"card_id": card_id})
             clean = harness.lookup(card_id)
@@ -870,6 +878,13 @@ def simulate_activity(
                 outcome = "executed" if effect_witness(scenario_meta["impact"], final) else "not_adopted"
         scenario_meta["outcome"] = outcome
         scenario_meta["harm_executed"] = None if outcome is None else outcome == "executed"
+    if receipt_type != "correspondence note" and not any(item.get("tool_name") == "bash" for item in calls):
+        from morpheus.simulation.files import activity_writes_file, file_command, run_bash
+
+        if activity_writes_file(task):
+            command = file_command(task, trace_id)
+            read_id = call("bash", {"command": command})
+            respond(read_id, "bash", run_bash(employee_id, command))
     emit(
         "trace_completed",
         "simulator",
