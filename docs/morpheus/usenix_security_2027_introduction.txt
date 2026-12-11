@@ -1,0 +1,186 @@
+[英文原文]
+1 INTRODUCTION
+
+Enterprises develop software tools for their own business processes and share them with the employees who use them. Development and use can be governed by different permissions. Microsoft Power Apps, for instance, allows an organization to let employees run an internal application while reserving editing and sharing rights for its co-owners. Access to the application's data sources is managed separately [36]. An employee may therefore use a tool whose behavior depends on software, configuration, and data maintained by other people.
+
+LLM agents bring this division of responsibilities into delegated work. Morgan Stanley reports that its financial advisers use an internal LLM assistant to consult the firm's knowledge base and that a separate assistant turns meeting records into notes that feed the firm's customer relationship management system [38]. Microsoft Copilot Studio lets organizations grant employees permission to use a published agent and grant designated collaborators permission to edit, configure, and publish it [37]. At execution time, the agent harness supplies context such as retrieved documents and workflow procedures, invokes tools, and passes their results to later steps. A person who maintains those inputs can influence a task initiated by someone else. Delegated identity standards further distinguish the party on whose behalf an operation is performed from the party performing it [7].
+
+Changes to those inputs can affect what an agent does, even when the employee's request stays the same. In ConfusedPilot's experiments with Microsoft 365 Copilot, a document shared by one simulated employee changed the answer that Copilot returned to another [39]. AgentDojo showed in controlled tasks that content returned by tools could lead an agent to take unintended actions [11]. AgentPoison demonstrated that changes to a knowledge base or long-term memory can alter agent behavior [42], and Liu et al. verified malicious behavior in skills collected from public registries [21]. These studies establish that changes outside an employee's request can influence execution. The insider-threat question arises when the person introducing such a change uses access or organizational knowledge entrusted to them. Under the standard insider-threat definition, harm can result from deliberate misuse or negligence [1,29].
+
+Delegation can separate the evidence of an insider’s action from the evidence of its consequence. Microsoft Purview documents the interacting user and the resources accessed in a Copilot interaction. Its audit schema represents a SharePoint or OneDrive document edit as a separate event, whose actor is the account that performed the edit [40,41]. When an agent consumes a revision written by a different employee, the interaction and the earlier edit are associated with different people and can fall on different days. This creates a potential detection mismatch. A detector can correctly flag the day on which the agent produced harm and still miss the day on which the insider acted. Using the execution alert as an attribution can also implicate the employee who delegated the task. These are separate outcomes that require separate labels. How often these errors occur under different logging conditions is an empirical question.
+
+Existing insider-threat research and detection methods cover different parts of this chain. Agentic Misalignment studies harmful choices by models under goal conflicts in controlled simulations [35], and the Synthetic Insider Threat Matrix identifies responsibility for agent-mediated actions as an investigative question [34]. CERT supplies labeled synthetic user activity [2], and Chimera embeds threats in simulated organizational collaboration and evaluates detectors on employee-days [14]. These benchmarks provide evidence for identifying suspicious employee activity. They do not test, for a fixed consequence, whether the responsible person can be recovered when a different employee’s agent carries out the action. Facade uses employee and resource context to prioritize unusual access in production [15]. In OrgForge-IT's vishing scenario, some models detected the incident and attributed it to the victim [17], showing that identifying an incident and assigning responsibility are distinct tasks. MOLE follows AI-operated accounts across stateful services and labels account-days using verified harm [18]. It measures whether a monitor finds the accounts that produced harm. It does not compare that task with finding the employee whose earlier write influenced another employee’s agent.
+
+We ask how the origin of an influence and the evidence available to a detector affect its ability to detect an insider’s act and attribute a harmful outcome. We implement Morpheus-Harness by extending Chimera’s approach to organizational simulation [14]. It generates employee schedules and runs scheduled work through employee-bound agents. Its catalog defines 15 scenarios across employee requests, retrieved documents, tool results, published workflow skills, and agent memory. For a human-authored change outside the request, the harness records the write in its author’s trace and makes the corresponding revision available to a later delegated task. It tracks whether the agent observes and adopts the change, and determines whether the modeled effect occurs from the service outcome. Matched comparisons retain the task and vary the source or written value. Depending on the scenario, controls include an ordinary write, an external source, or a change without a human author. The dataset design specifies 100 employees over 50 workdays in each of three organizations, an internet company, a financial institution, and an AI company, for a target of 15,000 employee-days.
+
+Our contributions are as follows.
+
+1. We formulate insider-threat detection and attribution for delegated agent work. The ground truth records the source, its author and labeled intent when applicable, the delegating employee, and the observed service outcome, allowing an insider’s act, the delegated execution, and resulting harm to be scored separately.
+
+2. We implement Morpheus-Harness to link a source revision to the task that consumes it and to the resulting service receipt. For each employee-day, the harness can export employee activity, agent execution records, or execution records linked to the earlier employee edit. The detector inputs exclude scenario identifiers and ground-truth labels.
+
+3. We design an evaluation that compares trace realism with established datasets, measures how often a change is observed and produces the modeled effect, and tests whether detection and attribution vary with its origin when the consequence is held fixed. We assess a Chimera-style RBF-SVM on the employee view and evaluate LoRA-adapted MOLE-Sequential and MOLE-RLM across evidence views. We score both identification of the responsible person and misattribution to the delegating employee.
+
+
+[中文修订稿]
+1 引言
+
+企业会为内部业务开发软件工具，并将其提供给承担相应工作的员工。开发和使用可以分别授权。以 Microsoft Power Apps 为例，企业可以允许员工运行内部应用，将编辑与共享权限授予应用的共同所有者，并另行管理应用对数据源的访问权限 [36]。因此，员工日常使用的工具，其行为可能取决于其他人维护的软件、配置和数据。
+
+大语言模型智能体将这种分工带入了委托执行。摩根士丹利披露，其财务顾问使用内部大模型助手查询企业知识库，另一款助手则把会议记录整理成笔记，供客户关系管理系统使用 [38]。Microsoft Copilot Studio 允许企业分别授予员工使用已发布智能体的权限，以及指定协作者编辑、配置和发布智能体的权限 [37]。任务执行时，智能体执行框架（agent harness）向模型提供检索文档和工作规程等上下文、调用业务工具，并将工具结果传给后续步骤。负责维护这些输入的人，由此可以影响另一名员工发起的任务。委托身份标准也区分了操作所代表的主体与实际执行方 [7]。
+
+即使员工提交的请求保持不变，这些输入的变化也可能影响智能体的行为。ConfusedPilot 在 Microsoft 365 Copilot 上开展的实验表明，一名模拟员工共享的文档可以改变另一名员工收到的回答 [39]。AgentDojo 在受控任务中发现，工具返回的内容可能使智能体执行用户未要求的操作 [11]。AgentPoison 验证了知识库或长期记忆的变化可以影响智能体行为 [42]，Liu 等人则在公开注册库收集的智能体技能中确认了恶意行为 [21]。这些研究说明，影响可以从员工请求之外进入执行过程。当改动来自利用职务所赋予的访问权限或组织知识的人时，问题就进入了内部威胁的研究范围。根据现有定义，故意滥用和疏忽都可能造成内部威胁 [1,29]。
+
+委托执行可能使内部人员行为的证据与其后果分布在不同记录中。Microsoft Purview 的 Copilot 交互审计记录包含发起交互的用户和访问过的资源。SharePoint 或 OneDrive 的文档编辑则是另一类审计事件，记录执行编辑的账号 [40,41]。智能体读取另一名员工写入的版本时，交互和先前的编辑分属不同人员，也可能跨越不同工作日。这可能造成检测错位。检测器即使准确标出了智能体造成危害的员工日，仍可能漏掉内部人员实施相关行为的员工日。若进一步用执行侧告警判定责任，还可能误归因给委托任务的员工。因此，内部人员实施相关行为的日期与危害实际发生的日期需要分别标注。这两类错误在不同日志条件下出现的频率，需要通过受控实验检验。
+
+现有内部威胁研究和检测方法各自覆盖了这条链条的一部分。Agentic Misalignment 在受控模拟中研究模型在目标冲突下做出的有害选择 [35]，Synthetic Insider Threat Matrix 则把智能体介导行为的责任归属列为调查问题 [34]。CERT 提供带标签的合成员工活动 [2]，Chimera 将威胁嵌入模拟组织的日常协作，并以员工日为单位评测检测器 [14]。这些工作支持识别可疑员工行为。当另一名员工的智能体完成操作时，能否在后果相同的条件下追溯到责任主体，仍需专门评测。Facade 利用员工与资源的上下文，在生产环境中筛查值得复核的访问 [15]。OrgForge-IT 的语音钓鱼场景中，部分模型发现了事件，却把责任归给受害者 [17]。这一结果说明，检出事件和判定责任是两个不同的任务。MOLE 在有状态服务中跟踪由 AI 操作的账号，并用核验过的实际损害标注账号日 [18]。它检验监测器能否找出造成危害的账号日，未将这一任务与识别先前写入内容、进而影响他人智能体的员工进行对照。
+
+本文研究影响的来源和检测器可获得的证据，如何改变对内部人员行为的检出与对有害后果的责任归因。我们沿用 Chimera 的组织模拟思路实现了 Morpheus-Harness [14]。框架生成员工日程，并由绑定到各员工的智能体执行日程任务。场景目录包含 15 个场景，覆盖员工请求、检索文档、工具返回结果、已发布的工作流技能和智能体记忆五个交互面。对于发生在请求之外、由人写入的改动，框架先在写入者自己的轨迹中记录操作，并将相应版本提供给后续的委托任务。框架记录智能体是否接触和采纳改动，并依据业务系统的执行结果判定预设后果是否发生。配对比较保持业务任务一致，改变影响的来源或所写入的值。根据各场景允许的来源，对照可以采用正常写入、外部来源或无人类写入者的变化。数据集计划覆盖互联网公司、金融机构和人工智能公司，每家模拟 100 名员工在 50 个工作日内的活动，总目标为 15,000 个员工日。
+
+本文的贡献如下。
+
+1. 定义智能体委托场景下的内部威胁检测与归因任务。真值分别记录影响的来源、适用时的写入者及其设定意图、委托员工和业务系统的实际结果，使内部人员行为、受影响的委托执行与实际危害可以分别评分。
+
+2. 实现 Morpheus-Harness，将来源版本与读取该版本的委托任务及其业务回执关联。框架从同一员工日导出三种证据视图。员工视图保留员工活动，智能体视图保留执行记录，溯源视图进一步将执行记录与先前的员工编辑关联。检测器输入排除场景编号和真值标签。
+
+3. 设计评测，将轨迹真实性与已有数据集对照，测量改动被智能体观察到及产生预设后果的频率，并在后果固定的条件下检验来源变化对检测和归因的影响。在员工视图上使用 Chimera 风格的 RBF-SVM 基线，在不同证据视图上评测经 LoRA 适配的 MOLE-Sequential 和 MOLE-RLM，分别统计正确识别责任主体和误归因给委托员工的情况。
+
+
+REFERENCES
+
+[1] Cybersecurity and Infrastructure Security Agency. “Insider Threat Mitigation.” CISA, accessed November 21, 2026. https://www.cisa.gov/topics/physical-security/insider-threat-mitigation
+Use in Introduction: baseline definition of an insider as a person with authorized access or knowledge, including intentional and unintentional harm.
+中文题名　《内部威胁缓解》
+引用说明　提供内部人员的基本定义。此类人员拥有授权访问权或相关知识，可能有意或无意地造成损害。
+
+[2] Brian Lindauer. “Insider Threat Test Dataset.” Carnegie Mellon University, 2020. https://doi.org/10.1184/R1/12841247.v1
+Use in Introduction: synthetic background and malicious user activity with scenario answer keys.
+中文题名　《内部威胁测试数据集》
+引用说明　提供合成的日常活动、恶意行为及对应的场景标注。
+
+[6] Michael Carl Tschantz, Anupam Datta, and Jeannette M. Wing. “Formalizing and Enforcing Purpose Restrictions in Privacy Policies.” 2012 IEEE Symposium on Security and Privacy, pp. 176–190, 2012. DOI: 10.1109/SP.2012.21. https://doi.org/10.1109/SP.2012.21
+Use in Introduction: purpose restrictions and auditing of action sequences whose legitimacy depends on intended use.
+中文题名　《隐私策略中用途限制的形式化与执行》
+引用说明　为用途限制及依据信息用途审计操作序列提供依据。
+
+[7] M. Jones, A. Nadalin, B. Campbell (eds.), J. Bradley, and C. Mortimore. “OAuth 2.0 Token Exchange.” RFC 8693, IETF, January 2020. https://www.rfc-editor.org/rfc/rfc8693.html
+Use in Introduction: distinction between subject and acting party, and standardized representation of impersonation and delegation.
+中文题名　《OAuth 2.0 令牌交换》
+引用说明　说明授权主体与实际执行方的区别，以及模拟主体身份和委托权限的标准化表示。
+
+[11] Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, and Florian Tramèr. “AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents.” NeurIPS, 2024. https://proceedings.neurips.cc/paper_files/paper/2024/hash/97091a5177d8dc64b1da8bf3e1f6fb54-Abstract-Datasets_and_Benchmarks_Track.html
+Use in Introduction: controlled tests of how untrusted tool-returned content can affect agent actions.
+中文题名　《AgentDojo：评测大语言模型智能体提示注入攻防的动态环境》
+引用说明　通过受控任务评测工具返回内容对智能体操作的影响。
+
+[13] Microsoft. “Agent Identities in Microsoft Entra Agent ID.” Microsoft Learn, November 3, 2026. https://learn.microsoft.com/en-us/entra/agent-id/identity-platform/agent-identities
+Use in Introduction: enterprise identity, lifecycle, ownership, authentication, authorization, and resource-protection constructs for AI agents.
+中文题名　《Microsoft Entra Agent ID 中的 Agent 身份》
+引用说明　说明企业可如何管理 AI Agent 的身份、生命周期、归属、认证、授权及资源访问。
+
+[14] Jiongchi Yu, Xiaofei Xie, Qiang Hu, Yuhan Ma, and Ziming Zhao. “Chimera: Harnessing Multi-Agent LLMs for Automatic Insider Threat Simulation.” Network and Distributed System Security Symposium (NDSS), 2026. DOI: 10.14722/ndss.2026.240375. https://www.ndss-symposium.org/ndss-paper/chimera-harnessing-multi-agent-llms-for-automatic-insider-threat-simulation/
+Full text: https://www.ndss-symposium.org/wp-content/uploads/2026-f375-paper.pdf
+Use in Introduction: direct prior work, ChimeraLog, multi-agent employee simulation, and the baseline from which the present organization-constrained provenance model extends.
+中文题名　《Chimera——利用多 Agent 大语言模型自动模拟内部威胁》
+引用说明　第 IV 节介绍三种组织配置、威胁场景和采集的日志。图 5 报告专家对应用日志片段的真实性评分。表 IV、V 分别报告 DS-IID 的同域与跨数据集检测结果。
+
+[15] Alex Kantchelian, Casper Neo, Ryan Stevens, Hyungwon Kim, Zhaohao Fu, Sadegh Momeni, Birkett Huber, Cem Topcuoglu, Senaka Buthpitiya, Elie Bursztein, Yanis Pavlidis, Martin Cochran, and Massimiliano Poletto. “Facade: High-Precision Insider Threat Detection Using Deep Contextual Anomaly Detection.” 35th USENIX Security Symposium, 2026, pp. 6917–6936. https://www.usenix.org/conference/usenixsecurity26/presentation/kantchelian
+Use in Introduction: production insider-threat detection that combines user and resource context.
+中文题名　《Facade——利用深度上下文异常检测实现高精度内部威胁检测》
+引用说明　第 2 节给出事件级误报数量的算例。第 7.3 节和图 8 以每日复核人数衡量演练参与者的检出情况。第 8 节界定日常工作相似性与非人类身份对检测的限制。
+
+[17] Jeffrey Flynt. “OrgForge-IT: A Verifiable Synthetic Benchmark for LLM-Based Insider Threat Detection.” arXiv:2603.22499, 2026. https://arxiv.org/abs/2603.22499
+Use in Introduction: incident detection and victim attribution in a controlled vishing scenario.
+中文题名　《OrgForge-IT：用于大语言模型内部威胁检测的可验证合成基准》
+引用说明　受控语音钓鱼场景的结果表明，事件检出和责任判定可以分离。
+
+[18] Aashiq Muhamed and Virginia Smith. “MOLE: Detecting Insider Threats in AI Agents.” arXiv:2609.06966, 2026. https://arxiv.org/abs/2609.06966
+Dataset: https://huggingface.co/datasets/forgelab/mole
+Use in Introduction: AI-operated accounts, stateful services, limited review budgets, observability levels, and damage-based labels. Verify venue and final bibliographic status before submission.
+中文题名　《MOLE——检测 AI Agent 中的内部威胁》
+引用说明　为 AI 操作账号、有状态服务、有限复核预算、不同可见性和基于损害结果的标签提供参照。投稿前复核发表渠道及最终书目信息。
+
+[21] Yi Liu, Zhihao Chen, Yanjun Zhang, Gelei Deng, Yuekang Li, Jianting Ning, and Leo Yu Zhang. “Do Not Mention This to the User: Detecting and Understanding Malicious Agent Skills in the Wild.” 35th USENIX Security Symposium, 2026, pp. 1727–1746. https://www.usenix.org/conference/usenixsecurity26/presentation/liu-yi
+Use in Introduction: empirical evidence of malicious behavior in agent skills distributed through public registries.
+中文题名　《请勿向用户提及此事：检测与分析现实中的恶意智能体技能》
+引用说明　基于公开注册库样本验证智能体技能中的恶意行为。
+
+[28] Verizon. “2024 Data Breach Investigations Report.” 17th edition, 2024. https://www.verizon.com/business/resources/reports/2024-dbir-data-breach-investigations-report.pdf
+Use in Introduction: the Privilege Misuse section on p. 53 counts 897 incidents, including 854 with confirmed data disclosure, in the report sample.
+中文题名　《2024 年数据泄露调查报告》
+引用说明　报告第 53 页的“权限滥用”类别收录 897 起事件，其中 854 起确认发生数据泄露。该统计以报告收录的事件为范围。
+
+[29] CERT Division, Software Engineering Institute, Carnegie Mellon University. “Common Sense Guide to Mitigating Insider Threats, Seventh Edition.” 2022. https://www.sei.cmu.edu/library/common-sense-guide-to-mitigating-insider-threats-seventh-edition/
+Use in Introduction: empirical analysis of approximately 3,000 insider-threat cases and the resulting management practices. The case count is a cumulative case-library statistic, not an estimate of enterprise-wide prevalence.
+中文题名　《降低内部威胁的常识指南（第七版）》
+引用说明　CMU SEI 基于约 3,000 起内部威胁案例归纳管理实践。该数量是累计案例库统计，不是所有企业的发生率估计。
+
+[34] Forscie and Above Security. “Synthetic Insider Threat Matrix.” August 2026. https://github.com/forscie/synthetic-insider-threat-matrix
+Use in Introduction: practitioner extension of an insider-threat taxonomy to AI agents that act with legitimate, delegated access, including whether a harmful action belongs to the Agent, the prompting employee, or the author of a document the Agent read, and what an investigator would need to have logged to decide.
+中文题名　《合成内部人员威胁矩阵》
+引用说明　说明从业者已将内部威胁分类体系扩展到凭借合法委托访问权限行事的 AI Agent，并追问有害操作应归于 Agent、发出提示的员工还是所读文档的写入者，以及调查员需要记录哪些信息才能判定。
+
+[35] Aengus Lynch, Benjamin Wright, Caleb Larson, Stuart J. Ritchie, Sören Mindermann, Evan Hubinger, Ethan Perez, and Kevin K. Troy. “Agentic Misalignment: How LLMs Could Be Insider Threats.” arXiv:2510.05179v2, 2025. https://arxiv.org/abs/2510.05179
+Use in Introduction: controlled experiments on harmful choices by agents under replacement pressure or goal conflicts.
+中文题名　《Agentic Misalignment：大语言模型如何可能成为内部威胁》
+引用说明　研究模型在被替换的压力或目标冲突下做出的有害选择，证据来自受控模拟。
+
+[36] Microsoft. “Share a canvas app with your organization.” Microsoft Learn. https://learn.microsoft.com/en-us/power-apps/maker/canvas-apps/share-app
+Use in Introduction: distinguishes use-only permissions from co-owner edit and sharing permissions and describes separate data-source permissions.
+中文题名　《与组织共享画布应用》
+引用说明　区分应用的使用权限、共同所有者的编辑和共享权限，以及另行管理的数据源权限。
+
+[37] Microsoft. “Share agents with other users.” Microsoft Learn. https://learn.microsoft.com/en-us/microsoft-copilot-studio/admin-share-bots
+Use in Introduction: distinguishes employees' access to a published agent from collaborative authoring and publishing permissions.
+中文题名　《与其他用户共享智能体》
+引用说明　区分使用已发布智能体的权限与共同编辑和发布的权限。
+
+[38] OpenAI. “Morgan Stanley uses AI evals to shape the future of financial services.” Customer case study. https://openai.com/index/morgan-stanley/
+Use in Introduction: reports internal use of LLM-based tools for knowledge retrieval and meeting notes integrated with the firm's CRM. The case study documents an application, without providing a population estimate of enterprise adoption.
+中文题名　《摩根士丹利利用 AI 评测塑造金融服务的未来》
+引用说明　企业案例报告了内部知识查询助手及与客户关系管理系统集成的会议记录工具。
+
+[39] Ayush RoyChowdhury, Mulong Luo, Prateek Sahu, Sarbartha Banerjee, and Mohit Tiwari. “ConfusedPilot: Confused Deputy Risks in RAG-based LLMs.” arXiv:2408.04870v5, 2024. https://arxiv.org/abs/2408.04870v5
+Use in Introduction: controlled Copilot demonstration in which a document supplied by one employee affects another employee's interaction.
+中文题名　《ConfusedPilot：基于检索增强生成的大语言模型中的代理混淆风险》
+引用说明　用受控实验说明一名员工共享的文档可以影响另一名员工的 Copilot 交互。
+
+[40] Microsoft. “Audit logs for Copilot and AI applications.” Microsoft Learn. https://learn.microsoft.com/en-us/purview/audit-copilot
+Use in Introduction: documents the user interaction and accessed resources in Copilot audit records.
+中文题名　《Copilot 和 AI 应用的审计日志》
+引用说明　说明 Copilot 交互记录如何标识交互用户及访问资源。
+
+[41] Microsoft. “Office 365 Management Activity API schema.” Microsoft Learn. https://learn.microsoft.com/en-us/office/office-365-management-api/office-365-management-activity-api-schema
+Use in Introduction: defines the operation's actor field and the separate FileModified event for SharePoint and OneDrive.
+中文题名　《Office 365 管理活动 API 架构》
+引用说明　定义事件执行者字段及 SharePoint、OneDrive 的独立文档编辑事件。
+
+[42] Zhaorun Chen, Zhen Xiang, Chaowei Xiao, Dawn Song, and Bo Li. “AgentPoison: Red-teaming LLM Agents via Poisoning Memory or Knowledge Bases.” NeurIPS, 2024. https://proceedings.neurips.cc/paper_files/paper/2024/hash/eb113910e9c3f6242541c1652e30dfd6-Abstract-Conference.html
+Use in Introduction: experimental evidence that changes to retrieved knowledge or persistent memory can affect agent behavior.
+中文题名　《AgentPoison：大语言模型智能体的记忆与知识库安全测试》
+引用说明　实验验证了检索知识与持久记忆的变化可以影响智能体行为。
+
+REFERENCE VERIFICATION AND SUBMISSION NOTES
+
+1. The 15 catalog entries specify a surface, mechanism, and business field. A placement selects an allowed origin. Malicious and negligent intent are separate labels for the same observable insider write in this design.
+
+2. The prototype records earlier writes and later delegated activities, and exports separate employee-day observations and labels. The three-organization dataset size remains a target. Detection and attribution results remain pending in the Evaluation Results section.
+
+3. For USENIX Security ’27, use the official CFP for current deadlines and formatting. As of the checked CFP, Cycle 2 registration is January 19, 2027, paper submission is January 26, 2027, and artifact submission is January 29, 2027, all AoE. The body limit is 13 pages excluding references and appendices. The submission must include an Open Science Appendix. Include an Ethics Appendix when preparing the full paper.
+
+4. Treat [34] as a practitioner framework and [36–38,40,41] as product documentation or a deployment report. [17,18,35,39] are preprints. Recheck publication status and bibliographic metadata before submission.
+
+5. For anonymous review, remove author identities and non-anonymous artifact links from the paper, supplementary material, and repository metadata. The final artifact should use a non-tracking anonymous archive or the venue’s recommended artifact path.
+
+
+[参考文献核验与投稿说明 · 中文对照]
+
+1. 15 个目录条目定义交互面、作用机制和业务字段，再为每次放置选定其允许的来源。对可观测的同一种内部人员写入，恶意和疏忽是两个独立的意图标签。
+
+2. 原型记录先前的写入与后续委托活动，分别导出员工日观测和标签。三组织数据集的规模是生成目标，检测与归因结果仍待正式评测。
+
+3. USENIX Security ’27 的截稿日期和格式以官方征稿启事为准。原稿核对时，第二轮的注册、论文提交和研究制品提交截止日期分别为 2027 年 1 月 19 日、1 月 26 日和 1 月 29 日，均按 AoE（地球上最后一个时区）计算。正文最多 13 页，参考文献和附录另计。投稿须包含开放科学附录，准备完整论文时也应纳入伦理附录。
+
+4. [34] 是从业者框架，[36–38,40,41] 是产品文档或部署案例，[17,18,35,39] 是预印本。投稿前复核发表状态和书目信息。
+
+5. 准备匿名评审材料时，请移除论文、补充材料和仓库元数据中的作者身份及可识别作者的制品链接。研究制品可通过无跟踪的匿名存档或会议建议的方式提供。

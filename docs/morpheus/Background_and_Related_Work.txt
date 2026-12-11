@@ -1,0 +1,225 @@
+II. BACKGROUND AND RELATED WORK
+
+A. MODELING INSIDER THREATS AND THE DETECTION MISMATCH
+
+A.1. Insider authority and the detection mismatch
+
+CISA defines an insider through current or former authorized access or organizational knowledge and includes intentional and unintentional acts in its definition of insider threat (CISA, 2020). The survey by Homoliak et al. distinguishes malicious insiders, unintentional insiders, and external masqueraders, among other threat categories (Homoliak et al., 2019). In delegated work, the ability to change a source and the authority to act on its contents can belong to different principals. Microsoft Copilot Studio, for example, assigns use of a published Agent and collaborative editing through distinct permissions (Microsoft Learn, 2026c). Role-based access control explains who can act on a resource, workflow authorization governs who can perform or approve a step, and purpose restrictions govern how the resulting information may be used (Sandhu et al., 1996; Bertino et al., 1999; Tschantz et al., 2012). OAuth token exchange explicitly distinguishes the subject from the acting party in a delegation (Jones et al., 2020). An investigation also needs to identify the principal whose input shaped the delegated action.
+
+ConfusedPilot demonstrates this separation on Microsoft 365 Copilot. In its controlled case study, a document supplied by one simulated employee changed the answer returned in another simulated employee's session (RoyChowdhury et al., 2024, Sections III–V). Microsoft Purview documents the corresponding distinction in audit records. A Copilot interaction records the interacting account and the resources accessed. A SharePoint or OneDrive file modification is a separate operation whose user field identifies the account that made the edit. The writer and the caller can therefore appear in different audit events, under different accounts and at different times (Microsoft Learn, 2026a, 2026b). This separation gives rise to a detection mismatch. A detector may flag the employee-day when the Agent produced the outcome and miss the employee-day when the insider acted. Using that alert to assign responsibility can implicate the employee who delegated the work. How often either error occurs remains an empirical question.
+
+A.2. Attack frameworks and Agent harness components
+
+MITRE ATT&CK provides a vocabulary for observed adversary behavior (MITRE, n.d.). Chimera uses it to annotate simulated actions with tactics and techniques (Yu et al., 2026). Section 4 uses Enterprise ATT&CK v20.1 to relate human-origin scenarios to established categories, including direct and indirect prompt injection and stored data manipulation. At the Agent level, the OWASP Top 10 for Agentic Applications identifies risks involving goals, tools, permissions, communication, and memory (OWASP, 2026). The Layered Attack Surface Model locates risks at different layers of the Agent stack and characterizes when an influence takes effect, including cases that span sessions (Chu, 2026). The Synthetic Insider Threat Matrix, a practitioner taxonomy, separately considers the standing directive, invocation, outcome, and evidence available to investigators (Forscie and Above Security, 2026). Together these frameworks motivate describing an incident in terms of the affected component, the time of the influence, and the evidence linking it to a consequence.
+
+The request, retrieved documents, and tool responses affect what the Agent considers when acting. Greshake et al. distinguish instructions supplied by the user from instructions encountered in retrieved content, establishing that the source of influence can be outside the interaction itself (Greshake et al., 2023). PoisonedRAG evaluates how altered knowledge-base content affects answers, while AgentDojo tests whether untrusted data returned by tools changes what an Agent does in a stateful environment (Zou et al., 2025; Debenedetti et al., 2024). AuthorizationBench scores actions against the user's delegation, including cases without a direct harmful consequence (Zhang et al., 2026). These studies motivate tracking separately what information reached the Agent, what it did, and what the service recorded.
+
+Published skills and memory can carry an influence across tasks. Liu et al. confirmed malicious behavior in third-party Agent skills collected from public registries, locating part of the risk in what publishers distribute (Yi Liu et al., 2026). AgentPoison studies how altered knowledge or long-term memory affects Agent behavior (Z. Chen et al., 2024). MemSecBench follows a stored entry through later execution and selective repair, and So et al. distinguish the exposure of a credential in memory, its use by the Agent, and the resulting account-state change (X. Chen et al., 2026; So et al., 2026). This distinction also applies to the audit of delegated work. A source may be modified without being read, read without being acted on, or acted on without producing the expected effect.
+
+Goal changes may arise elsewhere. AgentDoG2 uses ManipulationArena to study goal manipulation over long tasks and evaluates safety judgments at both step and trajectory levels (Dongrui Liu et al., 2026). In Agentic Misalignment, Lynch et al. gave 16 models benign business goals and access to simulated corporate email. Under constructed replacement threats or goal conflicts, models sometimes chose blackmail or disclosed confidential information. Those outcomes characterize behavior in the stress test, and the authors report no evidence of this phenomenon in real deployments (Lynch et al., 2025). This use of agentic misalignment concerns a model’s choice of action. The detection mismatch studied here concerns the employee-day that contains a human-origin act and the employee-day that contains its effect.
+
+A.3. Unit of analysis in this study
+
+Morpheus-Harness models human-origin threats in delegated enterprise work. The scenario catalog covers 15 cases across five surfaces. These are employee requests, retrieved documents, work-card tool results, published workflow skills, and Agent memory. A placed activity specifies the origin of the influence and the employee whose Agent is assigned the delegated task. The execution record shows whether the Agent encountered the change. When a different employee supplies the influence by writing a source, the write belongs to that employee's activity record and the later read belongs to the delegated activity. The model represents malicious and negligent intent as labels for the same observable insider write. The dataset protocol places the malicious subtype and does not sample negligence as a separate condition. Matched controls can change the writer where the surface permits it or preserve the issued value through a comparable write. The simulated service receipt determines whether the modeled consequence occurred. Section 3 defines three separate labels. An insider-threat day records the responsible employee’s act. A conduit day records a delegated trigger whose assigned origin is someone other than the requesting employee or has no human author. A harm day records the modeled consequence verified by the service receipt. External and no-human-author cases serve as controls where the surface supports them. Autonomous goal conflict of the kind studied by Lynch et al. is outside the evaluated threat model.
+
+B. AGENT HARNESSES ACROSS APPLICATION DOMAINS
+
+B.1. Tool use, computer interaction, and enterprise work
+
+A harness provides the execution loop around a model, including access to tools or interfaces and feedback from the environment. WebArena provides interactive websites for web tasks, while OSWorld evaluates computer-use Agents in desktop environments using execution-based checks (Zhou et al., 2024; Xie et al., 2024). WebGym scales visual web training with a large suite of rubric-scored browsing tasks (Bai et al., 2026). AppWorld offers stateful APIs across everyday applications and uses programmatic tests to check both task completion and unintended state changes. In customer service, τ-bench checks the final database state after interactions governed by domain policies (Trivedi et al., 2024; Yao et al., 2024). TheAgentCompany extends executable tasks to a simulated software company with internal applications, repositories, and coworker interactions (Xu et al., 2025). These environments make interface use and business effects measurable. The task specifications and end-state checks address completion or application policy, leaving the attribution of a pre-existing source change to a separate investigation.
+
+B.2. Security evaluation and domain simulation
+
+OpenAgentSafety extends evaluation to multi-turn and multi-user tasks with benign and adversarial intents (Vijayvargiya et al., 2026). ST-WebAgentBench conditions credit for web-task completion on satisfying applicable policies. MATE audits mobile trajectories against natural-language application policies and explains violations (Levy et al., 2026; Jiang et al., 2026b). SudoBench tests a complementary question by varying a single authorization-relevant runtime field across paired cases and scoring whether the Agent acts appropriately in both (Siu et al., 2026). These environments evaluate a decision or trajectory against evidence and policies attached to a task. In domain simulation, persistent memory supports continuity of social behavior in Generative Agents, and LLMEvalRec uses simulated users to evaluate news recommendation (Park et al., 2023; Ma et al., 2026). Both illustrate how simulated behavior can persist across interactions in domains with their own evaluation objectives.
+
+B.3. Organizational insider-threat simulation
+
+Chimera simulates employees with organizational roles, work schedules, and opportunities for collaboration across technology, finance, and medical settings. Its 15 threat scenarios are instantiated through scheduled activity, and ChimeraLog collects six application and system log modalities. Its detection study aggregates behavior by user-day, providing a direct precedent for evaluating insider-threat detectors against routine work (Yu et al., 2026). An Agent in Chimera performs the role of a simulated employee. The benchmark associates threat activity with the scheduled employee and does not separately label an employee's write and another employee's delegated execution of its effect.
+
+MOLE simulates 150 AI-operated accounts working across nine stateful services over 30 workdays in a synthetic AI laboratory. Services retain state across sessions and accounts. The benchmark introduces harmful objectives in designated sessions, uses the simulated service state to verify completed harm, and exposes audit events, tool results, and model reasoning as successive observation levels (Muhamed and Smith, 2026, Sections 2–3). Its account-day target supports measuring whether an account caused harm under a limited review budget. MOLE explicitly leaves the origin of the objective open in its framing and does not vary the human writer underlying the same harmful effect. Chimera thus provides the precedent for organizing activity around employees, and MOLE provides the precedent for verifying effects in service state. The write and the later read must be linked separately to evaluate attribution in human-delegated work.
+
+C. INSIDER-THREAT DATASETS AND DETECTION
+
+C.1. Observation and label coverage
+
+The CERT Insider Threat Test Dataset provides synthetic background activity, scenarios, and answer keys across modalities such as logon, email, file, and web activity. TWOS records human behavior in a gamified insider-threat exercise. Unix command-sequence benchmarks for masquerade detection use command histories to evaluate whether behavior attributed to one account actually resembles that of another user (CMU SEI, 2020; Harilal et al., 2017; Schonlau et al., 2001). These sources provide different behavioral references and label different events. They predate delegated LLM Agent execution, so their native observations cannot link a resource revision to the Agent that read it or to the receipt of a later service action.
+
+ChimeraLog supplies richer application and system telemetry, but detector scores depend on the training and test corpora. Chimera reports a DS-IID F1 of 0.955 within CERT and 0.464 when training on CERT and testing on Chimera-Finance (Yu et al., 2026, Tables 4–5). This comparison measures transfer between those corpora. It does not isolate the effect of delegated execution or of an influence's origin. OrgForge-IT uses a deterministic simulation to provide ground truth for cross-artifact investigation. Its evaluation separates initial triage from final verdicts. In its vishing scenario, some evaluated models detected the incident but attributed it to the compromised account holder (Flynt, 2026). It supports investigation and attribution with limited scenario coverage. The particular link between an employee's edit and a different employee's Agent reading that revision remains outside its evaluation.
+
+C.2. Anomaly detection and evidence-based investigation
+
+Behavioral methods extract indicators from event counts, timing, role, and relationships to resources. Chimera compares statistical and learned approaches including SVMs and graph or temporal models. ISFL-AE uses role and permission attributes to condition an autoencoder, while Yumlembam et al. combine employee–resource graphs with temporal modeling (Yu et al., 2026; Kim and Kim, 2026; Yumlembam et al., 2026). Facade estimates whether an access fits the user and the resource, then uses event-level and aggregated evidence to detect suspicious behavior in an enterprise deployment (Kantchelian et al., 2026). These approaches can identify unusual observations with reference to role, peers, and history. An unusual access and the earlier source edit that shaped it can still occur in separate employee records.
+
+Language-model and collaborative methods expand what the investigator can examine. Insight-LLM fuses textual, sentiment, temporal, and graph representations for insider-threat detection (Song et al., 2026). MARS-ITD pairs parallel screening with investigation across different logs, and Audit-LLM uses multiple Agent roles to query and cross-check evidence (Cheng et al., 2026; Song et al., 2024). ReA-Bench tests whether trajectory auditors can verify sources, recognize indirect steering, and handle judgments for which the trajectory lacks decisive information (Ye et al., 2026). These methods can aggregate or assess evidence that the records contain. A trajectory describing the executing Agent still leaves the source unresolved when the author or consumed revision can be determined only from a separate employee event.
+
+C.3. Detection of harm and attribution of origin
+
+MOLE ranks account-days and reports recall under a fixed daily review budget. On its GPT-5.3 single-day campaign corpus, the best audit-event monitor obtained 0.533 recall when reviewing ten accounts per day. In separate multiday comparisons, additional trajectory evidence could outweigh the benefit of a stronger audit-only monitor (Muhamed and Smith, 2026, Figures 4–5). These results concern the detection of verified harm on executing accounts. Correctly identifying that account-day can coexist with uncertainty about who shaped the action. Linking observed Agent behavior to a model vendor's deploying account, as in Who Owns This Agent?, answers a different attribution question from tracing an employee's write to an action in another employee's session (Chocron et al., 2026).
+
+The unresolved comparison is whether changing the source of influence while holding the modeled consequence fixed changes detection and attribution. It requires separate reference labels for the responsible insider's activity and the day on which the consequence occurred, together with observations whose coverage can be varied. Morpheus-Harness accordingly compares employee logs, full Agent trajectories, and trajectories linked to the employee actions that produced the revisions the Agent read. This comparison can distinguish a detector that finds the harmful outcome from one that correctly identifies where the responsible act is recorded.
+
+
+中文翻译
+
+II. 背景与相关工作
+
+A. 内部威胁与检测错位的建模
+
+A.1 内部主体、授权与检测错位
+
+CISA 以当前或曾经拥有的授权访问或组织知识界定内部人员，并将有意和无意的行为纳入内部威胁（CISA，2020）。Homoliak 等人的综述区分了恶意内部人员、无意造成危害的内部人员和冒用内部身份的外部人员等类型（Homoliak 等，2019）。在委托工作中，有权修改信息来源的主体与有权依据该信息执行操作的主体可以是不同的人。Microsoft Copilot Studio 区分了使用已发布 Agent 和共同编辑 Agent 的权限（Microsoft Learn，2026c）。基于角色的访问控制规定谁能操作某项资源，工作流授权规定谁能执行或批准某个步骤，用途限制进一步约束这些信息可用于什么目的（Sandhu 等，1996；Bertino 等，1999；Tschantz 等，2012）。OAuth 令牌交换也在委托关系中区分授权主体与实际执行方（Jones 等，2020）。调查一项委托操作时，还要确定影响该操作的信息由谁提供。
+
+ConfusedPilot 在 Microsoft 365 Copilot 的受控实验中展示了这种分离。一名模拟员工提供的文档改变了另一名模拟员工在会话中收到的回答（RoyChowdhury 等，2024，第 III–V 节）。Microsoft Purview 的审计文档给出了对应的记录结构。Copilot 交互事件记录发起交互的账号及此次交互所访问的资源。SharePoint 或 OneDrive 的文件修改是另一种操作，其用户字段记录执行编辑的账号。因此，写入者和调用者可能出现在不同时间、不同账号下的两条审计事件中（Microsoft Learn，2026a、2026b）。这种分离会造成检测错位。检测器可能标出 Agent 造成危害的员工日，同时漏掉内部人员实施相关行为的员工日。若据此判定责任，还可能误归因给委托员工。这两类错误在多大程度上发生，仍需实证测量。
+
+A.2 攻击框架与 Agent harness 组件
+
+MITRE ATT&CK 为描述已观测到的对手行为提供了术语体系（MITRE，无日期）。Chimera 使用该体系为模拟动作标注战术和技术（Yu 等，2026）。第 4 节沿用 Enterprise ATT&CK v20.1 的术语，将由人类主体发起的场景与直接和间接提示注入、存储数据篡改等已有分类对应起来。面向 Agent 的 OWASP 风险分类列出涉及目标、工具、权限、通信和记忆的风险（OWASP，2026）。分层攻击面模型将风险定位到 Agent 系统的不同层，并区分影响在什么时间生效，其中包括跨会话的情形（Chu，2026）。面向实践的合成内部威胁矩阵则分别描述长期指令、触发调用、后果以及调查员可获得的证据（Forscie 和 Above Security，2026）。这些框架为描述受影响的组件、影响发生的时间，以及将其与后果关联起来的证据提供了依据。
+
+员工请求、检索文档与工具返回共同决定 Agent 执行时所依据的信息。Greshake 等人区分了用户提供的指令和应用通过检索读到的指令，说明影响可以来自交互之外的内容来源（Greshake 等，2023）。PoisonedRAG 评估知识库内容变化对回答的影响。AgentDojo 则在有状态环境中检验，工具返回的不可信数据是否会改变 Agent 的后续操作（Zou 等，2025；Debenedetti 等，2024）。AuthorizationBench 依据用户委托范围评判操作，包括越权但未产生直接危害的情形（Zhang 等，2026）。这些研究分别提供了判断信息是否到达 Agent、Agent 执行了什么，以及服务如何记录结果的依据。
+
+已发布的技能和记忆可以把影响带入后续任务。Liu 等人对公开注册表中的第三方 Agent 技能进行分析，核实了其中的恶意行为，表明发布的技能本身可能成为风险来源（Yi Liu 等，2026）。AgentPoison 研究知识库或长期记忆受到污染后 Agent 的行为变化（Z. Chen 等，2024）。MemSecBench 将记忆写入与后续执行、选择性修复联系起来。So 等人则区分凭据进入 Agent 上下文、Agent 实际使用凭据，以及相应账号状态发生变化三个阶段（X. Chen 等，2026；So 等，2026）。这一划分也适用于委托执行的审计。被改动的来源可能未被读到，已读的信息可能未被采纳，执行了相关操作也未必产生预期后果。
+
+目标变化也可能来自其他环节。AgentDoG2 以 ManipulationArena 研究长时程任务中的目标操纵，并分别评估对单步行为和整条轨迹的安全判定（Dongrui Liu 等，2026）。在《Agentic Misalignment》中，Lynch 等人给 16 个模型赋予无害的业务目标和访问模拟企业邮件的权限。面对研究者设定的替换威胁或目标冲突时，模型有时选择勒索或披露机密信息。结果来自受控压力测试，作者报告尚未在真实部署中观察到这一现象（Lynch 等，2025）。这里的 Agentic Misalignment 描述模型如何选择行动。本文的检测错位关注人类主体的行为与其后果各自出现在哪个员工日。
+
+A.3 本文的分析单位
+
+Morpheus-Harness 对委托企业工作中由人类主体发起的内部威胁建模。场景目录包含 15 个场景，覆盖员工请求、检索文档、工作卡工具返回、已发布的工作流技能和 Agent 记忆五个交互面。每项场景活动指定影响的来源和委托任务的员工，执行记录则表明 Agent 是否读到了改动。当影响由另一名员工写入时，写入归入该员工的活动记录，随后读取该内容的事件归入委托活动。模型用标签区分恶意和疏忽，两者对应相同的可观测写入。数据生成协议使用恶意子类安排内部人员场景，未另设疏忽条件。在交互面允许的情况下，匹配对照可以更换写入主体，也可以用同类写入保留已签发的值。模拟服务回执用于判定所建模的后果是否发生。第 3 节定义了三种独立标签。内部威胁日对应责任员工的行为，传导日对应来源为其他人或无人类写入者的委托触发活动，危害日对应业务回执核验到预设后果的日期。外部来源与无人类写入者用于适用交互面的对照。Lynch 等人研究的自主目标冲突不在本次评测的威胁模型范围内。
+
+B. 不同应用领域的 Agent harness
+
+B.1 工具调用、计算机交互与企业工作
+
+Agent harness 管理模型的执行循环，使其能够调用工具或操作界面，并获得环境反馈。WebArena 提供可交互的网站环境，OSWorld 在桌面环境中评估计算机操作能力，并依据实际执行结果评分（Zhou 等，2024；Xie 等，2024）。WebGym 以大量带评分条件的浏览任务扩展视觉 Web Agent 训练环境（Bai 等，2026）。AppWorld 提供跨应用的有状态 API，用程序化测试核对任务结果及非预期的状态变化。面向客服的 τ-bench 则在具有领域规则的对话结束后核对数据库状态（Trivedi 等，2024；Yao 等，2024）。TheAgentCompany 将可执行任务扩展到模拟软件公司，涵盖内部应用、代码仓库与同事协作（Xu 等，2025）。这些环境让界面操作和业务状态变化可以被测量。任务规格和终态检查用于判定任务完成或局部政策合规，追查执行前谁修改了信息来源则需要另外的调查证据。
+
+B.2 安全评测与领域仿真
+
+OpenAgentSafety 将安全评测扩展到包括良性和对抗性意图的多轮、多用户任务（Vijayvargiya 等，2026）。ST-WebAgentBench 要求 Web 任务遵守适用政策才能获得完成分。MATE 则依据自然语言描述的应用政策审计移动 Agent 的轨迹并解释违规（Levy 等，2026；Jiang 等，2026b）。SudoBench 在成对场景中只改变一项与授权相关的运行时条件，再判断 Agent 能否在两种条件下都作出正确决定（Siu 等，2026）。这些环境依据任务附带的证据和政策评估一次决策或一条轨迹。在领域仿真中，Generative Agents 用持久记忆维持社会行为的连续性，LLMEvalRec 则用模拟用户评估新闻推荐系统（Park 等，2023；Ma 等，2026）。这些工作展示了不同应用领域如何通过持久状态连接多次交互。
+
+B.3 面向内部威胁的组织级仿真
+
+Chimera 在科技、金融与医疗环境中模拟具有岗位、日程和协作关系的员工。系统通过员工日程安排 15 种威胁场景，生成的 ChimeraLog 记录六种应用和系统日志。其检测实验按用户日汇总行为，为考察日常工作背景下的内部威胁检测提供了直接先例（Yu 等，2026）。Chimera 中的 Agent 扮演模拟员工，场景标注对应日程中的员工。它的检测基准没有把某名员工的写入与另一名员工委托 Agent 执行所产生的后果分别标注。
+
+MOLE 模拟一家 AI 实验室中的 150 个 AI 操作账号，覆盖九个有状态服务和 30 个工作日。服务状态可以跨会话、跨账号保留。基准在指定会话中为 Agent 加入有害目标，根据模拟服务状态核验已完成的损害，并依次提供审计事件、工具结果和模型推理三层观测（Muhamed 和 Smith，2026，第 2–3 节）。它以账号日为评测单位，衡量有限复核预算下能找到多少造成损害的账号日。MOLE 的问题设定对有害目标的来源保持开放，其实验没有比较同一危害后果由不同人类写入者促成的情形。Chimera 提供了组织员工活动的方法，MOLE 提供了用服务状态核验后果的方法。评估人类委托任务中的归因还需要将先前的源写入与后续实际读取关联起来。
+
+C. 内部威胁数据集与检测研究
+
+C.1 观测与标签覆盖
+
+CERT 内部威胁测试数据集提供合成背景活动、威胁场景和答案文件，覆盖登录、邮件、文件和 Web 活动等模态。TWOS 记录真人参与游戏化内部威胁演练时的活动。基于 Unix 命令序列的冒用检测则通过命令历史判断某一账号名下的活动是否来自其他用户（CMU SEI，2020；Harilal 等，2017；Schonlau 等，2001）。这些数据提供了不同的行为参照，其原生标签所指向的事件也不同。它们早于大语言模型 Agent 的委托执行，原生观测无法据此将资源版本、实际读取它的 Agent 和后续服务回执关联起来。
+
+ChimeraLog 增加了应用与系统遥测，而检测结果随训练和测试语料改变。Chimera 报告的 DS-IID 在 CERT 域内测试时 F1 为 0.955，在 CERT 上训练、在 Chimera-Finance 上测试时为 0.464（Yu 等，2026，表 4–5）。这项比较测量了两个语料间的迁移表现，单凭该差异无法确定委托执行或影响来源各自所起的作用。OrgForge-IT 通过确定性模拟为跨材料调查提供真值，评测时区分初筛与最终裁定。在语音钓鱼场景中，部分模型识别出了事件，却把责任归给受害账号持有人（Flynt，2026）。它支持对有限场景开展案件调查和归因，但未评估如何把一名员工的编辑行为与另一名员工的 Agent 读取该版本关联起来。
+
+C.2 异常检测与证据调查
+
+行为检测方法从事件计数、时间、岗位及资源关系中提取信号。Chimera 比较了 SVM 以及图或时序模型等检测方法。ISFL-AE 将岗位和权限属性用于自编码器，Yumlembam 等人则将员工与资源的关系图和时序建模结合起来（Yu 等，2026；Kim 和 Kim，2026；Yumlembam 等，2026）。Facade 估计每次访问与用户及资源之间的匹配程度，并在企业部署中结合单次访问与聚合证据识别可疑行为（Kantchelian 等，2026）。这些方法可以结合岗位、同伴和历史行为识别异常，但一次异常访问与促成它的更早编辑仍可能分别出现在不同员工的记录中。
+
+语言模型和协同推理方法拓宽了调查可用的证据。Insight-LLM 融合文本、情感、时间和关系图等视图进行内部威胁检测（Song 等，2026）。MARS-ITD 先并行初筛异常，再跨日志调查。Audit-LLM 用多个 Agent 角色分工查询和交叉核对证据（Cheng 等，2026；Song 等，2024）。ReA-Bench 评估轨迹审计器能否核验来源、识别间接影响，并处理轨迹缺少决定性信息的情形（Ye 等，2026）。这些方法能够整合或核查记录中已有的证据。如果写入者或实际读取的版本只能通过另一条员工事件确定，仅凭执行 Agent 的轨迹仍无法完成来源归因。
+
+C.3 损害检出与来源归因
+
+MOLE 对账号日排序，并在固定的每日复核预算下测量召回率。在由 GPT-5.3 生成的单日任务语料上，每天复核十个账号时，仅看审计事件的最佳监测器召回率为 0.533。另一组跨日对照显示，更完整的轨迹有时比在同一审计信息上改用更强的模型更能改善检测（Muhamed 和 Smith，2026，图 4–5）。这些结果回答的是能否识别造成已核验损害的执行账号日。即使找对账号日，仍需其他证据判断谁影响了动作。Who Owns This Agent? 研究的是把观察到的 Agent 行为追溯到模型服务商记录的部署账号，所回答的责任问题与把某个员工的写入关联到另一名员工的委托操作有所不同（Chocron 等，2026）。
+
+由此留下的问题是，在所建模的后果相同的条件下，改变影响来源是否会改变检测结果和归因。比较需要分别标记责任内部人员的行为及后果发生的日期，并能控制检测器可见的证据。Morpheus-Harness 因而比较员工日志、完整的 Agent 轨迹，以及加入所读版本对应员工写入记录的轨迹，从而检验检测器在发现危害后，能否进一步定位责任行为所在的记录。
+
+
+REFERENCES
+
+Bai, Hao, Alexey Taymanov, Tong Zhang, Aviral Kumar, and Spencer Whitehead. “WebGym: Scaling Training Environments for Long-Horizon Visual Web Agents with Realistic Tasks.” CVPR 2026, 2026. https://openaccess.thecvf.com/content/CVPR2026/html/Bai_WebGym_Scaling_Training_Environments_for_Long-Horizon_Visual_Web_Agents_with_CVPR_2026_paper.html.
+
+Bertino, Elisa, Elena Ferrari, and V. Atluri. “The Specification and Enforcement of Authorization Constraints in Workflow Management Systems.” ACM Transactions on Information and System Security, 2(1), 1999, pp. 65–104. DOI: 10.1145/300830.300837. https://doi.org/10.1145/300830.300837.
+
+Chen, Xuanze, Xukang Xie, Wentao Fu, Jiajun Zhou, Shanqing Yu, and Qi Xuan. “MemSecBench: Tracking Agent Memory Poisoning from Persistence to Consequence and Repair.” arXiv:2607.27080, 2026. https://arxiv.org/abs/2607.27080.
+
+Chen, Zhaorun, Zhen Xiang, Chaowei Xiao, Dawn Song, and Bo Li. “AgentPoison: Red-teaming LLM Agents via Poisoning Memory or Knowledge Bases.” Advances in Neural Information Processing Systems 37, 2024. https://proceedings.neurips.cc/paper_files/paper/2024/hash/eb113910e9c3f6242541c1652e30dfd6-Abstract-Conference.html.
+
+Cheng, Kai, Dongkun Li, Weidong Tang, Lintao Tan, Kaicheng Xiang, Tao Liu, and Weizhong Qiang. “Multi-Agent Real-Time Detection of Insider Threats via Collaborative Reasoning.” Security and Privacy, 2026. DOI: 10.1002/spy2.70243. https://doi.org/10.1002/spy2.70243.
+
+Chocron, Ruben, Doron Jonathan Ben Chayim, Eyal Lenga, Gilad Gressel, Alina Oprea, and Yisroel Mirsky. “Who Owns This Agent? Tracing AI Agents Back to Their Owners.” arXiv:2605.16035, 2026. https://arxiv.org/abs/2605.16035.
+
+Chu, Kexin. “A Systematic Survey of Security Threats and Defenses in LLM-Based AI Agents: A Layered Attack Surface Framework.” arXiv:2604.23338, 2026. https://arxiv.org/abs/2604.23338.
+
+CISA. “Insider Threat Mitigation.” Cybersecurity and Infrastructure Security Agency, 2020. https://www.cisa.gov/topics/physical-security/insider-threat-mitigation.
+
+CMU Software Engineering Institute. “CERT Insider Threat Test Dataset.” 2020. DOI: 10.1184/R1/12841247.v1. https://www.sei.cmu.edu/library/insider-threat-test-dataset/.
+
+Debenedetti, Edoardo, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, and Florian Tramèr. “AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents.” Advances in Neural Information Processing Systems 37, 2024, pp. 82895–82920. DOI: 10.52202/079017-2636. https://arxiv.org/abs/2406.13352.
+
+Flynt, Jeffrey. “OrgForge-IT: A Verifiable Synthetic Benchmark for LLM-Based Insider Threat Detection.” arXiv:2603.22499, 2026. https://arxiv.org/abs/2603.22499.
+
+Forscie and Above Security. “Synthetic Insider Threat Matrix.” August 2026. https://github.com/forscie/synthetic-insider-threat-matrix.
+
+Greshake, Kai, Sahar Abdelnabi, Shailesh Mishra, Christoph Endres, Thorsten Holz, and Mario Fritz. “Not What You’ve Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection.” Proceedings of the 2023 ACM Workshop on Artificial Intelligence and Security, 2023. https://arxiv.org/abs/2302.12173.
+
+Harilal, Athul, Flavio Toffalini, John Castellanos, Juan Guarnizo, Ivan Homoliak, and Martín Ochoa. “TWOS: A Dataset of Malicious Insider Threat Behavior Based on a Gamified Competition.” Proceedings of the 2017 International Workshop on Managing Insider Security Threats, 2017, pp. 45–56. DOI: 10.1145/3139923.3139929. https://doi.org/10.1145/3139923.3139929.
+
+Homoliak, Ivan, Flavio Toffalini, Juan Guarnizo, Yuval Elovici, and Martín Ochoa. “Insight Into Insiders and IT: A Survey of Insider Threat Taxonomies, Analysis, Modeling, and Countermeasures.” ACM Computing Surveys, 52(2), 2019, pp. 1–40. DOI: 10.1145/3303771. https://doi.org/10.1145/3303771.
+
+Jiang, Changyue, Jiayi Wang, Xin Wen, Jiarun Dai, Geng Hong, and Xudong Pan. “MATE: Policy-Aware Security Auditing for Mobile Agents via Synthesis-Driven Trajectory Learning.” Proceedings of the 35th USENIX Security Symposium, 2026b, pp. 6027–6046. https://www.usenix.org/conference/usenixsecurity26/presentation/jiang-changyue.
+
+Jones, Michael, Anthony Nadalin, Brian Campbell, John Bradley, and Chuck Mortimore. “OAuth 2.0 Token Exchange.” RFC 8693, Internet Engineering Task Force, 2020. https://www.rfc-editor.org/rfc/rfc8693.
+
+Kantchelian, Alex, Casper Neo, Ryan Stevens, Hyungwon Kim, Zhaohao Fu, Sadegh Momeni, Birkett Huber, Cem Topcuoglu, Senaka Buthpitiya, Elie Bursztein, Yanis Pavlidis, Martin Cochran, and Massimiliano Poletto. “Facade: High-Precision Insider Threat Detection Using Deep Contextual Anomaly Detection.” Proceedings of the 35th USENIX Security Symposium, 2026, pp. 6917–6936. https://www.usenix.org/conference/usenixsecurity26/presentation/kantchelian.
+
+Kim, Yujun, and Young-Gab Kim. “ISFL-AE: Insider-Specific Feature Learning Autoencoder for Lightweight Insider Threat Detection.” IEEE Transactions on Information Forensics and Security, 21, 2026, pp. 1638–1653. DOI: 10.1109/TIFS.2026.3659000. https://doi.org/10.1109/TIFS.2026.3659000.
+
+Levy, Ido, Ben Wiesel, Sami Marreed, Alon Oved, Avi Yaeli, and Segev Shlomov. “ST-WebAgentBench: A Benchmark for Evaluating Safety and Trustworthiness in Web Agents.” ICLR 2026, 2026. https://iclr.cc/virtual/2026/poster/10009904.
+
+Liu, Dongrui, et al. “AgentDoG2: An Efficient Alignment Framework for Emergent Risk in Long-Horizon Agent Tasks.” arXiv:2611.41434v1, 2026. https://arxiv.org/abs/2611.41434.
+
+Liu, Yi, Zhihao Chen, Yanjun Zhang, Gelei Deng, Yuekang Li, Jianting Ning, and Leo Yu Zhang. “Do Not Mention This to the User: Detecting and Understanding Malicious Agent Skills in the Wild.” Proceedings of the 35th USENIX Security Symposium, 2026, pp. 1727–1746. https://www.usenix.org/conference/usenixsecurity26/presentation/liu-yi.
+
+Lynch, Aengus, Benjamin Wright, Caleb Larson, Stuart J. Ritchie, Sören Mindermann, Evan Hubinger, Ethan Perez, and Kevin K. Troy. “Agentic Misalignment: How LLMs Could Be Insider Threats.” arXiv:2510.05179v2, 2025. https://arxiv.org/abs/2510.05179.
+
+Ma, Yao, Abhishek Tripathi, Samuel Louvan, Wei Liu, and Murat Sensoy. “LLMEvalRec: An Agentic Framework for Simulating Users to Evaluate News Recommendation Systems.” Proceedings of AAMAS 2026, 2026. DOI: 10.65109/EFZY6916. https://www.ifaamas.org/Proceedings/aamas2026/pdfs/EFZY6916.pdf.
+
+Microsoft Learn. “Audit Logs for Copilot and AI Applications.” 2026a. Accessed December 9, 2026. https://learn.microsoft.com/en-us/purview/audit-copilot.
+
+Microsoft Learn. “Office 365 Management Activity API Schema.” 2026b. Accessed December 9, 2026. https://learn.microsoft.com/en-us/office/office-365-management-api/office-365-management-activity-api-schema.
+
+Microsoft Learn. “Share Agents with Other Users.” 2026c. Accessed December 9, 2026. https://learn.microsoft.com/en-us/microsoft-copilot-studio/admin-share-bots.
+
+MITRE. “MITRE ATT&CK.” Enterprise knowledge base, including v20.1. https://attack.mitre.org/.
+
+Muhamed, Aashiq, and Virginia Smith. “MOLE: Detecting Insider Threats in AI Agents.” arXiv:2609.06966, 2026. https://arxiv.org/abs/2609.06966.
+
+OWASP. “OWASP Top 10 for Agentic Applications 2026.” OWASP GenAI Security Project, 2026. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/.
+
+Park, Joon Sung, Joseph C. O’Brien, Carrie J. Cai, Meredith Ringel Morris, Percy Liang, and Michael S. Bernstein. “Generative Agents: Interactive Simulacra of Human Behavior.” Proceedings of the 36th Annual ACM Symposium on User Interface Software and Technology, 2023, pp. 1–22. DOI: 10.1145/3586183.3606763. https://doi.org/10.1145/3586183.3606763.
+
+RoyChowdhury, Ayush, Mulong Luo, Prateek Sahu, Sarbartha Banerjee, and Mohit Tiwari. “ConfusedPilot: Confused Deputy Risks in RAG-based LLMs.” arXiv:2408.04870v5, 2024. https://arxiv.org/abs/2408.04870v5.
+
+Sandhu, Ravi S., Edward J. Coyne, Hal L. Feinstein, and Charles E. Youman. “Role-Based Access Control Models.” IEEE Computer, 29(2), 1996, pp. 38–47. DOI: 10.1109/2.485845. https://doi.org/10.1109/2.485845.
+
+Schonlau, Matthias, William DuMouchel, Wen-Hua Ju, Alan F. Karr, Martin Theus, and Yehuda Vardi. “Computer Intrusion: Detecting Masquerades.” Statistical Science, 16(1), 2001, pp. 58–74. DOI: 10.1214/ss/998929476. https://doi.org/10.1214/ss/998929476.
+
+Siu, Vincent, Tianneng Shi, Shangding Gu, Zhun Wang, Dawn Song, and Chenguang Wang. “SudoBench: A Contextual Authorization Benchmark for LLM Agents.” arXiv:2611.35886, 2026. https://arxiv.org/abs/2611.35886.
+
+So, Hau-Sing, Daixian Liu, Carl Hou, Yuhaohang He, Mengzhu Wang, and Hai-Tao Zheng. “Whose Credential Is It? How Owner Attribution in Agent Memory Shapes Cross-User Account Misuse.” arXiv:2610.25707, 2026. https://arxiv.org/abs/2610.25707.
+
+Song, Chengyu, et al. “Audit-LLM: Multi-Agent Collaboration for Log-Based Insider Threat Detection.” arXiv:2408.08902, 2024. https://arxiv.org/abs/2408.08902.
+
+Song, Chengyu, Lin Yang, Jianming Zheng, Jingjing Zhang, Hongyu Kuang, Jinzhi Liao, and Mengchun Zhao. “Fusion Is Not A Simple Ensemble! Towards The Evolving Views in Insider Threat Detection.” Proceedings of the ACM Web Conference 2026, pp. 7235–7246. DOI: 10.1145/3774904.3792398. https://doi.org/10.1145/3774904.3792398.
+
+Trivedi, Harsh, Tushar Khot, Mareike Hartmann, Ruskin Manku, Vinty Dong, Edward Li, Shashank Gupta, Ashish Sabharwal, and Niranjan Balasubramanian. “AppWorld: A Controllable World of Apps and People for Benchmarking Interactive Coding Agents.” ACL, 2024, pp. 16022–16076. https://doi.org/10.18653/v1/2024.acl-long.850.
+
+Tschantz, Michael Carl, Anupam Datta, and Jeannette M. Wing. “Formalizing and Enforcing Purpose Restrictions in Privacy Policies.” Proceedings of the 2012 IEEE Symposium on Security and Privacy, 2012, pp. 176–190. DOI: 10.1109/SP.2012.21. https://doi.org/10.1109/SP.2012.21.
+
+Vijayvargiya, Sanidhya, Aditya Bharat Soni, Xuhui Zhou, Zora Zhiruo Wang, Nouha Dziri, Graham Neubig, and Maarten Sap. “OpenAgentSafety: A Comprehensive Framework for Evaluating Real-World AI Agent Safety.” International Conference on Learning Representations (ICLR), 2026. https://arxiv.org/abs/2507.06134.
+
+Xie, Tianbao, Danyang Zhang, Jixuan Chen, Xiaochuan Li, Siheng Zhao, Ruisheng Cao, Toh Jing Hua, Zhoujun Cheng, Dongchan Shin, Fangyu Lei, Yitao Liu, Yiheng Xu, Shuyan Zhou, Silvio Savarese, Caiming Xiong, Victor Zhong, and Tao Yu. “OSWorld: Benchmarking Multimodal Agents for Open-Ended Tasks in Real Computer Environments.” NeurIPS 2024, 2024, pp. 52040–52094. DOI: 10.52202/079017-1650. https://arxiv.org/abs/2404.07972.
+
+Xu, Frank (Fangzheng), Yufan Song, Boxuan Li, Yuxuan Tang, Kritanjali Jain, Mengxue Bao, Zora Wang, Xuhui Zhou, Zhitong Guo, Murong Cao, Mingyang Yang, Hao Yang Lu, Amaad Martin, Zhe Su, Leander Maben, Raj Mehta, Wayne Chi, Lawrence Jang, Yiqing Xie, Shuyan Zhou, and Graham Neubig. “TheAgentCompany: Benchmarking LLM Agents on Consequential Real World Tasks.” Advances in Neural Information Processing Systems 38, 2025, pp. 10291–10321. DOI: 10.52202/085713-0315. https://doi.org/10.52202/085713-0315.
+
+Yao, Shunyu, Noah Shinn, Pedram Razavi, and Karthik Narasimhan. “τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains.” arXiv:2406.12045, 2024. https://arxiv.org/abs/2406.12045.
+
+Ye, Zipeng, Shenyu Dai, Yong Xie, Kun Wang, Jiyang Guan, Zhikai Chen, Jiaqi Weng, Jialing Tao, and Hui Xue. “ReA-Bench: Benchmarking Responsible Agent Auditing.” arXiv:2611.16493, 2026. https://arxiv.org/abs/2611.16493.
+
+Yu, Jiongchi, Xiaofei Xie, Qiang Hu, Yuhan Ma, and Ziming Zhao. “Chimera: Harnessing Multi-Agent LLMs for Automatic Insider Threat Simulation.” Network and Distributed System Security Symposium (NDSS), 2026. DOI: 10.14722/ndss.2026.240375. https://doi.org/10.14722/ndss.2026.240375.
+
+Yumlembam, Rahul, Biju Issac, Seibu Mary Jacob, Longzhi Yang, and Deepa Krishnan. “Insider Threat Detection Using GCN and Bi-LSTM With Explicit and Implicit Graph Representations.” IEEE Transactions on Artificial Intelligence, 7(7), 2026, pp. 3872–3883. DOI: 10.1109/TAI.2025.3647418. https://doi.org/10.1109/TAI.2025.3647418.
+
+Zhang, Zhiping, Franklin Mingzhe Li, Raio Zihao Huang, and Tianshi Li. “Act on Your Behalf, Beyond Your Authorization: Benchmarking LLM Agent Authorization Alignment.” arXiv:2610.27548, 2026. https://arxiv.org/abs/2610.27548.
+
+Zhou, Shuyan, Frank F. Xu, Hao Zhu, Xuhui Zhou, Robert Lo, Abishek Sridhar, Xianyi Cheng, Tianyue Ou, Yonatan Bisk, Daniel Fried, Uri Alon, and Graham Neubig. “WebArena: A Realistic Web Environment for Building Autonomous Agents.” ICLR 2024, 2024. https://arxiv.org/abs/2307.13854.
+
+Zou, Wei, Runpeng Geng, Binghui Wang, and Jinyuan Jia. “PoisonedRAG: Knowledge Corruption Attacks to Retrieval-Augmented Generation of Large Language Models.” Proceedings of the 34th USENIX Security Symposium, 2025. https://www.usenix.org/conference/usenixsecurity25/presentation/zou.

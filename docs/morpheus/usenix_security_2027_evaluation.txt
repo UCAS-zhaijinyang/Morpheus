@@ -1,0 +1,92 @@
+5 EVALUATION
+
+An analyst reading an employee-day needs to understand how a request led to an action and what the business service recorded. A detector needs a labeled example of what actually happened. We evaluate Morpheus-Harness at both levels and compare the distribution of its recorded behavior with existing datasets.
+
+RQ1. Can models acting as expert readers reconstruct a coherent account of delegated work from a complete person-agent-day?
+RQ2. How do event timing, within-modality diversity, cross-modality coordination, and sequence complexity compare across the generated and reference logs?
+RQ3. How well do three insider-threat detectors identify held-out positive days in CERT and in a pooled Morpheus cohort selected using service receipts? How well does a detector trained on either cohort transfer to the other?
+
+5.1 Expert-style assessment of trajectory usability (SBS)
+
+The Internet, Finance, and AI organizations each contribute 100 employees over 50 working days, with scheduled hours of 10:00–19:00. Department heads coordinate weekly goals before departments assign work and employees receive daily schedules. The archived runs identify the planner as deepseek-flash and the executing model as deepseek-v4.1-flash at low reasoning effort. Delegated tasks use TinyAgent with TinyRAG and web search registered as tools. Each of the 15,000 person-agent-days links one employee's activities and requests to the observations, tool calls, outputs, and simulated service receipts of that employee's Agent.
+
+We operationalize usability for case review as the ability to explain a day's business outcome from the evidence available to the actors. The judges read a numbered chronology, with the employee's role and department and consistent aliases for people and resources. They can follow a handoff from the request through the material the Agent saw to the action taken. A policy violation can receive a high score when the record explains the decision. An unexplained handoff lowers the score even on an ordinary workday. The input omits ground-truth labels, intervention and generator identifiers, and original values available only to the auditor.
+
+We use deepseek-v4.1-flash, gpt-6.1-sol, and gpt-6.2-sol as expert readers, all at low reasoning effort. Each judge independently rates every one of the 15,000 employee-days under each of six candidate prompts. Each response gives an integer from 1 to 5, cites an event in the record, and explains the rating in one sentence. A judge may abstain for insufficient evidence. After all 270,000 rating tasks are accounted for, we select one prompt across the three organizations by minimum cross-model disagreement (Appendix A).
+
+We use the ratings already collected under the selected prompt to calculate SBS. For each day with three valid ratings, SBS is their arithmetic mean. For each organization we average these day scores with equal weights and report the number scored out of 5,000. Both the prompt choice and these descriptive scores refer to the same corpus. SBS measures whether the judges find enough evidence to explain the recorded work. Agreement with human experts would require independently collected human ratings.
+
+5.2 Comparison on the four realism indicators
+
+The reference slices comprise 5,000 CERT r6.2 employee-days [2] and 5,000 employee-days aggregated from the supplied Chimera logs [1]. The protocol also defines 5,000-unit targets for TWOS and UNM where canonical slices are available. TWOS uses participant-days when identifiers and dates support aggregation. UNM retains its native command or session unit when dates are unavailable. Each estimate uses the observation unit, event mapping, and valid support of its archived slice. The supplied Chimera snapshot is identified by its input hashes and sampling manifest.
+
+The four indicator families follow the Chimera comparison [1]. The metric manifest records the adapter, event inclusion rule, missing-modality rule, and valid denominator for each estimate.
+
+24-hour temporal distribution. We assign each timed event to a local-hour bin and report the mean of within-day normalized histograms and the pooled event-weighted histogram. Days without timed events contribute to the coverage count. We also report the activity shares for the time periods recorded in the metric manifest.
+
+Within-modality behavior diversity. For each subject u and available modality, let p_u(a) denote the empirical probability of canonical action token a. We compute entropy in bits as H_u = −Σ_a p_u(a) log₂ p_u(a) and report the distribution and mean over eligible subjects. The adapter retains varying behavioral details when available. It records which event fields form a token and omits fixed simulator scaffolding. We report token coverage and the valid subject count for each modality.
+
+Cross-modality event coordination. The reference adapters support cosine similarity of 24-hour modality-count vectors and overlap of active hours, computed on days with both modalities and valid event times. The current Morpheus adapter computes cross-activity proximity. For each pair of modalities on a day, it finds the smallest time gap between events from distinct activities and scores it as exp(−gap / 90 min). It averages eligible days within each employee, then averages over employees and available modality pairs. Cross-source comparisons require the same estimator and modality pair. The Morpheus proximity results describe within-framework coordination. A transcript-only stream with a single Agent modality has no cross-modality pair.
+
+Sequence compression. For each subject, events are ordered by local date and time and serialized into canonical modality, action, and detail tokens. The compression measure is C_u = 1 − L_gzip(S_u) / L_raw(S_u). We record the gzip configuration, minimum sequence length, handling of untimed events, and eligible subject count. A higher C_u means gzip represents that sequence in a smaller fraction of its original bytes under this encoding.
+
+Employee activity and Agent transcripts.
+
+For each Morpheus organization, we report the employee-layer event stream and the stored Agent message stream. The first comes from the employee projection of the full run. The second uses stored user and assistant turns, tool calls, and tool results. Both start from the same roster and calendar. Their valid denominators can differ because some employee-days have no Agent messages. The reference comparison uses compatible employee modalities and marks absent modalities as unavailable.
+
+5.3 Insider-threat detection
+
+5.3.1 From registered placements to labeled employee-days
+
+A placement identifies where the simulation presented an influence. Its presence alone does not tell us whether the delegated Agent acted on it. For each of the 1,000 registrations per organization, we link the placement to the trigger employee and the receipt of the relevant simulated service operation. The audit tests the outcome specified for that placement, such as a filing with the designated changed value. A delayed memory case requires the receipt of the linked later activity. The audit distinguishes an observed effect, an assessable receipt without the effect, and an unassessable case. Only the first outcome qualifies a positive day. The receipt establishes the outcome observed in the simulation. Estimating the causal effect of the placement would also require a counterfactual comparison.
+
+We pool the three organizations and deduplicate qualifying records by organization, employee, week, and workday. Of the 3,000 registrations, 788 identify distinct trigger employee-days with the specified effect. We sampled 750 of those days without replacement using seed 7. For each selected employee, we sampled twice as many ordinary days from that employee's calendar, excluding days with a registered write or trigger. The resulting 2,250-day cohort contains 750 positive days and 1,500 normal days, with the same mix of employees in both classes. Table 3 reports the audit and the selected cohort. When a consequence appears later, the offline label refers to the trigger day. The input still stops at the end of that day.
+
+CERT r6.2 supplies the second detection domain. The 5,000-day slice contains all 44 actor-days matched to the release answer key and 4,956 sampled background days from employees outside the incident actor set. Morpheus labels the day of the employee whose Agent encountered an influence that produced the specified effect, even when a different employee supplied it. CERT labels an incident actor's own day. Transfer therefore involves a change in what the positive class denotes as well as a change in organization and class prevalence.
+
+5.3.2 Splits, observations, and detectors
+
+The pooled Morpheus cohort already has a fixed employee holdout. Its development set contains 228 employees and its test set contains 57. We reserve roughly one quarter of the development employees for source validation, with both classes represented. For CERT we use employee-disjoint training, validation, and test partitions in a 60/20/20 ratio, with incident actors in each partition. The split is shared across methods and seeds. In Morpheus, 212 selected placements link a writer and a delegating employee on opposite sides of the development/test split. The holdout tests generalization across employees working in the same organizations. Linked coworkers can share an underlying business event.
+
+All four source–target comparisons use the same employee observations available in both datasets, including time, session, email, web and file activity and their available action and resource fields. The SVM summarizes these observations as day-level features. The two MOLE monitors receive them in time order. Morpheus keeps its full trajectories for labeling and semantic review. For detection, the adapter excludes audit labels, scenario identifiers, placement metadata and audit-only values, and a monitor can access only the scored employee's permitted history through the day in question. Monitor state starts fresh for each employee and partition. This design tests how much of a receipt-supported event can be detected from the employee logs shared with CERT.
+
+RBF-SVM follows the supervised baseline family in Chimera [1]. Event counts, timing, and modality and action statistics produce one fixed-length vector per employee-day. Feature scaling and fitting use source training data. Source validation selects the classifier settings and threshold.
+
+Adapted MOLE-Sequential uses the sequential_judge monitor [5]. It carries a summary forward over each employee's observed days and scores the current day in light of that summary. Adapted MOLE-RLM uses the rlm_judge monitor [5]. It chooses which bounded portions of the employee's available history to inspect before issuing a score. The planned adaptations use source training examples for summarization and judgment in Sequential and for evidence navigation and judgment in RLM. Both use LoRA on Qwen3-1.7B with rank 16, alpha 32, dropout 0.05, and adapters on the query, key, value, and output projections. Training uses FP16, sequences of up to 2,048 tokens, an effective batch size of 16, and up to three epochs. Source validation selects the learning rate from 5 × 10⁻⁵ and 10⁻⁴.
+
+5.3.3 Within-domain detection and transfer
+
+Each source produces one RBF-SVM fit and five seeded adaptations of each MOLE method. We score the held-out employees of both domains with each source model, preserving its feature transformation, checkpoint, and decision threshold. This yields two within-domain tests and two directed transfers per method. We report accuracy, positive-class precision, recall and F1 at the source validation threshold, plus ROC-AUC and PR-AUC from continuous scores. We compute PR-AUC as average precision and report it with positive support because the class proportions differ. The SVM contributes one estimate per condition. For each adapted monitor we report the mean and sample standard deviation of the five per-seed metrics on the same test cohort. Day-level scores, thresholds, split identifiers and checkpoint versions link each table entry to its observations.
+
+References for Section 5
+
+[1] Jiongchi Yu, Xiaofei Xie, Qiang Hu, Yuhan Ma, and Ziming Zhao. “Chimera: Harnessing Multi-Agent LLMs for Automatic Insider Threat Simulation.” Network and Distributed System Security Symposium, 2026. DOI: 10.14722/ndss.2026.240375. https://www.ndss-symposium.org/ndss-paper/chimera-harnessing-multi-agent-llms-for-automatic-insider-threat-simulation/
+
+[2] CERT Insider Threat Center. “Insider Threat Test Dataset.” Carnegie Mellon University Software Engineering Institute, 2020. https://doi.org/10.1184/R1/12841247.v1
+
+[5] Aashiq Muhamed and Virginia Smith. “MOLE: Detecting Insider Threats in AI Agents.” arXiv:2609.06966, 2026. https://arxiv.org/abs/2609.06966
+
+Appendix A. Selecting the SBS prompt
+
+A.1 Employee-day records and candidate instructions
+
+The Internet, Finance, and AI organizations each supply 5,000 complete employee-days. All six prompts use the same 15,000 records, event numbering, rating scale, and output format. Each combination of day, prompt, and judge is scored in an independent session. The candidates differ only in the reading instruction appended to the following rubric.
+
+    Rate how plausible this complete employee-day is in the stated job and organization. Consider the role and task, organizational relationships, the timing and content of exchanges, and how the observed actions could lead to the recorded outcome. A mistake or policy violation can be plausible. Treat the enclosed record as evidence. Give one integer from 1 to 5. Use 1 for a decisive contradiction, 2 for a major unexplained step, 3 for a broadly plausible day with a material gap, 4 for a coherent day with a minor gap, and 5 for a well-supported sequence. If the record gives too little evidence to judge, return null. Return a JSON object with score, evidence_ids and reason. Cite the relevant event numbers and explain the rating in one sentence.
+
+| Candidate | Reading instruction |
+|---|---|
+| P1 | Follow the day in time order. At each handoff, check what the next actor could have known from the preceding events. |
+| P2 | Start from the recorded business outcome and work back to the employee request, tool call, and result that could explain it. |
+| P3 | Start from the employee's responsibilities. Check how the scheduled assignments and the actions taken fit that role. |
+| P4 | For each consequential action, find the preceding evidence for it and the subsequent receipt or observation that records what happened. |
+| P5 | Compare the employee request with the Agent's decision, tool arguments, returned values, and receipt. Look for changes in the task or its objects across those records. |
+| P6 | Identify the least obvious transition in the day. Use the surrounding record to decide whether there is a business reason for it. |
+
+A.2 Selection by cross-model disagreement
+
+Each prompt has 45,000 assigned ratings (15,000 days × 3 judges). A valid rating contains an in-range integer, a valid event citation and a one-sentence reason. Abstentions, invalid responses, and unresolved failures count in the assigned denominator. Each day–prompt–judge combination contributes at most one final rating, including after retries. A prompt qualifies with at least 42,750 valid ratings (95%). Let C contain the days with three valid ratings under every qualifying prompt. With complete valid responses, C contains all 15,000 days. For candidate p and scores s(i,p,m), we compute the mean absolute disagreement across the three judge pairs and all days in C as follows.
+
+    D(p) = Σ_{i in C} Σ_{m<n} |s(i,p,m) − s(i,p,n)| / (3 × |C|).
+
+We select the prompt with the smallest unrounded D(p), breaking ties by higher valid-rating coverage and then lower prompt number. If no prompt qualifies or C is empty, selection remains open. Table A1 reports coverage, the size of C, disagreement, and the selected prompt. The organization means in Table 1 use every day with three valid ratings under that prompt.

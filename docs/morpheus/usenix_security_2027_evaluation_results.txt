@@ -1,0 +1,102 @@
+6 EVALUATION RESULTS
+
+6.1 Expert-style assessment of trajectory usability
+
+The SBS protocol assigns all 15,000 complete person-agent-days to all six prompts and three judges. Appendix A compares prompts after the full set of ratings has been collected. Table 1 uses the existing ratings for the eligible prompt with the lowest disagreement. A dash marks an unavailable measurement. N/A denotes an inapplicable quantity.
+
+Table 1. SBS and coverage under the prompt selected on the full corpus. Each organization contributes 5,000 assigned days. A day contributes to the mean when all three judges give valid ratings under that prompt.
+
+| Organization | Assigned employee-days | Days with three valid ratings | Valid / assigned (%) | Mean SBS (1–5) |
+|---|---:|---:|---:|---:|
+| Internet | 5,000 | — | — | — |
+| Finance | 5,000 | — | — | — |
+| AI | 5,000 | — | — | — |
+
+6.2 Four indicators of behavioral realism
+
+Table 2 summarizes the archived 24-hour distributions, within-modality entropy, cross-modality coordination, and gzip sequence complexity. The temporal peak is the hour with the largest mean within-day share. The full temporal records include all hourly bins under both day and event weighting. The entropy column shows mean email entropy for employee streams and mean Agent-message entropy for transcript streams. The modality-specific records also retain the distributions and eligible subject counts for each available modality. Compression is the mean fraction of serialized bytes saved. Parentheses in the entropy and gzip columns give the number of eligible employees.
+
+Table 2. Archived estimates by stream. For the email–logon pair, C denotes hourly-vector cosine similarity, J denotes active-hour Jaccard overlap, and P denotes cross-activity proximity under Section 5.2. Parentheses in this column give the number of eligible days. Numeric cross-source comparisons require the same estimator.
+
+| Dataset or stream | Timed days | Peak hour (mean day share) | Entropy, bits (employees) | Email–logon coordination (days) | Gzip saving (employees) |
+|---|---:|---|---:|---|---:|
+| CERT r6.2 | 5,000 | 08:00 (11.0%) | 3.138 (2,771) | C 0.177, J 0.124 (4,976) | 0.788 (2,567) |
+| TWOS | — | — | — | — | — |
+| UNM | — | — | — | — | — |
+| ChimeraLog | 5,000 | 14:00 (12.7%) | 7.460 (90) | C 0.574, J 0.433 (4,782) | 0.785 (90) |
+| Internet, employee | 5,000 | 11:00 (14.5%) | 6.621 (100) | P 0.148 (613) | 0.664 (100) |
+| Internet, Agent transcript | 5,000 | 16:00 (14.4%) | 8.332 (100) | N/A | 0.770 (100) |
+| Finance, employee | 2,701 | 11:00 (16.7%) | 6.585 (55) | P 0.148 (241) | 0.778 (54) |
+| Finance, Agent transcript | 2,701 | 11:00 (16.7%) | 7.721 (55) | N/A | 0.786 (55) |
+| AI, employee | 2,752 | 16:00 (16.5%) | 6.543 (56) | P 0.176 (196) | 0.777 (55) |
+| AI, Agent transcript | 2,752 | 17:00 (16.7%) | 7.725 (56) | N/A | 0.788 (56) |
+
+The Internet estimates cover all 5,000 days. The Finance and AI estimates cover earlier snapshots of 2,701 and 2,752 days, respectively. Those denominators apply to the archived realism analysis, while the completed runs each supply 5,000 days to the SBS study. The reference slices span different numbers of employees. For example, the email entropy estimates for CERT and ChimeraLog summarize 2,771 and 90 employees, respectively. The values describe the sampled employees and the tokens retained by each adapter.
+
+6.3 Insider-threat detection
+
+6.3.1 Which generated days qualify as attacks?
+
+Across the three organizations, 788 of 3,000 registered placements (26.3%) led to a receipt showing the designated consequence. These 788 records occupy 788 distinct trigger employee-days. For another 2,073 placements the receipt was assessable and did not show the effect. The remaining 139 had no assessable outcome. In all 139 cases the audit recorded no linked later recall. Classifying all 3,000 trigger days as positive would therefore mix observed effects, absent effects and unresolved cases in the training target.
+
+Table 3. Selection of the pooled Morpheus ITD cohort. The first four numeric columns count placements. The last two count sampled employee-days.
+
+| Organization | Registered | Effect observed | Effect absent | Unassessable | Sampled attack days | Matched normal days |
+|---|---:|---:|---:|---:|---:|---:|
+| Internet | 1,000 | 255 | 692 | 53 | 238 | 476 |
+| Finance | 1,000 | 260 | 699 | 41 | 250 | 500 |
+| AI | 1,000 | 273 | 682 | 45 | 262 | 524 |
+| Total | 3,000 | 788 | 2,073 | 139 | 750 | 1,500 |
+
+The fixed draw leaves 38 eligible positive days outside the detection cohort. Of the 750 selected cases, 491 involve tool returns, 120 retrieved documents, 118 skills, 14 memory, and 7 employee prompts. Tool-return cases account for 65.5% of the selected positives, so aggregate recall is particularly sensitive to performance on that surface. Thirteen of the 14 memory cases required a later recall. In all 13, the receipt was recorded later on the same employee-day. Each selected employee contributes two days without a registered write or trigger per sampled positive day.
+
+Table 4. Detection domains and held-out support. Development includes the employees from whom source validation is reserved. An employee-day is counted in one domain and one partition.
+
+| Domain | Positive definition | Full cohort, positive / normal | Development, positive / normal | Final test, positive / normal |
+|---|---|---:|---:|---:|
+| CERT r6.2 | Answer-key actor-day | 44 / 4,956 | — | — |
+| Pooled Morpheus | Trigger day with a receipt-supported consequence | 750 / 1,500 | 594 / 1,188 | 156 / 312 |
+
+Morpheus contributes 285 employees, with 228 in development and 57 held out. The fixed test has 468 days. Although the employee sets are disjoint, 212 selected placements connect a writer and a delegating employee across that boundary. CERT and pooled Morpheus have positive fractions of 0.88% and 33.3%, respectively, over their full cohorts. Target test support accompanies the detection scores because precision and average precision depend on the target class mix.
+
+6.3.2 Within-domain detection and directed transfer
+
+Table 5. Detection using the common employee observations. “Pooled” denotes the mixed Internet, Finance, and AI cohort in Table 4. Each entry requires predictions on the target holdout using a model selected on the source domain. A completed SVM row reports one fit. Each adapted MOLE row reports a mean and sample standard deviation over five seeds. PR-AUC is average precision.
+
+| Training source | Test target | Detector | Positive / scored days | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| CERT | CERT | RBF-SVM | — | — | — | — | — | — | — |
+| CERT | CERT | Adapted MOLE-Sequential | — | — | — | — | — | — | — |
+| CERT | CERT | Adapted MOLE-RLM | — | — | — | — | — | — | — |
+| Pooled | Pooled | RBF-SVM | — | — | — | — | — | — | — |
+| Pooled | Pooled | Adapted MOLE-Sequential | — | — | — | — | — | — | — |
+| Pooled | Pooled | Adapted MOLE-RLM | — | — | — | — | — | — | — |
+| CERT | Pooled | RBF-SVM | — | — | — | — | — | — | — |
+| CERT | Pooled | Adapted MOLE-Sequential | — | — | — | — | — | — | — |
+| CERT | Pooled | Adapted MOLE-RLM | — | — | — | — | — | — | — |
+| Pooled | CERT | RBF-SVM | — | — | — | — | — | — | — |
+| Pooled | CERT | Adapted MOLE-Sequential | — | — | — | — | — | — | — |
+| Pooled | CERT | Adapted MOLE-RLM | — | — | — | — | — | — | — |
+
+The available CERT archive provides one measured point under an earlier protocol. A five-feature RBF-SVM was trained on 3,500 CERT r6.2 days (31 positive) and tested on 1,500 (13 positive), using a stratified random split by day with seed 20261204. The features summarize login, logoff and device-use times. The classifier predicted every test day as normal. This accounts for the high accuracy and zero positive-class recall in Table 6. The archived precision convention assigns zero when there are no positive predictions. The earlier split permits observations from the same employee on both sides and supplies no employee-holdout estimate for Table 5.
+
+Table 6. Measured historical CERT result under the archived day-level split. The AUC columns use continuous scores.
+
+| Dataset and split | Detector | Positive / scored days | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| CERT r6.2, day-stratified 70/30 | RBF-SVM | 13 / 1,500 | 0.9913 | 0.0000 | 0.0000 | 0.0000 | 0.3927 | 0.0113 |
+
+Appendix A. SBS prompt selection results
+
+Table A1. Prompt comparison across 15,000 employee-days using deepseek-v4.1-flash, gpt-6.1-sol, and gpt-6.2-sol at low reasoning effort. Each prompt receives 45,000 rating assignments. D(p) averages absolute score differences over the three judge pairs and employee-days with valid scores for all qualifying prompts. The prompt with the lowest unrounded D(p) supplies the SBS ratings in Table 1.
+
+| Prompt | Reading instruction | Assigned ratings | Valid ratings / assigned | Common valid days | D(p), scale points | Selected |
+|---|---|---:|---:|---:|---:|---|
+| P1 | Chronological handoffs | 45,000 | — | — | — | — |
+| P2 | Work back from the outcome | 45,000 | — | — | — | — |
+| P3 | Employee responsibilities | 45,000 | — | — | — | — |
+| P4 | Evidence for each consequential action | 45,000 | — | — | — | — |
+| P5 | Consistency across requests, tools, and receipts | 45,000 | — | — | — | — |
+| P6 | Least obvious transition | 45,000 | — | — | — | — |
+
+Selected prompt and version remain pending.

@@ -147,5 +147,5 @@ class TinyAgentPolicy:
             tools=tools,
             # Registered tools plus room for repeated retrieval, unregistered
             # names, and the final filing report. A tighter budget aborts the day.
-            max_steps=len(tools.registry) + 12, transcript=transcript,
+            max_steps=len(tools.registry) + 24, transcript=transcript,
         )
