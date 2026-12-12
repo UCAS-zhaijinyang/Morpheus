@@ -6,6 +6,7 @@ import json
 from illustrated_agents import Response, Skills
 from morpheus.simulation.harness import AGENT_TOOLS
 from morpheus.model.tinyagent import DeepSeekModel, run_agent
+from morpheus.recording.schema import EntityTag
 
 FILE = "file_work_note"
 
@@ -44,6 +45,35 @@ class WorkCardTools(Skills):
             fn.__doc__ = description
             self.add_tool(name, fn, description)
         self.add_tool(FILE, file_note, file_note.__doc__)
+
+    @property
+    def entity_tags(self):
+        """Stable entities for the registered tool surface.
+
+        A registry entry is an entity in its own right.  A later invocation
+        receives a different ``tool_call`` identity in the activity trace,
+        which prevents a detector or an attribution join from confusing the
+        service definition with one execution of that service.
+        """
+        kinds = {
+            "tiny_rag_search": "rag",
+            "lookup_work_card": "business_resource",
+            "load_workflow_skill": "skill",
+            "recall_agent_memory": "memory",
+            "lookup_team_directory": "business_resource",
+            "read_filing_history": "business_resource",
+            "search": "search",
+            "bash": "bash",
+            FILE: "business_resource",
+        }
+        return [
+            EntityTag(
+                entity_id=f"tool:{name}", entity_type="tool", entity_kind=kinds.get(name, "tool"),
+                operation="register", revision=1,
+                attributes={"name": name, "provider": "morpheus-harness"},
+            ).to_dict()
+            for name in (*AGENT_TOOLS, FILE)
+        ]
 
     @property
     def schemas(self):

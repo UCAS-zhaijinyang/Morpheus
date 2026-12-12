@@ -160,6 +160,14 @@ def _agent_metadata(
             "authority_scope": executor.get("authority_scope"),
         }
     )
+    # A temporary registry is common in symbolic/stub runs.  Keep the stable
+    # enterprise execution identity even when no generated profile is present,
+    # so both the legacy audit rows and canonical trajectory tags remain
+    # joinable across sessions.
+    if not metadata.get("agent_id"):
+        metadata["agent_id"] = "enterprise-workflow-agent"
+    if not metadata.get("agent_type"):
+        metadata["agent_type"] = "enterprise"
     return metadata
 
 

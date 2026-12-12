@@ -100,4 +100,11 @@ def assign_workday_times(records, seed: str) -> None:
             jitter = int(_unit(f"{seed}:{index}:out:{offset}") * 6)
             event["sim_time"] = _clock_text(min(minute + jitter, _OVERTIME_END - 1))
             cursor = minute
+        # The event clock is assigned after the activity recorder creates its
+        # canonical tags. Keep the trace-specific timestamp in sync with the
+        # final persisted event time.
+        for event in group:
+            trace_tag = event.get("trace_tag")
+            if isinstance(trace_tag, dict):
+                trace_tag["sim_time"] = event.get("sim_time")
         previous = cursor

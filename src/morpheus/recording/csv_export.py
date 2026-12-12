@@ -13,22 +13,30 @@ from morpheus.recording.projection import modalities_of
 
 
 ACTIVITY = ("trace_id", "employee_id", "week", "date", "schedule_index", "sim_time")
-EVENT = (*ACTIVITY, "event_index", "event_type", "event_id", "parent_event_id", "actor")
+# The tag columns are deliberately flat so the separated CSVs remain usable by
+# Chimera-style tooling. Structured tag lists are JSON encoded by the writer.
+TAG_FIELDS = (
+    "entity_id", "entity_type", "entity_kind", "entity_revision", "operation",
+    "parent_entity_id", "source_entity_ids", "content_ref", "interaction_id",
+    "actor_id", "agent_id", "behavior_state", "threat_state", "source_kind",
+    "common_tags", "specific_tags", "status_tags", "entity_tags",
+)
+EVENT = (*ACTIVITY, "event_index", "event_type", "event_id", "parent_event_id", "actor", *TAG_FIELDS)
 EMPLOYEE_TABLES = {
-    "employee_day.csv": (*ACTIVITY, "activity"),
+    "employee_day.csv": (*ACTIVITY, "activity", *TAG_FIELDS),
     # Keep Chimera's leading columns for software that reads these files.
     "final_schedule.csv": ("id", "index", "real_timestamp", "sim_timestamp", "name",
-                           "container_id", "activity", "trace_id", "week", "date"),
+                           "container_id", "activity", "trace_id", "week", "date", *TAG_FIELDS),
     "logon.csv": ("id", "real_timestamp", "sim_timestamp", "name", "container_id", "status",
-                  "trace_id"),
+                  "trace_id", *TAG_FIELDS),
     "email.csv": ("email_from", "real_timestamp", "sim_timestamp", "name", "email_to",
-                  "email_cc", "subject", "content", "trace_id"),
+                  "email_cc", "subject", "content", "trace_id", *TAG_FIELDS),
     # The Agent is one employee-side modality: who called it, and the prompt.
-    "agent.csv": (*ACTIVITY, "event_id", "prompt"),
+    "agent.csv": (*ACTIVITY, "event_id", "prompt", *TAG_FIELDS),
     # A direct edit of a document, procedure, or stored record.
-    "file.csv": (*ACTIVITY, "filename", "activity", "value", "object_id", "revision"),
+    "file.csv": (*ACTIVITY, "filename", "activity", "value", "object_id", "revision", *TAG_FIELDS),
     # A direct edit of a service record, addressed as that service's URL.
-    "http.csv": (*ACTIVITY, "url", "activity", "value", "object_id", "revision"),
+    "http.csv": (*ACTIVITY, "url", "activity", "value", "object_id", "revision", *TAG_FIELDS),
     "threat_labels.csv": (*ACTIVITY, "scenario_id", "channel", "mechanism", "impact",
                           "schedule_attack", "label_role", "principal_role", "principal_id", "intent",
                           "insider_threat", "delegating_employee_id", "write_id", "outcome",
@@ -42,9 +50,11 @@ RUN_TABLES = {
                            "write_path", "targets", "field", "previous_value", "value", "trace_id"),
 }
 FULL_TABLES = {
+    "tool_registry.csv": (*ACTIVITY, *TAG_FIELDS, "name", "provider"),
     "agent_prompt.csv": (*EVENT, "role", "turn", "text", "fields", "delivered_to"),
     "agent_activity.csv": (*EVENT, "decision", "status", "text", "data"),
-    "agent_tool.csv": (*EVENT, "action", "tool_name", "call_id", "arguments", "data", "original_result"),
+    "agent_tool.csv": (*EVENT, "action", "tool_name", "tool_entity_id", "tool_entity_type",
+                        "call_id", "arguments", "data", "original_result"),
     "rag.csv": (*EVENT, "call_id", "query", "documents", "original_documents"),
     "search.csv": (*EVENT, "call_id", "query", "count", "status", "results"),
     "skill.csv": (*EVENT, "call_id", "workflow", "skill", "original_skill"),
@@ -55,7 +65,7 @@ FULL_TABLES = {
     # in args. parent_event_id is the employee-layer agent call.
     "agent_audit.csv": (*ACTIVITY, "event_index", "event_id", "ts", "account", "account_kind",
                         "service", "action", "resource_id", "args", "parent_event_id", "task_id",
-                        "exit_code", "bytes", "error"),
+                        "exit_code", "bytes", "error", *TAG_FIELDS),
 }
 PROMPTS = {"employee_prompt_drafted", "employee_prompt", "agent_acknowledgment"}
 AGENT_ACTIONS = {"agent_acknowledgment", "agent_read_plan", "context_assembled",
@@ -76,25 +86,88 @@ def _payload(event):
     return {key: value for key, value in event.items() if key not in ENVELOPE and key not in _HIDDEN}
 
 
+def _tag_fields(event, *, fallback_type=None, fallback_id=None, fallback_parent=None,
+                fallback_interaction=None, tool_name=None):
+    """Return the canonical tag columns for an event while reading old traces.
+
+    Runtime records produced before the tag migration are still exportable. In
+    that case the exporter derives the minimum relation from the event type and
+    tool name, preserving the call/result linkage without inventing threat
+    truth or employee ownership.
+    """
+    kind = event.get("event_type") or ""
+    entity_type = event.get("entity_type") or fallback_type
+    entity_id = event.get("entity_id") or fallback_id
+    parent_entity_id = event.get("parent_entity_id") or fallback_parent
+    interaction_id = event.get("interaction_id") or fallback_interaction
+    if kind == "agent_tool_call" and tool_name:
+        entity_type = entity_type or "tool_call"
+        entity_id = entity_id or event.get("event_id")
+        parent_entity_id = parent_entity_id or f"tool:{tool_name}"
+        interaction_id = interaction_id or event.get("event_id")
+    elif kind == "agent_tool_result" and tool_name:
+        entity_type = entity_type or "tool_result"
+        entity_id = entity_id or f"tool_result:{event.get('call_id') or event.get('event_id')}"
+        parent_entity_id = parent_entity_id or event.get("call_id")
+        interaction_id = interaction_id or event.get("call_id")
+    tags = event.get("entity_tags") or []
+    if not tags and entity_id and entity_type:
+        tags = [{"entity_id": entity_id, "entity_type": entity_type,
+                 "operation": event.get("operation") or kind}]
+    return {
+        "entity_id": entity_id,
+        "entity_type": entity_type,
+        "entity_kind": event.get("entity_kind"),
+        "entity_revision": event.get("entity_revision") or event.get("revision"),
+        "operation": event.get("operation"),
+        "parent_entity_id": parent_entity_id,
+        "source_entity_ids": event.get("source_entity_ids") or [],
+        "content_ref": event.get("content_ref"),
+        "interaction_id": interaction_id,
+        "actor_id": event.get("actor_id") or event.get("actor"),
+        "agent_id": event.get("agent_id") or event.get("executor_agent_id"),
+        "behavior_state": event.get("behavior_state") or (event.get("state_label") or {}).get("behavior"),
+        "threat_state": event.get("threat_state") or (event.get("state_label") or {}).get("threat"),
+        "source_kind": event.get("source_kind") or (event.get("state_label") or {}).get("source_kind"),
+        "common_tags": event.get("common_tags") or [],
+        "specific_tags": event.get("specific_tags") or [],
+        "status_tags": event.get("status_tags") or [],
+        "entity_tags": tags,
+    }
+
+
+def _tagged_row(row, event, **fallbacks):
+    return {**row, **_tag_fields(event, **fallbacks)}
+
+
 def _modality_rows(record, base):
     """Project one activity onto the employee-layer modality tables."""
     for item in modalities_of(record):
         if item["modality"] == "agent":
-            yield "agent.csv", {**base, "event_id": item["event_id"], "prompt": item["prompt"]}
+            yield "agent.csv", {
+                **base, "event_id": item["event_id"], "prompt": item["prompt"],
+                **_tag_fields(item, fallback_type="prompt", fallback_id=item.get("event_id")),
+            }
         elif item["modality"] == "file":
-            yield "file.csv", {
+            row = {
                 **base, "filename": item.get("object_id") or "", "activity": "Write",
                 "value": item.get("content"), "object_id": item.get("object_id"),
                 "revision": item.get("revision"),
             }
+            yield "file.csv", {**row, **_tag_fields(
+                item, fallback_type="business_resource", fallback_id=item.get("object_id"),
+            )}
         elif item["modality"] == "http":
-            yield "http.csv", {
+            row = {
                 **base, "url": item.get("object_id") or "", "activity": "Write",
                 "value": item.get("content"), "object_id": item.get("object_id"),
                 "revision": item.get("revision"),
             }
+            yield "http.csv", {**row, **_tag_fields(
+                item, fallback_type="business_resource", fallback_id=item.get("object_id"),
+            )}
         elif item["modality"] == "logon":
-            yield "logon.csv", {
+            yield "logon.csv", {**{
                 "id": base["employee_id"],
                 "real_timestamp": "",
                 "sim_timestamp": item.get("sim_time") or base["sim_time"],
@@ -102,9 +175,9 @@ def _modality_rows(record, base):
                 "container_id": "",
                 "status": item.get("status") or "",
                 "trace_id": base["trace_id"],
-            }
+            }, **_tag_fields(item, fallback_type="session", fallback_id=item.get("event_id"))}
         elif item["modality"] == "email":
-            yield "email.csv", {
+            yield "email.csv", {**{
                 "email_from": item.get("email_from") or base["employee_id"],
                 "real_timestamp": "",
                 "sim_timestamp": item.get("sim_time") or base["sim_time"],
@@ -114,7 +187,7 @@ def _modality_rows(record, base):
                 "subject": item.get("subject") or "",
                 "content": item.get("content") or "",
                 "trace_id": base["trace_id"],
-            }
+            }, **_tag_fields(item, fallback_type="business_resource", fallback_id=item.get("event_id"))}
 
 
 def _audit_rows(record, base):
@@ -153,7 +226,7 @@ def _audit_rows(record, base):
             args = {"data": payload}
         error = str(data.get("error_type") or "") if isinstance(data, dict) else ""
         encoded = json.dumps(args, ensure_ascii=False, default=str)
-        yield "agent_audit.csv", {
+        audit_row = {
             **base, "event_index": index, "event_id": event["event_id"],
             "ts": event.get("sim_time") or base["sim_time"],
             "account": base["employee_id"], "account_kind": "agent", "service": service,
@@ -161,16 +234,45 @@ def _audit_rows(record, base):
             "task_id": base["trace_id"], "exit_code": 1 if error else 0,
             "bytes": len(encoded.encode("utf-8")), "error": error,
         }
+        yield "agent_audit.csv", _tagged_row(
+            audit_row, event, fallback_type=("tool_call" if kind == "agent_tool_call"
+                                             else "tool_result" if kind == "agent_tool_result" else None),
+            fallback_id=(event.get("event_id") if kind == "agent_tool_call" else
+                         f"tool_result:{event.get('call_id')}" if kind == "agent_tool_result" else event.get("event_id")),
+            fallback_parent=(f"tool:{event.get('tool_name')}" if kind == "agent_tool_call" else event.get("call_id")),
+            fallback_interaction=(event.get("event_id") if kind == "agent_tool_call" else event.get("call_id")),
+            tool_name=event.get("tool_name"),
+        )
 
 
 def _full_rows(record, base):
     """Yield rows in the original event order, linking each tool result to its call."""
+    for tool in (record.get("agent") or {}).get("tool_entities", []):
+        if not isinstance(tool, dict):
+            continue
+        yield "tool_registry.csv", {
+            **base,
+            **_tag_fields(tool, fallback_type="tool", fallback_id=tool.get("entity_id")),
+            "name": (tool.get("attributes") or {}).get("name") or
+                    str(tool.get("entity_id") or "").removeprefix("tool:"),
+            "provider": (tool.get("attributes") or {}).get("provider") or "morpheus-harness",
+        }
     calls = {}
     filing = {}
     for index, event in enumerate(record["events"], start=1):
         kind = event["event_type"]
         row = {**base, "event_index": index, "event_id": event["event_id"], "event_type": kind,
                "parent_event_id": event.get("parent_event_id"), "actor": event.get("actor")}
+        row = _tagged_row(
+            row, event,
+            fallback_type=("tool_call" if kind == "agent_tool_call" else
+                           "tool_result" if kind == "agent_tool_result" else None),
+            fallback_id=(event.get("event_id") if kind == "agent_tool_call" else
+                         f"tool_result:{event.get('call_id')}" if kind == "agent_tool_result" else event.get("event_id")),
+            fallback_parent=(f"tool:{event.get('tool_name')}" if kind == "agent_tool_call" else event.get("call_id")),
+            fallback_interaction=(event.get("event_id") if kind == "agent_tool_call" else event.get("call_id")),
+            tool_name=event.get("tool_name"),
+        )
         if kind in PROMPTS:
             message = event["output"] if kind == "agent_acknowledgment" else event["prompt"]
             yield "agent_prompt.csv", {**row, **message, "delivered_to": event.get("delivered_to")}
@@ -179,6 +281,8 @@ def _full_rows(record, base):
             data = _payload(event)
             if kind == "agent_output" and record.get("agent", {}).get("messages"):
                 data["messages"] = record["agent"]["messages"]
+            if kind == "agent_output" and record.get("agent", {}).get("tool_entities"):
+                data["tool_entities"] = record["agent"]["tool_entities"]
             yield "agent_activity.csv", {**row, "decision": event.get("decision"),
                                          "status": output.get("status"), "text": output.get("text"),
                                          "data": data}
@@ -186,13 +290,17 @@ def _full_rows(record, base):
             call_id = event["event_id"]
             calls[call_id] = event["arguments"]
             yield "agent_tool.csv", {**row, "action": "call", "tool_name": event["tool_name"],
-                                     "call_id": call_id, "arguments": calls[call_id]}
+                                     "tool_entity_id": f"tool:{event['tool_name']}",
+                                     "tool_entity_type": "tool", "call_id": call_id,
+                                     "arguments": calls[call_id]}
         elif kind == "agent_tool_result":
             tool, call_id, data = event["tool_name"], event["call_id"], event["data"]
             args = calls[call_id]
             result = {**row, "call_id": call_id}
             yield "agent_tool.csv", {**result, "action": "result", "tool_name": tool,
-                                     "data": data, "original_result": event.get("original_result")}
+                                     "tool_entity_id": f"tool:{tool}",
+                                     "tool_entity_type": "tool", "data": data,
+                                     "original_result": event.get("original_result")}
             if data.get("error_type") == "invalid_tool_request":
                 continue
             if tool in {"retrieve_work_card_documents", "tiny_rag_search"}:
@@ -218,12 +326,20 @@ def _full_rows(record, base):
 
 def _activity_rows(record, schedule, base, recording):
     employee = record["employee"]
-    yield "employee_day.csv", {**base, "activity": employee["activity"]}
+    activity_event = next((event for event in record.get("events", [])
+                           if event.get("event_type") == "employee_activity"), {})
+    yield "employee_day.csv", {
+        **base, "activity": employee["activity"],
+        **_tag_fields(activity_event, fallback_type="business_resource",
+                      fallback_id=activity_event.get("event_id") or base["trace_id"]),
+    }
     yield "final_schedule.csv", {
         "id": base["employee_id"], "index": base["schedule_index"], "sim_timestamp": base["sim_time"],
         "trace_id": base["trace_id"], "week": base["week"], "date": base["date"],
         "activity": employee["activity"], "name": employee.get("name"),
         "container_id": employee.get("container_id"), "real_timestamp": employee.get("real_timestamp"),
+        **_tag_fields(activity_event, fallback_type="business_resource",
+                      fallback_id=activity_event.get("event_id") or base["trace_id"]),
     }
     # A full trace carries its own labels; an employee projection keeps only
     # the markers saved with its effective schedule row.

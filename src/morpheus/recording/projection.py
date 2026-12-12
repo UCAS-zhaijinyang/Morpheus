@@ -31,6 +31,9 @@ def employee_modalities(trace: Mapping[str, Any]) -> list[dict[str, Any]]:
         "status": event.get("status") or "logon",
         "content": event.get("content") or "",
         "sim_time": event.get("sim_time"),
+        "entity_id": event.get("entity_id") or event.get("event_id"),
+        "entity_type": event.get("entity_type") or "session",
+        "entity_tags": event.get("entity_tags") or [],
     } for event in events if event.get("event_type") == "session_boundary"]
     letters = [event for event in events if event.get("event_type") == "email_sent"]
     if letters:
@@ -43,6 +46,9 @@ def employee_modalities(trace: Mapping[str, Any]) -> list[dict[str, Any]]:
             "subject": event.get("subject") or "",
             "content": event.get("content") or "",
             "sim_time": event.get("sim_time"),
+            "entity_id": event.get("entity_id") or event.get("event_id"),
+            "entity_type": event.get("entity_type") or "business_resource",
+            "entity_tags": event.get("entity_tags") or [],
         } for event in letters] + _observed_rows(events)
     texts = []
     spoken_at = None
@@ -66,6 +72,15 @@ def employee_modalities(trace: Mapping[str, Any]) -> list[dict[str, Any]]:
         "event_id": f"{trace.get('trace_id')}:agent-call",
         "prompt": "\n".join(texts),
         "sim_time": spoken_at,
+        "entity_id": f"{trace.get('trace_id')}:agent-call",
+        "entity_type": "prompt",
+        "entity_kind": "employee_prompt",
+        "operation": "create",
+        "entity_tags": [{
+            "entity_id": f"{trace.get('trace_id')}:agent-call",
+            "entity_type": "prompt", "entity_kind": "employee_prompt",
+            "operation": "create",
+        }],
     }] + _observed_rows(events)
 
 
@@ -82,11 +97,15 @@ def _surface_rows(events: list) -> list[dict[str, Any]]:
             target = target or {}
             rows.append({
                 "modality": modality,
+                "event_id": event.get("event_id"),
                 "object_id": target.get("id"),
                 "revision": target.get("revision"),
                 "content": event.get("value"),
                 "field": event.get("field"),
                 "sim_time": event.get("sim_time"),
+                "entity_id": event.get("entity_id") or event.get("event_id"),
+                "entity_type": event.get("entity_type") or "business_resource",
+                "entity_tags": event.get("entity_tags") or [],
             })
     return rows
 
@@ -116,17 +135,25 @@ def _observed_rows(events: list) -> list[dict[str, Any]]:
                 if query:
                     rows.append({
                         "modality": "http",
+                        "event_id": event.get("event_id"),
                         "object_id": query,
                         "content": query,
                         "sim_time": when,
+                        "entity_id": event.get("entity_id") or event.get("event_id"),
+                        "entity_type": "search_result",
+                        "entity_tags": event.get("entity_tags") or [],
                     })
                 continue
             for item in results:
                 rows.append({
                     "modality": "http",
+                    "event_id": event.get("event_id"),
                     "object_id": item.get("url") or query,
                     "content": _page_text(item, query),
                     "sim_time": when,
+                    "entity_id": item.get("url") or item.get("id") or event.get("event_id"),
+                    "entity_type": "search_result",
+                    "entity_tags": event.get("entity_tags") or [],
                 })
         elif event.get("tool_name") == "bash":
             for item in data.get("files") or []:
@@ -136,9 +163,13 @@ def _observed_rows(events: list) -> list[dict[str, Any]]:
                 content = str(item.get("content") or "")
                 rows.append({
                     "modality": "file",
+                    "event_id": event.get("event_id"),
                     "object_id": path,
                     "content": f"{path}\n{content}".strip(),
                     "sim_time": when,
+                    "entity_id": path or event.get("event_id"),
+                    "entity_type": "bash_result",
+                    "entity_tags": event.get("entity_tags") or [],
                 })
     rows.extend(_surface_rows(events))
     return rows

@@ -139,6 +139,12 @@ def validate_run_views(
     if ("search.csv" in required and "search.csv" not in (manifest.get("csv_exports") or {})
             and not (root_path / "search.csv").exists()):
         required.remove("search.csv")
+    # Registry rows were added after the original full-run schema.  Older
+    # exports remain valid without this optional table.
+    if ("tool_registry.csv" in required
+            and "tool_registry.csv" not in (manifest.get("csv_exports") or {})
+            and not (root_path / "tool_registry.csv").exists()):
+        required.remove("tool_registry.csv")
     missing_files = [name for name in required if not (root_path / name).is_file()]
     if missing_files:
         raise FileNotFoundError(

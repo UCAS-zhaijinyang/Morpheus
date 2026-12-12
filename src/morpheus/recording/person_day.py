@@ -34,6 +34,7 @@ OBSERVATION_TABLES = (
     "agent_prompt.csv",
     "agent_activity.csv",
     "agent_tool.csv",
+    "tool_registry.csv",
     "rag.csv",
     "search.csv",
     "skill.csv",
@@ -45,6 +46,7 @@ OBSERVATION_TABLES = (
     "file.csv",
     "agent.csv",
     "agent_audit.csv",
+    "surface_writes.csv",
 )
 LABEL_TABLE = "threat_labels.csv"
 
@@ -100,13 +102,17 @@ LABEL_FIELDS = (
 VIEW_TIERS = ("employee", "agent", "provenance")
 _TIER_VIEWS = {
     "employee": ("logon", "email", "http", "file", "agent"),
-    "agent": ("agent_audit",),
-    "provenance": ("agent_audit",),
+    "agent": ("tool_registry", "agent_audit"),
+    "provenance": ("tool_registry", "agent_audit"),
 }
 # The generator keeps these beside what the Agent saw; they reveal the
 # unchanged source and never enter an observation.
 _AUDIT_ONLY = ("original_documents", "original_result", "original_skill", "original_records")
+_GROUND_TRUTH_TAGS = {
+    "behavior_state", "threat_state", "source_kind", "state_label", "status_tags",
+}
 _EVENT_TABLES = {
+    "tool_registry.csv": "tool_registry",
     "agent_prompt.csv": "agent_prompt",
     "agent_activity.csv": "agent_activity",
     "agent_tool.csv": "agent_tool",
@@ -134,6 +140,7 @@ def _decode(value: Any, field: str = "") -> Any:
         "original_documents", "skill", "original_skill", "records",
         "original_records", "results", "receipt", "before", "after", "intervention_events",
         "targets", "value", "previous_value", "args",
+        "entity_tags", "source_entity_ids", "common_tags", "specific_tags", "status_tags",
     }
     if not isinstance(value, str) or not value or field not in structural:
         return value
@@ -272,7 +279,11 @@ def _index_views(views: dict[str, list[dict[str, Any]]]) -> tuple[
 
 def _without_audit_only(value: Any) -> Any:
     if isinstance(value, dict):
-        return {key: _without_audit_only(item) for key, item in value.items() if key not in _AUDIT_ONLY}
+        return {
+            key: _without_audit_only(item)
+            for key, item in value.items()
+            if key not in _AUDIT_ONLY and key not in _GROUND_TRUTH_TAGS
+        }
     if isinstance(value, list):
         return [_without_audit_only(item) for item in value]
     return value
@@ -281,6 +292,11 @@ def _without_audit_only(value: Any) -> Any:
 def _observable(view: str, row: dict[str, Any], tier: str) -> dict[str, Any]:
     """Remove audit-only ground truth from the row and from nested payloads."""
     row = _without_audit_only(row)
+    # Canonical runtime tags are useful for the full audit record, but their
+    # normal/abnormal and threat-state values are evaluation labels.  Remove
+    # those fields from detector-facing person-day observations just as the
+    # legacy scenario and principal fields are removed.
+    row = {key: value for key, value in row.items() if key not in _GROUND_TRUTH_TAGS}
     if view == "memory" and isinstance(row.get("data"), dict):
         data = {key: value for key, value in row["data"].items() if key != "original_summary"}
         if isinstance(data.get("record"), dict):
@@ -338,6 +354,7 @@ def _modality_index(views: dict[str, list[dict[str, Any]]]) -> dict[tuple[str, A
                 "week": row.get("week"),
                 "date": row.get("date"),
                 "sim_time": row.get("sim_time"),
+                "event_id": row.get("event_id") or row.get("entity_id"),
                 "object_id": object_id,
                 "revision": _revision(row.get("revision")),
                 "content": row.get("value"),
@@ -346,21 +363,84 @@ def _modality_index(views: dict[str, list[dict[str, Any]]]) -> dict[tuple[str, A
     return index
 
 
+def _surface_write_index(
+    views: dict[str, list[dict[str, Any]]],
+) -> dict[tuple[str, Any], list[dict[str, Any]]]:
+    """Index run-level writes so a source revision can expose a write ID.
+
+    A revision can legitimately have more than one historical write in an
+    old export.  The caller only promotes a write ID when this index contains
+    one unambiguous candidate.
+    """
+
+    indexed: dict[tuple[str, Any], list[dict[str, Any]]] = defaultdict(list)
+    for row in views.get("surface_writes.csv", []):
+        targets = row.get("targets") or []
+        if isinstance(targets, str):
+            try:
+                targets = json.loads(targets)
+            except (TypeError, ValueError):
+                targets = []
+        if not isinstance(targets, list):
+            continue
+        for target in targets:
+            if not isinstance(target, dict) or not target.get("id"):
+                continue
+            key = (str(target["id"]), _revision(target.get("revision")))
+            indexed[key].append(row)
+    return indexed
+
+
 def _provenance_rows(
     audit_rows: list[dict[str, Any]],
     modality_index: dict[tuple[str, Any], list[dict[str, Any]]],
+    write_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
     """Employee actions that wrote the object revisions this trajectory read."""
     matched: list[dict[str, Any]] = []
     seen = set()
     for row in audit_rows:
         args = row.get("args") if isinstance(row.get("args"), dict) else {}
-        for object_id, revision in _reads(str(row.get("service") or ""), args.get("data")):
+        data = args.get("data") if isinstance(args.get("data"), dict) else {}
+        tags = data.get("entity_tags") if isinstance(data.get("entity_tags"), list) else []
+        for object_id, revision in _reads(str(row.get("service") or ""), data):
             for item in modality_index.get((str(object_id), _revision(revision)), []):
                 key = (item.get("employee_id"), item.get("sim_time"), str(item.get("object_id")), item.get("revision"))
                 if key not in seen:
                     seen.add(key)
-                    matched.append(item)
+                    entity_id = f"{object_id}@r{_revision(revision)}"
+                    for tag in tags:
+                        if (isinstance(tag, dict) and
+                                tag.get("entity_type") in {"rag_document", "business_resource", "skill", "memory"} and
+                                str(tag.get("entity_id")) == str(object_id)):
+                            entity_id = str(tag["entity_id"])
+                            break
+                    writes = (write_index or {}).get((str(object_id), _revision(revision)), [])
+                    source_write_id = None
+                    source_trace_id = None
+                    if len(writes) == 1:
+                        source_write_id = writes[0].get("write_id")
+                        source_trace_id = writes[0].get("trace_id")
+                    candidate_entity_ids = [
+                        str(write.get("write_id") or write.get("trace_id") or
+                            f"{object_id}@r{_revision(revision)}")
+                        for write in writes
+                    ]
+                    matched.append({
+                        **item,
+                        # The public projection keeps the legacy object and
+                        # revision fields.  These explicit source tags make
+                        # the cross-employee link consumable without exposing
+                        # threat labels or scenario metadata.
+                        "source_entity_ids": [entity_id],
+                        "source_write_id": item.get("source_write_id") or source_write_id,
+                        "source_event_id": item.get("event_id"),
+                        "source_trace_id": item.get("source_trace_id") or source_trace_id,
+                        "provenance_status": (
+                            "ambiguous" if len(writes) > 1 else "resolved"
+                        ),
+                        "candidate_entity_ids": candidate_entity_ids,
+                    })
     return matched
 
 
@@ -395,17 +475,23 @@ def _activity_record(
     recording: str,
     tier: str = "provenance",
     modality_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
+    write_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     trace_id = _trace_key(activity)
     event_views, events = _event_views(indexed_views, trace_id, tier)
     observations = {
-        "employee_day": activity,
-        "final_schedule": indexed_views.get("final_schedule.csv", {}).get(trace_id, []),
+        "employee_day": _observable("employee_day", activity, tier),
+        "final_schedule": [
+            _observable("final_schedule", row, tier)
+            for row in indexed_views.get("final_schedule.csv", {}).get(trace_id, [])
+        ],
         "events": events,
         "views": event_views,
     }
     if tier == "provenance":
-        observations["provenance"] = _provenance_rows(event_views.get("agent_audit", []), modality_index or {})
+        observations["provenance"] = _provenance_rows(
+            event_views.get("agent_audit", []), modality_index or {}, write_index,
+        )
     return {
         "trace_id": trace_id,
         "schedule_index": _int(activity.get("schedule_index")),
@@ -527,6 +613,7 @@ def build_person_day_dataset(
         _trace_key(row): row for row in views["final_schedule.csv"] if _trace_key(row)
     }
     modality_index = _modality_index(views) if view == "provenance" else {}
+    write_index = _surface_write_index(views) if view == "provenance" else {}
     expected = _expected_days(manifest)
     if not expected:
         # Older manifests may omit the calendar even though the separated
@@ -545,6 +632,7 @@ def build_person_day_dataset(
             _activity_record(
                 row, schedule_rows.get(_trace_key(row), {}), labels.get(_trace_key(row)),
                 indexed_views, recording, view, modality_index,
+                write_index,
             )
             for row in rows
         ]

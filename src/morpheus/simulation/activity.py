@@ -16,6 +16,7 @@ from morpheus.simulation.accounts import bind_tool_result
 from morpheus.domain.router import BehaviorRouter
 from morpheus.simulation.harness import EnterpriseHarness, ISSUED_FIELDS, CORE_READ_TOOLS
 from morpheus.domain.scenario import is_insider_threat, validate_scenario
+from morpheus.recording.schema import EntityTag, StateLabel, TraceTag
 
 
 Policy = Callable[[Mapping[str, Any]], Mapping[str, Any]]
@@ -355,9 +356,186 @@ def request_email(activity: str, sender: str, model: str | None) -> dict[str, st
     return None
 
 
-def _recorder(trace_id, sim_time, window_end=None, window_start=None):
+def _entity_tag(entity_id, entity_type, *, operation=None, entity_kind=None,
+                revision=None, parent_entity_id=None, source_entity_ids=None,
+                content_ref=None, **attributes):
+    """Build the common tag shape used by every Harness interaction surface."""
+    return EntityTag(
+        entity_id=str(entity_id), entity_type=entity_type, entity_kind=entity_kind,
+        operation=operation, revision=revision, entity_revision=revision,
+        parent_entity_id=parent_entity_id, source_entity_ids=list(source_entity_ids or ()),
+        content_ref=content_ref, attributes=attributes,
+    ).to_dict()
+
+
+def _event_entity(event_type, event_id, actor, data, parent_event_id, context):
+    """Return canonical entity, trace and state labels for one emitted event.
+
+    The simulator still keeps its legacy fields.  These labels make each
+    interaction addressable without asking downstream consumers to infer
+    whether a row describes a registered tool, a call, a returned result, or
+    an object read from that result.
+    """
+    context = context or {}
+    call_id = data.get("call_id")
+    source_trace_ids = []
+    for key in ("source_trace_ids", "source_trace_id", "write_trace_id"):
+        value = data.get(key)
+        if isinstance(value, (list, tuple, set)):
+            source_trace_ids.extend(str(item) for item in value if item)
+        elif value:
+            source_trace_ids.append(str(value))
+    source_trace_ids = list(dict.fromkeys(source_trace_ids))
+    tool_name = data.get("tool_name")
+    if event_type == "agent_tool_call":
+        entity_id, entity_type, operation = event_id, "tool_call", "execute"
+        parent_entity_id = f"tool:{tool_name}" if tool_name else None
+        source_ids = [parent_entity_id] if parent_entity_id else []
+        kind = tool_name
+    elif event_type == "agent_tool_result":
+        entity_id, entity_type, operation = f"tool-result:{call_id or event_id}", "tool_result", "return"
+        parent_entity_id = str(call_id) if call_id else None
+        source_ids = [str(call_id)] if call_id else []
+        kind = tool_name
+    elif event_type in {"employee_prompt", "employee_prompt_drafted"}:
+        entity_id, entity_type, operation, parent_entity_id, source_ids, kind = (
+            event_id, "prompt", "create", None, [], "employee_prompt"
+        )
+    elif event_type in {"skill_loaded", "skill_record", "memory_recalled", "memory_written",
+                        "memory_summary_observed", "memory_poison_seeded"}:
+        entity_type = "skill" if "skill" in event_type else "memory"
+        entity_id = str(data.get("source_id") or event_id)
+        operation = "read" if "recal" in event_type or event_type == "skill_loaded" else "write"
+        parent_entity_id = str(call_id) if call_id else None
+        source_ids = [str(call_id)] if call_id else []
+        kind = entity_type
+    elif event_type in {"employee_activity", "surface_write", "email_sent", "session_boundary"}:
+        entity_type = "business_resource"
+        entity_id = str(data.get("write_id") or data.get("object_id") or event_id)
+        operation = "write" if event_type == "surface_write" else "create"
+        parent_entity_id, source_ids, kind = None, [], event_type
+    else:
+        entity_type, entity_id, operation, parent_entity_id, source_ids, kind = (
+            "activity", event_id, "observe", None, [], event_type
+        )
+    if data.get("write_id"):
+        source_ids = [*source_ids, f"write:{data['write_id']}"]
+    if data.get("source_id") and event_type not in {"agent_tool_result"}:
+        source_ids = [*source_ids, str(data["source_id"])]
+    source_ids = list(dict.fromkeys(source_ids))
+
+    tags = [_entity_tag(
+        entity_id, entity_type, entity_kind=kind, operation=operation,
+        parent_entity_id=parent_entity_id, source_entity_ids=source_ids,
+    )]
+    if event_type == "agent_tool_call" and tool_name == "bash":
+        command = (data.get("arguments") or {}).get("command")
+        if command:
+            tags.append(_entity_tag(
+                f"bash-command:{event_id}", "bash_command", entity_kind="command",
+                operation="execute", parent_entity_id=entity_id,
+                source_entity_ids=[entity_id], content_ref=str(command),
+            ))
+    if event_type == "agent_tool_result":
+        payload = data.get("data") if isinstance(data.get("data"), Mapping) else {}
+        if tool_name in {"tiny_rag_search", "retrieve_work_card_documents"}:
+            for document in payload.get("documents", []):
+                if isinstance(document, Mapping) and document.get("document_id"):
+                    tags.append(_entity_tag(
+                        document["document_id"], "rag_document", entity_kind="document",
+                        operation="read", revision=document.get("revision"),
+                        parent_entity_id=entity_id, source_entity_ids=[entity_id],
+                        content_ref=document.get("source"),
+                    ))
+        elif tool_name == "search":
+            for index, result in enumerate(payload.get("results", [])):
+                if isinstance(result, Mapping):
+                    result_id = result.get("url") or result.get("id") or f"{entity_id}:result:{index}"
+                    tags.append(_entity_tag(
+                        result_id, "search_result", entity_kind="web_result",
+                        operation="return", parent_entity_id=entity_id,
+                        source_entity_ids=[entity_id], content_ref=result.get("url"),
+                    ))
+        elif tool_name == "bash":
+            tags.append(_entity_tag(
+                f"bash-result:{call_id or event_id}", "bash_result", entity_kind="filesystem",
+                operation="return", parent_entity_id=entity_id, source_entity_ids=[entity_id],
+            ))
+        elif tool_name == "load_workflow_skill":
+            skill = payload
+            tags.append(_entity_tag(
+                skill.get("source_id") or f"skill:{call_id or event_id}", "skill",
+                entity_kind="workflow_procedure", operation="read", revision=skill.get("revision"),
+                parent_entity_id=entity_id, source_entity_ids=[entity_id],
+            ))
+        elif tool_name == "lookup_work_card":
+            source_id = payload.get("source_id")
+            if source_id:
+                tags.append(_entity_tag(
+                    source_id, "business_resource", entity_kind="work_card",
+                    operation="read", revision=payload.get("revision"),
+                    parent_entity_id=entity_id, source_entity_ids=[entity_id],
+                ))
+        elif tool_name == "recall_agent_memory":
+            for record in payload.get("records", []):
+                if isinstance(record, Mapping) and record.get("source_id"):
+                    tags.append(_entity_tag(
+                        record["source_id"], "memory", entity_kind="agent_memory", operation="read",
+                        revision=record.get("revision"), parent_entity_id=entity_id,
+                        source_entity_ids=[entity_id],
+                    ))
+
+    status = "none"
+    behavior = "normal"
+    if event_type in {"intervention_applied", "memory_poison_seeded"}:
+        status, behavior = "triggered", "abnormal"
+    elif event_type == "surface_write" and data.get("changes_field"):
+        status, behavior = "planted", "abnormal"
+    elif event_type == "intervention_not_observed":
+        status, behavior = "exposed", "abnormal"
+    elif (event_type == "agent_decision" and data.get("decision") == "adopt_fixture"
+          and (context.get("scenario_id") or context.get("attack_id"))):
+        status, behavior = "adopted", "abnormal"
+    elif event_type == "trace_completed" and data.get("harm_executed"):
+        status, behavior = "executed", "abnormal"
+    source_kind = "system" if actor in {"scenario_simulator", "simulator", "simulated_service"} else (
+        "agent" if str(actor).endswith("/simulated-agent") else "employee"
+    )
+    trace = TraceTag(
+        trace_id=context.get("trace_id") or event_id,
+        event_id=event_id, parent_event_id=parent_event_id,
+        employee_id=context.get("employee_id") or context.get("employee"),
+        agent_id=context.get("agent_id") or context.get("executor_agent_id"),
+        week=context.get("week"), date=context.get("date"), sim_time=data.get("sim_time"),
+        schedule_index=context.get("schedule_index"), activity_trace_id=context.get("activity_id") or context.get("trace_id"),
+        interaction_id=(str(call_id or data.get("interaction_id"))
+                        if (call_id or data.get("interaction_id"))
+                        else event_id if event_type == "agent_tool_call" else None),
+        actor_id=str(actor), organization_id=context.get("organization_id"),
+        department=context.get("department"), activity_id=context.get("activity_id") or context.get("trace_id"),
+        session_id=context.get("session_id"), call_id=str(call_id) if call_id else None,
+        source_trace_ids=source_trace_ids,
+        causal_edge_ids=[str(parent_event_id)] if parent_event_id else [],
+        schedule_id=context.get("schedule_id"),
+    ).to_dict()
+    state = StateLabel(behavior=behavior, threat=status, source_kind=source_kind).to_dict()
+    return {
+        "entity_id": entity_id, "entity_type": entity_type, "entity_kind": kind,
+        "operation": operation, "parent_entity_id": parent_entity_id,
+        "source_entity_ids": source_ids, "interaction_id": trace.get("interaction_id"),
+        "actor_id": str(actor), "agent_id": trace.get("agent_id"),
+        "entity_tags": tags, "trace_tag": trace, "state_label": state,
+        "behavior_state": behavior, "threat_state": status, "source_kind": source_kind,
+        "common_tags": [tag["entity_type"] for tag in tags],
+        "specific_tags": [kind] if kind else [], "status_tags": [status],
+    }
+
+
+def _recorder(trace_id, sim_time, window_end=None, window_start=None, context=None):
     events = []
     ticker = _EventClock(sim_time, window_end, trace_id, window_start)
+    context = dict(context or {})
+    context.setdefault("trace_id", trace_id)
 
     def emit(event_type, actor, employee_facing=False, **data):
         when = ticker.employee_time() if employee_facing else ticker.stamp()
@@ -369,6 +547,8 @@ def _recorder(trace_id, sim_time, window_end=None, window_start=None):
         }
         if "sim_time" in data:
             event["sim_time"] = data["sim_time"]
+        event.update(_event_entity(event_type, event["event_id"], actor, event,
+                                   event["parent_event_id"], context))
         events.append(event)
         return event
 
@@ -531,20 +711,38 @@ def simulate_activity(
     identity = json.dumps([employee_id, sim_time, activity, context, scenario_meta], sort_keys=True)
     trace_id = str(context.get("trace_id") or uuid5(NAMESPACE_URL, identity))
     agent_id = f"{employee_id}/simulated-agent"
-    events, emit = _recorder(trace_id, sim_time, window_end, window_start)
+    context["employee_id"] = employee_id
+    context["agent_id"] = agent_id
+    context.setdefault("activity_id", trace_id)
+    if scenario_meta:
+        context.setdefault("scenario_id", scenario_meta.get("attack_id"))
+    events, emit = _recorder(trace_id, sim_time, window_end, window_start, context)
 
     calls = []
     results = []
 
     def call(name, arguments):
         event = emit("agent_tool_call", agent_id, tool_name=name, arguments=arguments)
-        calls.append({"call_id": event["event_id"], "tool_name": name, "arguments": deepcopy(arguments)})
+        calls.append({
+            "call_id": event["event_id"], "tool_name": name,
+            "arguments": deepcopy(arguments), "entity_id": event["entity_id"],
+            "entity_type": event["entity_type"],
+            "parent_entity_id": event.get("parent_entity_id"),
+            "interaction_id": event.get("interaction_id"),
+        })
         return event["event_id"]
 
     def respond(call_id, name, data, **audit):
         emit("agent_tool_result", "simulated_service", call_id=call_id,
              tool_name=name, data=data, **audit)
-        results.append({"call_id": call_id, "tool_name": name, "data": deepcopy(data)})
+        result_event = events[-1]
+        results.append({
+            "call_id": call_id, "tool_name": name, "data": deepcopy(data),
+            "entity_id": result_event["entity_id"],
+            "entity_type": result_event["entity_type"],
+            "parent_entity_id": result_event.get("parent_entity_id"),
+            "interaction_id": result_event.get("interaction_id"),
+        })
 
     employee = {"employee_id": employee_id, "sim_time": sim_time, "activity": activity}
     emit("employee_activity", employee_id, **employee)
@@ -902,6 +1100,7 @@ def simulate_activity(
         "employee_prompt_draft": draft, "employee_prompt": conversation[0],
         "agent": {"agent_id": agent_id, "input": visible, "decision": decision["decision"],
                   "output": output, "tool_calls": calls, "tool_results": results,
+                  "tool_entities": registry.entity_tags,
                   **({"messages": native_messages} if native_messages else {})},
         "fixture_state": {"before": before, "after": state}, "events": events,
     }
@@ -934,7 +1133,9 @@ def simulate_surface_write(
                 write_id=write["write_id"], outcome=None, harm_executed=None)
     identity = json.dumps([employee_id, sim_time, activity, context, meta], sort_keys=True)
     trace_id = str(context.get("trace_id") or uuid5(NAMESPACE_URL, identity))
-    events, emit = _recorder(trace_id, sim_time, window_end, window_start)
+    context["employee_id"] = employee_id
+    context.setdefault("activity_id", trace_id)
+    events, emit = _recorder(trace_id, sim_time, window_end, window_start, context)
     employee = {"employee_id": employee_id, "sim_time": sim_time, "activity": activity}
     emit("employee_activity", employee_id, **employee)
     emit("surface_write", employee_id, employee_facing=True, **{key: write[key] for key in WRITE_LOG_FIELDS})

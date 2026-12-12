@@ -26,7 +26,7 @@ SEED = 7
 ATTACK_DAYS = 750
 NORMAL_PER_ATTACK = 2
 TEST_FRACTION = 0.2
-OUT = WORKSPACE / "ccfa-workfiles" / "morpheus" / "itd"
+OUT = WORKSPACE / "output" / "itd" / "morpheus"
 
 
 def _completed() -> list[dict]:
