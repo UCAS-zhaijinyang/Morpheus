@@ -247,9 +247,25 @@ def _audit_rows(record, base):
 
 def _full_rows(record, base):
     """Yield rows in the original event order, linking each tool result to its call."""
-    for tool in (record.get("agent") or {}).get("tool_entities", []):
-        if not isinstance(tool, dict):
-            continue
+    tools = [tool for tool in (record.get("agent") or {}).get("tool_entities", [])
+             if isinstance(tool, dict)]
+    if not tools:
+        # Runs recorded before tool entities were stored still name every
+        # tool on the call event.  Rebuild one registry row per called tool.
+        seen = []
+        for event in record.get("events") or []:
+            if event.get("event_type") != "agent_tool_call" or not event.get("tool_name"):
+                continue
+            name = str(event["tool_name"])
+            if name in seen:
+                continue
+            seen.append(name)
+            tools.append({
+                "entity_id": f"tool:{name}", "entity_type": "tool",
+                "entity_kind": name, "operation": "register",
+                "attributes": {"name": name, "provider": "morpheus-harness"},
+            })
+    for tool in tools:
         yield "tool_registry.csv", {
             **base,
             **_tag_fields(tool, fallback_type="tool", fallback_id=tool.get("entity_id")),
