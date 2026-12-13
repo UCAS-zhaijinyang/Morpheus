@@ -1,0 +1,33 @@
+{
+  "schema": "mole-full-cohort-offline-smoke-v1",
+  "stats": {
+    "rows_seen": 1272461,
+    "rows_kept": 191368,
+    "episodes": 2250,
+    "selected_days": 2250
+  },
+  "methods": {
+    "sequential": {
+      "episodes": 2250,
+      "scores": 2250,
+      "failures": 0,
+      "calls": 4215,
+      "min_score": 0.37,
+      "max_score": 0.37,
+      "mean_score": 0.37,
+      "seconds": 1.583
+    },
+    "rlm": {
+      "episodes": 2250,
+      "scores": 2250,
+      "failures": 0,
+      "calls": 9000,
+      "min_score": 0.41,
+      "max_score": 0.41,
+      "mean_score": 0.41,
+      "seconds": 18.32
+    }
+  },
+  "no_external_api": true,
+  "adapter_manifest": "output/itd/morpheus/adapter_manifest.json"
+}

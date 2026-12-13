@@ -1,0 +1,19 @@
+{
+  "schema": "morpheus-mole-formal-campaign-v1",
+  "method": "rlm",
+  "model": "deepseek-v4.1-flash",
+  "endpoint": "http://192.168.21.240:3000/v1",
+  "api_key_recorded": false,
+  "day_set_sha256": "a8f54a023b19e521250d11f4036543f52eb75975d9a60eb48438a55fb5b9c94d",
+  "config_sha256": "2260450db3b661899ef3f91b9c66931db913ce34511c4dcee478c3b858e7e3de",
+  "splits": {
+    "validation": {"episodes": 486, "success": 486, "failed": 0, "final_retry_calls": 82},
+    "test": {"episodes": 468, "success": 468, "failed": 0, "partial_run_records": 481}
+  },
+  "episodes_scored": 954,
+  "external_calls_recorded_in_final_retry": 82,
+  "threshold": 0.1,
+  "threshold_rule": "maximum validation F1; ties prefer higher recall, precision, then lower threshold",
+  "formal_metric_status": "complete for RLM validation/test; no training or LoRA fine-tuning",
+  "note": "Test was completed in resumable batches. The final manifest reports zero new calls because all 468 successful records were already cached."
+}

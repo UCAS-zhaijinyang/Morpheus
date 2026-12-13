@@ -1,0 +1,26 @@
+{
+  "schema": "morpheus-mole-formal-run-v1",
+  "method": "sequential",
+  "model": "deepseek-v4.1-flash",
+  "endpoint": "http://192.168.21.240:3000/v1",
+  "api_key_recorded": false,
+  "day_set": "/Users/ayang/Desktop/master/IIE/Paper_two/workspace/output/itd/morpheus/day_set.jsonl",
+  "split": "test",
+  "episodes_requested": 468,
+  "episodes_skipped_cached_success": 464,
+  "episodes_newly_attempted": 4,
+  "successful_records": 468,
+  "failed_records": 0,
+  "source_stats": {
+    "rows_seen": 1272461,
+    "rows_kept": 191368,
+    "episodes": 2250,
+    "selected_days": 2250
+  },
+  "config_sha256": "0b61caec502048eb9db779b4625c65d10124167e974ad321ca082b62d74f74a2",
+  "external_calls_this_process": 21,
+  "elapsed_seconds": 27.21,
+  "cache_file": "output/itd/morpheus/mole_sequential_deepseek_v4.1_flash_test.jsonl",
+  "failure_policy": "failed records are not scores and are retried on the next invocation",
+  "no_truth_fields_to_monitor": true
+}

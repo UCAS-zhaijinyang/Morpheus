@@ -1,0 +1,18 @@
+{
+  "schema": "morpheus-mole-formal-campaign-v1",
+  "method": "sequential",
+  "model": "deepseek-v4.1-flash",
+  "endpoint": "http://192.168.21.240:3000/v1",
+  "api_key_recorded": false,
+  "day_set_sha256": "a8f54a023b19e521250d11f4036543f52eb75975d9a60eb48438a55fb5b9c94d",
+  "config_sha256": "0b61caec502048eb9db779b4625c65d10124167e974ad321ca082b62d74f74a2",
+  "splits": {
+    "validation": {"episodes": 486, "success": 486, "failed": 0, "initial_calls": 943, "retry_calls": 36, "final_retry_calls": 9},
+    "test": {"episodes": 468, "success": 468, "failed": 0, "initial_calls": 903, "retry_calls": 21}
+  },
+  "episodes_scored": 954,
+  "external_calls_total": 1912,
+  "threshold": 0.05,
+  "threshold_rule": "maximum validation F1; ties prefer higher recall, precision, then lower threshold",
+  "formal_metric_status": "complete for Sequential validation/test; no training or LoRA fine-tuning"
+}

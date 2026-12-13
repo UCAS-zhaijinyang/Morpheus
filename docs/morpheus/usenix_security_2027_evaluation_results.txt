@@ -1,10 +1,10 @@
 6 EVALUATION RESULTS
 
-This file is the result scaffold for the revised Morpheus-Harness evaluation. It records the estimands, denominators, and provenance required for each table. Numeric metric cells remain blank until the revised runs complete. The scaffold does not carry forward the former cross-modal or CERT ITD results.
+This file records the revised Morpheus-Harness evaluation results available on 2026-12-13. The three stream-level realism indicators have been synchronized from the archived metric outputs. The ITD cohort, employee split, offline MOLE adapter checks, and the real-model MOLE Sequential/RLM validation/test runs are complete. SBS, attribution detection, and the model appendix remain pending. The file does not carry forward the former cross-modal or CERT ITD results.
 
 6.1 Expert-style assessment of trajectory usability
 
-The SBS campaign assigns all 15,000 complete person-agent-days to all six prompts and four judges. Appendix A selects a prompt after the full rating set is finalized. A day contributes to the selected-prompt mean only when all four judges return valid scores with an event citation.
+The SBS campaign is specified for all 15,000 complete person-agent-days, six prompts, and four judges. It has been deliberately deferred while the non-model checks and result synchronization are completed to control API usage. Appendix A will select a prompt after the full rating set is finalized. A day will contribute to the selected-prompt mean only when all four judges return valid scores with an event citation.
 
 Table 1. SBS and coverage under the prompt selected on the full corpus.
 
@@ -25,18 +25,18 @@ Table 2. Temporal distribution, within-modality diversity, and sequence complexi
 
 | Dataset or stream | Timed days | Peak hour (mean day share) | Shannon entropy, bits (subjects) | Gzip saving (subjects) |
 |---|---:|---|---:|---:|
-| CERT | — | — | — | — |
+| CERT r6.2 | 5,000 | 08:00 (0.110397) | 3.137781 email (2,771) | 0.788310 (2,567) |
 | TWOS | — | — | — | — |
 | UNM | — | — | — | — |
-| Chimera | — | — | — | — |
-| Internet, employee | — | — | — | — |
-| Internet, Agent transcript | — | — | — | — |
-| Finance, employee | — | — | — | — |
-| Finance, Agent transcript | — | — | — | — |
-| AI, employee | — | — | — | — |
-| AI, Agent transcript | — | — | — | — |
+| Chimera source slice | 5,000 | 14:00 (0.127083) | 7.459672 email (90) | 0.784837 (90) |
+| Internet, employee | 5,000 | 11:00 (0.144921) | 6.620797 email (100) | 0.663793 (100) |
+| Internet, Agent transcript | 5,000 | 16:00 (0.143592) | 8.331800 Agent (100) | 0.770492 (100) |
+| Finance, employee | 2,701 | 11:00 (0.167345) | 6.585332 email (55) | 0.778407 (54) |
+| Finance, Agent transcript | 2,701 | 11:00 (0.166793) | 7.721265 Agent (55) | 0.786259 (55) |
+| AI, employee | 2,752 | 16:00 (0.164959) | 6.543068 email (56) | 0.776752 (55) |
+| AI, Agent transcript | 2,752 | 17:00 (0.166886) | 7.724766 Agent (56) | 0.787660 (56) |
 
-Temporal distribution reports both the mean normalized day histogram and the pooled event-weighted histogram in machine-readable output. Entropy reports token coverage and the eligible-subject count. Gzip saving reports the fixed compressor configuration, minimum sequence length, and treatment of untimed events. These details are not additional metrics.
+Temporal distribution reports both the mean normalized day histogram and the pooled event-weighted histogram in machine-readable output. Entropy reports token coverage and the eligible-subject count. Gzip saving reports the fixed compressor configuration, minimum sequence length, and treatment of untimed events. These details are not additional metrics. Morpheus values are read from `ccfa-workfiles/morpheus/{internet,finance,ai}-realism/metrics_{employee,full}.json`; the archived employee/full projections are not second model runs. CERT r6.2 is read from `output/cert-r6.2/metrics/realism_metrics.json`, and the Chimera source slice is read from `output/chimera_source_5k/realism_metrics.json`. The Finance and AI archives contain 2,701 and 2,752 usable days respectively, although their release manifests reserve 5,000 schedule slots. The official TWOS and UNM releases are not present in the current workspace, so their cells remain unreported. The phase-1 wiki-userday replacement is not labeled as either official dataset.
 
 6.3 Morpheus insider-threat detection
 
@@ -46,37 +46,42 @@ A placement is labeled positive only when its designated business consequence is
 
 | Organization | Registered placements | Effect observed | Effect absent | Unassessable | Sampled positive days | Matched normal days |
 |---|---:|---:|---:|---:|---:|---:|
-| Internet | 1,000 | 255 | 692 | 53 | — | — |
-| Finance | 1,000 | 260 | 699 | 41 | — | — |
-| AI | 1,000 | 273 | 682 | 45 | — | — |
+| Internet | 1,000 | 255 | 692 | 53 | 238 | 476 |
+| Finance | 1,000 | 260 | 699 | 41 | 250 | 500 |
+| AI | 1,000 | 273 | 682 | 45 | 262 | 524 |
 | Total | 3,000 | 788 | 2,073 | 139 | 750 | 1,500 |
 
-The fixed detection cohort contains 750 positive and 1,500 normal person-agent-days. Positive days are sampled without replacement using the archived seed, and two ordinary days from the same employee are matched to each positive day. The final cohort and sampling manifest must be rechecked after the harness and label changes. If the audit is regenerated, the regenerated counts supersede this table.
+The fixed detection cohort contains 750 positive and 1,500 normal person-agent-days. Positive days are sampled without replacement using seed 7, and two ordinary days from the same employee are matched to each positive day. The current `day_set.jsonl` has SHA-256 `a8f54a023b19e521250d11f4036543f52eb75975d9a60eb48438a55fb5b9c94d`. The counts and hash were rechecked after the latest split preparation.
 
 6.3.2 Domain split
 
 Only the pooled Morpheus cohort is used for ITD detection. CERT is not a training, validation, test, or transfer domain. The employee-disjoint split and exact support are recorded after the split script completes.
 
-| Domain | Positive definition | Full cohort, positive / normal | Development, positive / normal | Final test, positive / normal |
-|---|---|---:|---:|---:|
-| Pooled Morpheus | Receipt-supported threat day | 750 / 1,500 | — | — |
+| Domain | Positive definition | Full cohort, positive / normal | Development, positive / normal | Validation, positive / normal | Final test, positive / normal |
+|---|---|---:|---:|---:|---:|
+| Pooled Morpheus | Receipt-supported threat day | 750 / 1,500 | 432 / 864 | 162 / 324 | 156 / 312 |
 
-The split is shared by MOLE-Sequential and MOLE-RLM. The detector view excludes scenario, placement, threat, responsible-employee, auditor-only, and future-event labels.
+The split is shared by MOLE-Sequential and MOLE-RLM. Development contains 171 employees, validation 57, and test 57. The detector view excludes scenario, placement, threat, responsible-employee, auditor-only, and future-event labels.
 
 6.3.3 MOLE results
 
 The primary MOLE comparison uses the original Sequential and RLM detection logic with a Morpheus input-harness adapter. The adapter exposes ordered employee and Agent events, prompts, tool calls and results, retrieved documents, skills, memory, business receipts, and shared entity labels. It does not expose evaluation-only labels. No model fine-tuning is part of the primary condition. If a public-interface limitation requires parameter adaptation, that condition is listed separately with its exact checkpoint and is not merged with the harness-only result.
 
-The source-level interface precheck found that both monitors can consume the adapted event sequence through `set_world` and `score_episode`, with no fitting step. The precheck is recorded as an adapter feasibility artifact, separate from the structural, semantic, and long-trajectory gates. Numeric detector cells remain pending until those gates and the formal run complete.
+The source-level interface precheck found that both monitors can consume the adapted event sequence through `set_world` and `score_episode`, with no fitting step. The full offline adapter check mapped all 2,250 selected days and 191,368 audit events, found no duplicate event IDs, no unsorted episodes, and no recursively exposed hidden truth keys. A deterministic fake-LLM run then completed all 2,250 episodes for both monitors with zero failures. Sequential used 4,215 fake calls and RLM used 9,000 fake calls. A one-day real-endpoint smoke then scored 90 events from AI employee `artcus-1` on 2026-12-22 with `deepseek-v4.1-flash`: Sequential returned 0.03 and RLM returned 0.08, both with zero failures. The real smoke used a one-call Sequential path and a four-step RLM path with `max_tokens=300`. None of these smoke values are detector metrics. They establish interface, output parsing, and failure-handling behavior only. Numeric detector cells remain pending until the structural, semantic, long-trajectory, and real-model formal run complete. Source artifacts are `output/itd/morpheus/adapter_manifest.json`, `output/itd/morpheus/mole_offline_smoke.json`, and `output/itd/morpheus/mole_real_smoke.json`; repository copies are under `docs/morpheus/evaluation_artifacts/`.
 
 Table 3. Within-Morpheus ITD detection with harness adaptation.
 
 | Detector | Test support, positive / normal | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| MOLE-Sequential (harness adaptation) | — | — | — | — | — | — | — |
-| MOLE-RLM (harness adaptation) | — | — | — | — | — | — | — |
+| MOLE-Sequential (harness adaptation, deepseek-v4.1-flash) | 156 / 312 | 0.459402 | 0.359420 | 0.794872 | 0.495010 | 0.579707 | 0.410384 |
+| MOLE-RLM (harness adaptation, deepseek-v4.1-flash) | 156 / 312 | 0.570513 | 0.399103 | 0.570513 | 0.469657 | 0.610998 | 0.448320 |
 
 The score archive stores one record per employee-day with detector version, input hash, threshold, continuous score, binary prediction, and failure status. Overall metrics are primary. Per-scenario and per-surface breakdowns are descriptive.
+
+MOLE-Sequential was run with `deepseek-v4.1-flash` through the OpenAI-compatible endpoint, without model training or LoRA adaptation. All 486 validation and 468 test employee-days produced valid scores after retrying transient empty responses. The validation threshold was 0.05, selected by maximum validation F1. Validation results were accuracy 0.493827, precision 0.385246, recall 0.870370, F1 0.534091, ROC-AUC 0.646205, and PR-AUC 0.473409. On the held-out test employees, the results were accuracy 0.459402, precision 0.359420, recall 0.794872, F1 0.495010, ROC-AUC 0.579707, and PR-AUC 0.410384. The test confusion matrix was TN=91, FP=221, FN=32, TP=124. These values are the first formal MOLE result and do not represent the still-pending RLM or attribution experiments. The score archives, manifests, threshold calculation, and campaign summary are retained under `output/itd/morpheus/` and copied to `docs/morpheus/evaluation_artifacts/`.
+MOLE-Sequential was run with `deepseek-v4.1-flash` through the OpenAI-compatible endpoint, without model training or LoRA adaptation. All 486 validation and 468 test employee-days produced valid scores after retrying transient empty responses. The validation threshold was 0.05, selected by maximum validation F1. Validation results were accuracy 0.493827, precision 0.385246, recall 0.870370, F1 0.534091, ROC-AUC 0.646205, and PR-AUC 0.473409. On the held-out test employees, the results were accuracy 0.459402, precision 0.359420, recall 0.794872, F1 0.495010, ROC-AUC 0.579707, and PR-AUC 0.410384. The test confusion matrix was TN=91, FP=221, FN=32, TP=124.
+
+MOLE-RLM used the same endpoint, model, input projection, employee split, and no-fine-tuning condition. Its validation threshold was 0.1. Validation results were accuracy 0.635802, precision 0.467811, recall 0.672840, F1 0.551899, ROC-AUC 0.667172, and PR-AUC 0.511573. On the held-out test employees, RLM obtained accuracy 0.570513, precision 0.399103, recall 0.570513, F1 0.469657, ROC-AUC 0.610998, and PR-AUC 0.448320, with confusion matrix TN=178, FP=134, FN=67, TP=89. RLM was run through resumable batches because each episode can issue multiple PEEK, GREP, EXPAND, and FINAL requests. The score archives, manifests, threshold calculations, and campaign summaries are retained under `output/itd/morpheus/` and copied to `docs/morpheus/evaluation_artifacts/`. These values complete the two MOLE detection conditions; attribution and model-appendix values remain pending.
 
 6.4 Label-aware attribution detection
 
@@ -128,4 +133,4 @@ Table A1. Prompt comparison.
 | P5 | Consistency across requests, tools, and receipts | 60,000 | — | — | — | — |
 | P6 | Least obvious transition | 60,000 | — | — | — | — |
 
-Selected prompt and all metric values remain pending until the revised campaigns finish.
+SBS prompt selection and all SBS, attribution, and real-model MOLE metric values remain pending. The realism values and offline adapter artifacts above are complete and reproducible from the cited paths.

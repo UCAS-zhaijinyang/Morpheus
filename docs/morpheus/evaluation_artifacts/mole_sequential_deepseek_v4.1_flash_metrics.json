@@ -1,0 +1,54 @@
+{
+  "schema": "morpheus-mole-metrics-v1",
+  "method": "sequential",
+  "model": "deepseek-v4.1-flash",
+  "threshold_selection": "maximum validation F1; ties prefer higher recall, precision, then lower threshold",
+  "validation": {
+    "n": 486,
+    "positive": 162,
+    "normal": 324,
+    "threshold": 0.05,
+    "accuracy": 0.49382716049382713,
+    "precision": 0.38524590163934425,
+    "recall": 0.8703703703703703,
+    "f1": 0.5340909090909091,
+    "roc_auc": 0.6462048468221308,
+    "pr_auc": 0.4734085108733199,
+    "confusion_matrix": {
+      "tn": 99,
+      "fp": 225,
+      "fn": 21,
+      "tp": 141
+    },
+    "score_min": 0.02,
+    "score_max": 0.32,
+    "score_mean": 0.05796296296296297,
+    "accounts": 57
+  },
+  "test": {
+    "n": 468,
+    "positive": 156,
+    "normal": 312,
+    "threshold": 0.05,
+    "accuracy": 0.4594017094017094,
+    "precision": 0.35942028985507246,
+    "recall": 0.7948717948717948,
+    "f1": 0.49500998003992014,
+    "roc_auc": 0.5797070184089415,
+    "pr_auc": 0.4103839906672379,
+    "confusion_matrix": {
+      "tn": 91,
+      "fp": 221,
+      "fn": 32,
+      "tp": 124
+    },
+    "score_min": 0.0,
+    "score_max": 0.28,
+    "score_mean": 0.05764957264957266,
+    "accounts": 57
+  },
+  "validation_source": "output/itd/morpheus/mole_sequential_deepseek_v4.1_flash_val.jsonl",
+  "test_source": "output/itd/morpheus/mole_sequential_deepseek_v4.1_flash_test.jsonl",
+  "validation_latest_records": 486,
+  "test_latest_records": 468
+}

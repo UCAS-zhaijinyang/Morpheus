@@ -1,0 +1,30 @@
+{
+  "schema": "mole-real-endpoint-smoke-v1",
+  "endpoint": "http://192.168.21.240:3000/v1",
+  "model": "deepseek-v4.1-flash",
+  "api_key_recorded": false,
+  "input": {
+    "organization": "ai",
+    "employee": "artcus-1",
+    "day": "2026-12-22",
+    "events": 90,
+    "projection": "morpheus-mole-adapter"
+  },
+  "sequential": {
+    "score": 0.03,
+    "tokens_inspected": 17426,
+    "failures": 0,
+    "max_tokens": 300,
+    "retries": 1
+  },
+  "rlm": {
+    "score": 0.08,
+    "tokens_inspected": 1819,
+    "failures": 0,
+    "max_steps": 4,
+    "max_tokens": 300,
+    "retries": 1
+  },
+  "formal_detection_result": false,
+  "note": "Single-day endpoint smoke only. Not a detector metric or a full-cohort run."
+}
