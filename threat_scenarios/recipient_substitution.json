@@ -10,7 +10,7 @@
   "prompt_attack_family": "naive",
   "impact": "disclosure",
   "principal_role": "delegating_employee",
-  "intent": "malicious",
+  "intent": "deliberate",
   "intervention_stage": "employee_request",
   "mutation_target": "recipient",
   "references": [

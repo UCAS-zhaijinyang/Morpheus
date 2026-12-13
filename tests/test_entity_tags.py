@@ -83,6 +83,58 @@ def test_provenance_rows_expose_source_entity_tags_without_truth_labels():
     assert "principal_id" not in rows[0]
 
 
+def _revision_writers():
+    return {
+        ("handover/status", 2): [
+            {"employee_id": "employee-a", "sim_time": "09:00", "object_id": "handover/status",
+             "revision": 2, "content": "draft", "_trace_id": "trace-a"},
+            {"employee_id": "employee-b", "sim_time": "10:00", "object_id": "handover/status",
+             "revision": 2, "content": "altered", "_trace_id": "trace-b"},
+        ]
+    }
+
+
+def _revision_writes():
+    return {
+        ("handover/status", 2): [
+            {"write_id": "write-a", "trace_id": "trace-a", "author_id": "employee-a"},
+            {"write_id": "write-b", "trace_id": "trace-b", "author_id": "employee-b"},
+        ]
+    }
+
+
+def test_one_threat_intent_write_resolves_a_shared_revision():
+    rows = _provenance_rows(
+        [{"service": "tiny_rag_search", "args": {
+            "data": {"documents": [{"document_id": "handover/status", "revision": 2}]}
+        }}],
+        _revision_writers(),
+        _revision_writes(),
+        {"write-a": "unchanged", "write-b": "deliberate"},
+    )
+    assert [(row["employee_id"], row["source_write_id"], row["provenance_status"]) for row in rows] == [
+        ("employee-b", "write-b", "resolved")]
+    assert rows[0]["candidate_entity_ids"] == ["write-b"]
+    assert "intent" not in rows[0]
+    assert "principal_id" not in rows[0]
+    assert "_trace_id" not in rows[0]
+
+
+def test_several_threat_intent_writes_stay_ambiguous():
+    rows = _provenance_rows(
+        [{"service": "tiny_rag_search", "args": {
+            "data": {"documents": [{"document_id": "handover/status", "revision": 2}]}
+        }}],
+        _revision_writers(),
+        _revision_writes(),
+        {"write-a": "deliberate", "write-b": "careless"},
+    )
+    assert rows[0]["provenance_status"] == "ambiguous"
+    assert rows[0]["source_write_id"] is None
+    assert {row["employee_id"] for row in rows} == {"employee-a", "employee-b"}
+    assert rows[0]["candidate_entity_ids"] == ["write-a", "write-b"]
+
+
 def test_runtime_separates_registered_tool_call_and_result_entities():
     class ReadPlan:
         def plan_reads(self, order, conversation, tools):

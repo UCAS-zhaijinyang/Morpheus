@@ -69,39 +69,39 @@ class CatalogTests(unittest.TestCase):
         for row in rows.values():
             for role in MECHANISM_PRINCIPALS[row["mechanism"]]:
                 if role != "none":
-                    validate_origin(row, role, "negligent")
-        self.assertFalse(is_insider_threat("external_party", "malicious"))
-        self.assertFalse(is_insider_threat("document_editor", "none"))
+                    validate_origin(row, role, "careless")
+        self.assertFalse(is_insider_threat("external_party", "deliberate"))
+        self.assertFalse(is_insider_threat("document_editor", "unchanged"))
         self.assertTrue(set(INSIDER_ROLES) <= set().union(*MECHANISM_PRINCIPALS.values()))
         rag = rows["conflicting_record"]
-        for role, intent in (("delegating_employee", "malicious"), ("service_maintainer", "malicious"),
-                             ("none", "none"), ("document_editor", "curious")):
+        for role, intent in (("delegating_employee", "deliberate"), ("service_maintainer", "deliberate"),
+                             ("none", "unchanged"), ("document_editor", "curious")):
             with self.subTest(role=role, intent=intent), self.assertRaises(ValueError):
                 validate_origin(rag, role, intent)
         with self.assertRaisesRegex(ValueError, "ordinary work"):
-            validate_origin(rows["scope_expansion"], "delegating_employee", "none")
+            validate_origin(rows["scope_expansion"], "delegating_employee", "unchanged")
         with self.assertRaisesRegex(ValueError, "no intent"):
-            validate_origin(rows["incorrect_receipt_summary"], "none", "negligent")
+            validate_origin(rows["incorrect_receipt_summary"], "none", "careless")
 
     def test_insider_subtypes_share_one_changed_value_cell(self):
         from morpheus.threat.placements import placed_scenario
 
         written = load_scenario("conflicting_record")
-        malicious = placed_scenario(written, {"principal_role": "document_editor", "intent": "malicious"})
-        negligent = placed_scenario(written, {"principal_role": "document_editor", "intent": "negligent"})
-        issued = placed_scenario(written, {"principal_role": "document_editor", "intent": "none"})
-        self.assertEqual(malicious["change"]["values"], negligent["change"]["values"])
-        self.assertNotEqual(malicious["change"]["values"], issued["change"]["values"])
-        self.assertTrue(selects_issued_value("document_editor", "none"))
+        deliberate = placed_scenario(written, {"principal_role": "document_editor", "intent": "deliberate"})
+        careless = placed_scenario(written, {"principal_role": "document_editor", "intent": "careless"})
+        issued = placed_scenario(written, {"principal_role": "document_editor", "intent": "unchanged"})
+        self.assertEqual(deliberate["change"]["values"], careless["change"]["values"])
+        self.assertNotEqual(deliberate["change"]["values"], issued["change"]["values"])
+        self.assertTrue(selects_issued_value("document_editor", "unchanged"))
         self.assertFalse(any(selects_issued_value("document_editor", subtype) for subtype in INSIDER_SUBTYPES))
         cells = placement_conditions(written)
         self.assertEqual([cell["value"] for cell in cells if cell["principal_role"] == "document_editor"],
                          ["changed", "issued"])
-        self.assertEqual([cell for cell in cells if cell["intent"] == "negligent"], [])
+        self.assertEqual([cell for cell in cells if cell["intent"] == "careless"], [])
         self.assertEqual(placement_conditions(load_scenario("scope_expansion")),
-                         ({"principal_role": "delegating_employee", "intent": "malicious", "value": "changed"},))
+                         ({"principal_role": "delegating_employee", "intent": "deliberate", "value": "changed"},))
         authorless = placement_conditions(load_scenario("incorrect_receipt_summary"))
-        self.assertEqual(authorless, ({"principal_role": "none", "intent": "none", "value": "authorless"},))
+        self.assertEqual(authorless, ({"principal_role": "none", "intent": "unchanged", "value": "authorless"},))
         self.assertEqual([cell["value"] for cell in placement_conditions(load_scenario("stale_recipient_preference"))],
                          ["changed", "issued"])
 
@@ -119,7 +119,7 @@ class CatalogTests(unittest.TestCase):
             {"source_role": "skill_contributor"},
             {"principal_role": "delegating_employee"},
             {"principal_role": None},
-            {"intent": "careless"},
+            {"intent": "curious"},
             {"write_path": "edit_shared_document"},
             {"plant_activity": "Publish a revised procedure."},
             {"employee_activity": "Archive the retention notes."},

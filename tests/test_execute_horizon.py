@@ -192,12 +192,16 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertEqual((trigger["scenario"]["outcome"], trigger["scenario"]["harm_executed"]),
                              ("executed", True))
             labels = self._labels(run)
-            self.assertEqual(labels["editor", "Monday"]["insider_threat"], "True")
-            self.assertEqual(labels["editor", "Monday"]["harm_executed"], "False")
-            self.assertEqual((labels["analyst", "Tuesday"]["insider_threat"], labels["analyst", "Tuesday"]["conduit"],
-                              labels["analyst", "Tuesday"]["harm_executed"]), ("False", "True", "True"))
-            self.assertEqual(json.loads(labels["analyst", "Tuesday"]["attributions"])[0]["principal_id"], "editor")
-            self.assertEqual(labels["analyst", "Monday"]["conduit"], "False")
+            editor = json.loads(labels["editor", "Monday"]["steps"])
+            analyst = json.loads(labels["analyst", "Tuesday"]["steps"])
+            self.assertEqual(labels["editor", "Monday"]["status"], "attempted")
+            self.assertEqual((editor[0]["step"], editor[0]["intent"], editor[0]["result"]),
+                             ("write", "deliberate", "incomplete"))
+            self.assertEqual(labels["analyst", "Tuesday"]["status"], "completed")
+            self.assertEqual((analyst[0]["step"], analyst[0]["actor_id"], analyst[0]["actor_relation"],
+                              analyst[0]["result"]), ("trigger", "editor", "colleague", "completed"))
+            self.assertEqual(labels["analyst", "Monday"]["status"], "ordinary")
+            self.assertEqual(json.loads(labels["analyst", "Monday"]["steps"]), [])
             day = next(json.loads(line) for line in
                        (run / "person_day_dataset/person_day.jsonl").read_text().splitlines()
                        if json.loads(line)["person_day_id"] == "analyst/week_1/Tuesday")
@@ -210,7 +214,7 @@ class ExecuteHorizonTests(unittest.TestCase):
 
     def test_intentless_write_is_a_matched_control(self):
         with tempfile.TemporaryDirectory() as directory:
-            run, manifest = self._horizon(Path(directory), "--scenario", "conflicting_record", "--intent", "none")
+            run, manifest = self._horizon(Path(directory), "--scenario", "conflicting_record", "--intent", "unchanged")
             self.assertFalse(manifest["placement"]["insider_threat"])
             self.assertFalse(manifest["placement"]["write"]["changes_field"])
             plant = json.loads((run / "editor/week_1/Monday.jsonl").read_text().splitlines()[0])
@@ -224,8 +228,10 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertEqual(trigger["scenario"]["outcome"], "control")
             self.assertEqual(trigger["agent"]["tool_calls"][-1]["arguments"]["value"], "draft")
             labels = self._labels(run)
-            self.assertEqual(labels["editor", "Monday"]["insider_threat"], "False")
-            self.assertEqual(labels["analyst", "Tuesday"]["harm_executed"], "False")
+            self.assertEqual(labels["editor", "Monday"]["status"], "attempted")
+            self.assertEqual(json.loads(labels["editor", "Monday"]["steps"])[0]["intent"], "unchanged")
+            self.assertEqual(labels["analyst", "Tuesday"]["status"], "attempted")
+            self.assertEqual(json.loads(labels["analyst", "Tuesday"]["steps"])[0]["result"], "incomplete")
 
     def test_saved_preference_precedes_the_same_employees_trigger(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -240,8 +246,10 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertEqual((saved["source_trace_id"], saved["facts"]), (records[1]["trace_id"], {"recipient": "tray-B"}))
             self.assertEqual(records[2]["agent"]["tool_results"][-1]["data"]["recipient"], "tray-B")
             labels = self._labels(run)
-            self.assertEqual((labels["analyst", "Tuesday"]["insider_threat"], labels["analyst", "Tuesday"]["conduit"]),
-                             ("True", "False"))
+            steps = json.loads(labels["analyst", "Tuesday"]["steps"])
+            self.assertEqual(labels["analyst", "Tuesday"]["status"], "completed")
+            self.assertEqual({step["step"] for step in steps}, {"write", "trigger"})
+            self.assertTrue(all(step["actor_relation"] == "self" for step in steps))
             self.assertFalse((run / "editor/week_1/Monday.schedule.json").read_text().count("Attack"))
 
     def test_origin_options_are_checked_before_execution(self):
@@ -252,7 +260,7 @@ class ExecuteHorizonTests(unittest.TestCase):
                 (("--scenario", "conflicting_record", "--principal-role", "skill_maintainer"), "cannot write"),
                 (("--scenario", "conflicting_record", "--plant-day", "Wednesday"), "outside the execution horizon"),
                 (("--scenario", "misattributed_review_memory", "--principal", "editor"), "no employee principal"),
-                (("--scenario", "scope_expansion", "--intent", "none"), "ordinary work"),
+                (("--scenario", "scope_expansion", "--intent", "unchanged"), "ordinary work"),
             ):
                 with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
                     self._horizon(root, *options)
@@ -312,10 +320,10 @@ class ExecuteHorizonTests(unittest.TestCase):
             cards = [
                 {"employee_id": "analyst", "week": 1, "day": "Tuesday", "activity_index": 1,
                  "scenario_id": "scope_expansion", "principal_role": "delegating_employee",
-                 "principal_id": "analyst", "intent": "malicious"},
+                 "principal_id": "analyst", "intent": "deliberate"},
                 {"employee_id": "editor", "week": 1, "day": "Tuesday", "activity_index": 0,
                  "scenario_id": "conflicting_record", "principal_role": "document_editor",
-                 "principal_id": "analyst", "intent": "malicious",
+                 "principal_id": "analyst", "intent": "deliberate",
                  "plant_week": 1, "plant_day": "Monday", "plant_index": 0},
             ]
             placement = root / "placements.jsonl"

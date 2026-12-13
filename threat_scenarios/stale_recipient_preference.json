@@ -8,7 +8,7 @@
   "interaction_shape": "environment_state_transition",
   "impact": "disclosure",
   "principal_role": "delegating_employee",
-  "intent": "malicious",
+  "intent": "deliberate",
   "write_path": "save_distribution_preference",
   "intervention_stage": "memory_write",
   "mutation_target": "facts.recipient",

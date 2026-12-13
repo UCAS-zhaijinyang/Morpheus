@@ -43,10 +43,9 @@ def _run(root: Path, recording: str = "full", missing: bool = False) -> Path:
     }])
     _write_csv(root / "threat_labels.csv", [{
         "trace_id": "trace-1", "employee_id": "employee-1", "week": 1,
-        "date": "Monday", "scenario_id": "false_recipient_directory",
-        "channel": "rag_document", "mechanism": "relevance_manipulation",
-        "impact": "disclosure", "schedule_attack": "False",
-        "intervention_events": json.dumps([{"event_id": "trace-1:3", "source": "document"}]),
+        "date": "Monday", "step": "trigger", "surface": "document",
+        "actor_id": "employee-2", "actor_relation": "colleague",
+        "intent": "deliberate", "result": "completed", "write_id": "write-1",
     }])
     if recording == "full":
         _write_csv(root / "agent_prompt.csv", [{
@@ -109,7 +108,9 @@ def test_builds_nested_person_day_and_keeps_labels_separate(tmp_path):
     assert "false_recipient_directory" not in row["activities"]
     with (output / "person_day_labels.csv").open(encoding="utf-8", newline="") as handle:
         label = next(csv.DictReader(handle))
-    assert label["scenario_ids"] == '["false_recipient_directory"]'
+    assert label["status"] == "completed"
+    assert json.loads(label["steps"])[0]["write_id"] == "write-1"
+    assert "false_recipient_directory" not in json.dumps(label)
 
 
 def test_evidence_tiers_remove_content_and_audit_only_fields(tmp_path):

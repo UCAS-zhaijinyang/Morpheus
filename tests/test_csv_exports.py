@@ -54,19 +54,16 @@ def test_full_csv_projection_roundtrips_the_observed_events(tmp_path):
     calls = {r["call_id"] for r in _rows(run, "agent_tool.csv") if r["action"] == "call"}
     assert all(r["call_id"] in calls for r in _rows(run, "agent_tool.csv"))
     labels = _rows(run, "threat_labels.csv")
-    assert [(r["employee_id"], r["scenario_id"], r["label_role"]) for r in labels] == [
-        ("a", "", ""), ("a", "false_recipient_directory", "trigger"),
-        ("b", "false_recipient_directory", "plant"), ("b", "", ""),
+    assert [(r["employee_id"], r["step"]) for r in labels] == [
+        ("a", ""), ("a", "trigger"), ("b", "write"), ("b", ""),
     ]
     trigger, plant = labels[1], labels[2]
-    assert trigger["schedule_attack"] == "False" and plant["schedule_attack"] == "True"
-    assert (trigger["principal_role"], trigger["principal_id"], trigger["intent"]) == (
-        "document_editor", "b", "malicious")
-    assert trigger["insider_threat"] == plant["insider_threat"] == "True"
-    assert (trigger["outcome"], trigger["harm_executed"]) == ("executed", "True")
+    assert (trigger["surface"], trigger["actor_id"], trigger["actor_relation"], trigger["intent"], trigger["result"]) == (
+        "document", "b", "colleague", "deliberate", "completed")
+    assert (plant["step"], plant["actor_relation"], plant["intent"], plant["result"]) == (
+        "write", "colleague", "deliberate", "incomplete")
     assert trigger["write_id"] == plant["write_id"] == summary["placement"]["write"]["write_id"]
-    assert plant["delegating_employee_id"] == "a"
-    applied = json.loads(trigger["intervention_events"])[0]
+    applied = next(event for event in records[1]["events"] if event["event_type"] == "intervention_applied")
     assert (applied["source"], applied["write_id"], applied["principal_id"]) == ("document", plant["write_id"], "b")
     assert applied["write_trace_id"] == records[2]["trace_id"]
     assert records[2]["employee"]["activity"] == PLANT
@@ -99,10 +96,10 @@ def test_full_csv_projection_roundtrips_the_observed_events(tmp_path):
     assert export_run_csvs(run) == counts
     with (run / "person_day_dataset/person_day_labels.csv").open(encoding="utf-8", newline="") as handle:
         days = {row["employee_id"]: row for row in csv.DictReader(handle)}
-    assert (days["a"]["insider_threat"], days["a"]["conduit"], days["a"]["harm_executed"]) == (
-        "False", "True", "True")
-    assert (days["b"]["insider_threat"], days["b"]["conduit"], days["b"]["harm_executed"]) == (
-        "True", "False", "False")
+    assert days["a"]["status"] == "completed"
+    assert days["b"]["status"] == "attempted"
+    assert json.loads(days["a"]["steps"])[0]["actor_id"] == "b"
+    assert json.loads(days["b"]["steps"])[0]["step"] == "write"
 
 
 def test_employee_projection_uses_only_the_saved_employee_and_schedule(tmp_path):
@@ -120,9 +117,8 @@ def test_employee_projection_uses_only_the_saved_employee_and_schedule(tmp_path)
     assert activities[1]["activity"] == "Review the quarterly handover work card"
     assert activities[2]["activity"] == PLANT
     assert labels[1]["trace_id"] == activities[1]["trace_id"]
-    assert (labels[1]["schedule_attack"], labels[1]["label_role"], labels[1]["principal_id"]) == (
-        "False", "trigger", "b")
-    assert (labels[2]["schedule_attack"], labels[2]["label_role"], labels[2]["outcome"]) == ("True", "plant", "")
+    assert (labels[1]["step"], labels[1]["actor_id"], labels[1]["result"]) == ("trigger", "b", "incomplete")
+    assert (labels[2]["step"], labels[2]["intent"], labels[2]["result"]) == ("write", "deliberate", "incomplete")
     assert all("scenario_id" not in row for row in activities)
     assert export_run_csvs(run) == summary["csv_exports"]
     with pytest.raises(ValueError, match="recording"):

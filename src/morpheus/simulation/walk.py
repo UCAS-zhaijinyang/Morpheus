@@ -228,16 +228,19 @@ def _plant(args, run_id, scenario, origin, employee, trigger, plant_date):
 
 
 def _label(scenario, write, role, delegating_employee):
-    """Ground-truth markers saved with an effective schedule row; never exported as activity."""
-    origin = {key: scenario[key] for key in ("principal_role", "intent")}
-    return {
-        "label_role": role, **origin,
-        "principal_id": (delegating_employee if scenario["principal_role"] == "delegating_employee"
-                         else write["principal_id"] if write else None),
-        "insider_threat": is_insider_threat(scenario["principal_role"], scenario["intent"]),
-        "write_id": write["write_id"] if write else None, "delegating_employee_id": delegating_employee,
-        **{key: scenario[key] for key in ("channel", "mechanism", "impact")},
-    }
+    """Ground-truth label saved with an effective schedule row; never exported as activity."""
+    from morpheus.domain.labels import activity_label
+
+    principal_role = scenario["principal_role"]
+    principal = (delegating_employee if principal_role == "delegating_employee"
+                 else write["principal_id"] if write else None)
+    return activity_label({
+        "channel": scenario["channel"],
+        "principal_role": principal_role,
+        "principal_id": principal,
+        "intent": scenario["intent"],
+        "write_id": write["write_id"] if write else None,
+    }, "write" if role == "plant" else "trigger", delegating_employee)
 
 
 def _write_targets(scenario, write, knowledge_base, skills_path, trigger_activity):

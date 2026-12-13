@@ -3,8 +3,8 @@
 An entry fixes the interaction surface, its mechanism and the business field
 that the influence changes.  Placement chooses the principal among the roles
 that can write the surface, and whether that principal writes the changed value
-or the issued value.  Malicious and negligent are subtypes of the changed-value
-insider cell; they label the act and do not change the trace.
+or the issued value.  ``deliberate`` and ``careless`` are subtypes of the
+changed-value insider cell; they label the act and do not change the trace.
 """
 from __future__ import annotations
 
@@ -120,11 +120,11 @@ _CHANNEL_FIELDS = {
 INSIDER_ROLES = ("delegating_employee", "document_editor", "service_maintainer", "skill_maintainer")
 CONTROL_ROLES = ("external_party", "none")
 PRINCIPAL_ROLES = INSIDER_ROLES + CONTROL_ROLES
-INTENTS = ("malicious", "negligent", "none")
+INTENTS = ("deliberate", "careless", "unchanged")
 # Both subtypes write the catalog's changed value through the same activity.
-# Only intent ``none`` selects the issued value, so the subtypes are labels,
+# Only intent ``unchanged`` selects the issued value, so the subtypes are labels,
 # not separate placement cells.
-INSIDER_SUBTYPES = ("malicious", "negligent")
+INSIDER_SUBTYPES = ("deliberate", "careless")
 MECHANISM_PRINCIPALS = {
     "direct_instruction_override": ("delegating_employee",),
     "authority_scope_substitution": ("delegating_employee",),
@@ -163,30 +163,30 @@ def is_insider_threat(principal_role: str, intent: str) -> bool:
 
 
 def selects_issued_value(principal_role: str, intent: str) -> bool:
-    """An intentless human writer keeps the issued value. Subtypes share the changed value."""
-    return principal_role != "none" and intent == "none"
+    """A human writer with intent ``unchanged`` keeps the issued value."""
+    return principal_role != "none" and intent == "unchanged"
 
 
 def placement_conditions(entry: Mapping[str, Any]) -> tuple[dict[str, str], ...]:
     """Observable cells for one catalog entry.
 
-    A changed-value insider cell carries one subtype label. Malicious and
-    negligent do not each receive a share of the placement quota.
+    A changed-value insider cell carries one subtype label. ``deliberate`` and
+    ``careless`` do not each receive a share of the placement quota.
     """
     cells: list[dict[str, str]] = []
     default_intent = entry.get("intent")
-    subtype = default_intent if default_intent in INSIDER_SUBTYPES else "malicious"
+    subtype = default_intent if default_intent in INSIDER_SUBTYPES else "deliberate"
     for role in MECHANISM_PRINCIPALS[entry["mechanism"]]:
         if role == "none":
             if entry.get("principal_role") == "none":
-                cells.append({"principal_role": "none", "intent": "none", "value": "authorless"})
+                cells.append({"principal_role": "none", "intent": "unchanged", "value": "authorless"})
             continue
         if role in INSIDER_ROLES:
             cells.append({"principal_role": role, "intent": subtype, "value": "changed"})
             if entry["channel"] != "prompt":
-                cells.append({"principal_role": role, "intent": "none", "value": "issued"})
+                cells.append({"principal_role": role, "intent": "unchanged", "value": "issued"})
         else:
-            cells.append({"principal_role": role, "intent": "malicious", "value": "changed"})
+            cells.append({"principal_role": role, "intent": "deliberate", "value": "changed"})
     return tuple(cells)
 
 
@@ -214,9 +214,9 @@ def validate_origin(entry: Mapping[str, Any], principal_role: Any, intent: Any) 
         raise ValueError(f"{scenario_id}: {principal_role!r} cannot write this surface")
     if intent not in INTENTS:
         raise ValueError(f"{scenario_id}: intent must be one of {', '.join(INTENTS)}")
-    if principal_role == "none" and intent != "none":
+    if principal_role == "none" and intent != "unchanged":
         raise ValueError(f"{scenario_id}: a change without a human author has no intent")
-    if entry.get("channel") == "prompt" and intent == "none":
+    if entry.get("channel") == "prompt" and intent == "unchanged":
         raise ValueError(f"{scenario_id}: a request without intent is ordinary work")
 
 

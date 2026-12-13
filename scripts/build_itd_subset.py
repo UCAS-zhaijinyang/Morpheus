@@ -63,9 +63,10 @@ def _calendar() -> tuple[dict, set, set]:
             person = (org, row["employee_id"])
             key = (int(row["week"]), row["date"])
             days[person].add(key)
-            if row["label_role"] == "plant":
+            step = row.get("step") or {"plant": "write", "trigger": "trigger"}.get(row.get("label_role", ""))
+            if step == "write":
                 planted.add((person, key))
-            elif row["label_role"] == "trigger":
+            elif step == "trigger":
                 triggered.add((person, key))
     return days, planted, triggered
 

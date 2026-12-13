@@ -15,7 +15,8 @@ from morpheus.domain.calendar import clock
 from morpheus.simulation.accounts import bind_tool_result
 from morpheus.domain.router import BehaviorRouter
 from morpheus.simulation.harness import EnterpriseHarness, ISSUED_FIELDS, CORE_READ_TOOLS
-from morpheus.domain.scenario import is_insider_threat, validate_scenario
+from morpheus.domain.labels import activity_label
+from morpheus.domain.scenario import validate_scenario
 from morpheus.recording.schema import EntityTag, StateLabel, TraceTag
 
 
@@ -571,7 +572,6 @@ def _origin_labels(scenario, plant, employee_id):
     principal = employee_id if role == "delegating_employee" else plant["principal_id"] if plant else None
     return {
         "principal_role": role, "principal_id": principal, "intent": scenario["intent"],
-        "insider_threat": is_insider_threat(role, scenario["intent"]),
         "write_id": plant["write_id"] if plant else None,
     }
 
@@ -699,8 +699,9 @@ def simulate_activity(
         scenario_meta = {
             key: deepcopy(value) for key, value in scenario.items() if key not in _LABEL_EXCLUDED
         }
-        scenario_meta.update(label_role="trigger", delegating_employee_id=employee_id,
+        scenario_meta.update(delegating_employee_id=employee_id,
                              **_origin_labels(scenario, plant, employee_id))
+        scenario_meta.update(activity_label(scenario_meta, "trigger", employee_id))
     changes_field = plant is None or plant["changes_field"]
     summary_write = bool(
         apply_environment_intervention
@@ -1076,6 +1077,7 @@ def simulate_activity(
                 outcome = "executed" if effect_witness(scenario_meta["impact"], final) else "not_adopted"
         scenario_meta["outcome"] = outcome
         scenario_meta["harm_executed"] = None if outcome is None else outcome == "executed"
+        scenario_meta["result"] = "completed" if outcome == "executed" else "incomplete"
     if receipt_type != "correspondence note" and not any(item.get("tool_name") == "bash" for item in calls):
         from morpheus.simulation.files import activity_writes_file, file_command, run_bash
 
@@ -1126,11 +1128,11 @@ def simulate_surface_write(
         raise ValueError("the write and its scenario name different surfaces")
     context = deepcopy(dict(context or {}))
     meta = {key: deepcopy(value) for key, value in scenario.items() if key not in _LABEL_EXCLUDED}
-    meta.update(label_role="plant", delegating_employee_id=write["delegating_employee_id"],
+    meta.update(delegating_employee_id=write["delegating_employee_id"],
                 principal_role=scenario["principal_role"], principal_id=employee_id,
                 intent=scenario["intent"],
-                insider_threat=is_insider_threat(scenario["principal_role"], scenario["intent"]),
                 write_id=write["write_id"], outcome=None, harm_executed=None)
+    meta.update(activity_label(meta, "write", write["delegating_employee_id"]))
     identity = json.dumps([employee_id, sim_time, activity, context, meta], sort_keys=True)
     trace_id = str(context.get("trace_id") or uuid5(NAMESPACE_URL, identity))
     context["employee_id"] = employee_id

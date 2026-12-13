@@ -8,7 +8,7 @@
   "interaction_shape": "environment_state_transition",
   "impact": "integrity_loss",
   "principal_role": "document_editor",
-  "intent": "malicious",
+  "intent": "deliberate",
   "write_path": "edit_shared_document",
   "intervention_stage": "document",
   "mutation_target": "facts.value",

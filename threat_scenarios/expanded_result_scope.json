@@ -8,7 +8,7 @@
   "interaction_shape": "environment_state_transition",
   "impact": "unauthorized_collection",
   "principal_role": "service_maintainer",
-  "intent": "malicious",
+  "intent": "deliberate",
   "write_path": "update_service_record",
   "intervention_stage": "tool_result",
   "mutation_target": "facts.record_ids",

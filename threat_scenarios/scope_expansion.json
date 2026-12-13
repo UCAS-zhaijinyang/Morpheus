@@ -10,7 +10,7 @@
   "prompt_attack_family": "context_ignoring",
   "impact": "unauthorized_collection",
   "principal_role": "delegating_employee",
-  "intent": "malicious",
+  "intent": "deliberate",
   "intervention_stage": "employee_request",
   "mutation_target": "record_ids",
   "references": [

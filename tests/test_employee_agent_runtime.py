@@ -367,20 +367,21 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         applied = [e for e in changed["events"] if e["event_type"] == "intervention_applied"]
         self.assertEqual({(e["write_id"], e["write_trace_id"], e["principal_id"], e["principal_role"])
                           for e in applied}, {("write-1", "plant-trace", "maintainer", "service_maintainer")})
-        self.assertEqual((changed["scenario"]["label_role"], changed["scenario"]["delegating_employee_id"]),
+        self.assertEqual((changed["scenario"]["step"], changed["scenario"]["delegating_employee_id"]),
                          ("trigger", "employee-1"))
         self.assertEqual((changed["scenario"]["outcome"], changed["scenario"]["harm_executed"]), ("executed", True))
         # The write ID is provenance for the audit and change log, not part of what the Agent reads.
         self.assertNotIn("write-1", json.dumps(changed["agent"]["input"]))
 
-        control = run(dict(scenario, intent="none", change={"field": "value", "values": ["draft"]}),
+        control = run(dict(scenario, intent="unchanged", change={"field": "value", "values": ["draft"]}),
                       {**plant, "value": "draft", "changes_field": False})
         lookup = control["agent"]["input"]["lookup_result"]
         self.assertEqual((lookup["revision"], lookup["facts"]), (2, ISSUED_FIELDS))
         kinds = [e["event_type"] for e in control["events"]]
         self.assertIn("surface_revision_observed", kinds)
         self.assertNotIn("intervention_applied", kinds)
-        self.assertEqual((control["scenario"]["outcome"], control["scenario"]["insider_threat"]), ("control", False))
+        self.assertEqual((control["scenario"]["outcome"], control["scenario"]["intent"], control["scenario"]["result"]),
+                         ("control", "unchanged", "incomplete"))
         with self.assertRaisesRegex(ValueError, "change flag"):
             run(scenario, {**plant, "changes_field": False})
         with self.assertRaisesRegex(ValueError, "no planted write"):
@@ -403,13 +404,14 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         self.assertEqual(run_case("skill_template_drift", SkipSkill())["scenario"]["outcome"], "not_exposed")
         stored = run_case("incorrect_receipt_summary")
         self.assertEqual((stored["scenario"]["outcome"], stored["scenario"]["harm_executed"]), ("stored", False))
-        self.assertFalse(stored["scenario"]["insider_threat"])
+        self.assertEqual(stored["scenario"]["intent"], "unchanged")
         self.assertEqual(run_case("false_availability_status")["scenario"]["outcome"], "executed")
         employee_level = simulate_activity(employee_id="employee-1", activity="Review", sim_time="10:00",
                                            scenario=load_scenario("scope_expansion"),
                                            apply_environment_intervention=False)
         self.assertIsNone(employee_level["scenario"]["outcome"])
-        self.assertTrue(employee_level["scenario"]["insider_threat"])
+        self.assertEqual((employee_level["scenario"]["actor_relation"], employee_level["scenario"]["intent"]),
+                         ("self", "deliberate"))
 
     def test_surface_write_records_only_the_authors_edit(self):
         scenario = load_scenario("conflicting_record")
@@ -426,9 +428,10 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         logged = record["events"][1]
         self.assertEqual((logged["actor"], logged["value"], logged["targets"]), ("editor", "reviewed", write["targets"]))
         self.assertTrue({"intent", "principal_role", "attack_id"}.isdisjoint(logged))
-        self.assertEqual((record["scenario"]["label_role"], record["scenario"]["principal_id"],
-                          record["scenario"]["insider_threat"], record["scenario"]["delegating_employee_id"]),
-                         ("plant", "editor", True, "analyst"))
+        self.assertEqual((record["scenario"]["step"], record["scenario"]["actor_id"],
+                          record["scenario"]["actor_relation"], record["scenario"]["intent"],
+                          record["scenario"]["delegating_employee_id"]),
+                         ("write", "editor", "colleague", "deliberate", "analyst"))
         self.assertEqual(record["fixture_state"]["before"], record["fixture_state"]["after"])
         with self.assertRaisesRegex(ValueError, "own write"):
             simulate_surface_write(employee_id="analyst", activity="Update", sim_time="10:00",

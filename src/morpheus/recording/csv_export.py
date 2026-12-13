@@ -37,13 +37,10 @@ EMPLOYEE_TABLES = {
     "file.csv": (*ACTIVITY, "filename", "activity", "value", "object_id", "revision", *TAG_FIELDS),
     # A direct edit of a service record, addressed as that service's URL.
     "http.csv": (*ACTIVITY, "url", "activity", "value", "object_id", "revision", *TAG_FIELDS),
-    "threat_labels.csv": (*ACTIVITY, "scenario_id", "channel", "mechanism", "impact",
-                          "schedule_attack", "label_role", "principal_role", "principal_id", "intent",
-                          "insider_threat", "delegating_employee_id", "write_id", "outcome",
-                          "harm_executed", "intervention_events"),
+    "threat_labels.csv": (*ACTIVITY, "step", "surface", "actor_id", "actor_relation",
+                          "intent", "result", "write_id"),
 }
-LABEL_KEYS = ("channel", "mechanism", "impact", "label_role", "principal_role", "principal_id", "intent",
-              "insider_threat", "delegating_employee_id", "write_id", "outcome", "harm_executed")
+LABEL_FIELDS = ("step", "surface", "actor_id", "actor_relation", "intent", "result", "write_id")
 # Run-level enterprise records that no single activity owns.
 RUN_TABLES = {
     "surface_writes.csv": ("write_id", "week", "date", "sim_time", "author_id", "author_kind", "surface",
@@ -362,12 +359,9 @@ def _activity_rows(record, schedule, base, recording):
     scenario = record.get("scenario") or {}
     marked = schedule.get("AttackLabel") or {}
     yield "threat_labels.csv", {
-        **base, "scenario_id": scenario.get("attack_id") or schedule.get("AttackScenario"),
-        **{key: scenario[key] if key in scenario else marked.get(key) for key in LABEL_KEYS},
-        "schedule_attack": str(schedule.get("Attack")).lower() == "true",
-        "intervention_events": [event for event in record.get("events", [])
-                                if event.get("actor") == "scenario_simulator"
-                                or event["event_type"] == "memory_summary_observed"],
+        **base,
+        **{key: scenario[key] if scenario.get(key) not in (None, "") else marked.get(key, "")
+           for key in LABEL_FIELDS},
     }
     yield from _modality_rows(record, base)
     if recording == "full":

@@ -215,7 +215,7 @@ def build(scenario_dir: Path):
             "principal_id": principal_id,
             "intent": intent,
             "insider_threat": role in {"delegating_employee", "document_editor", "service_maintainer", "skill_maintainer"}
-            and intent in {"malicious", "negligent"},
+            and intent in {"deliberate", "careless"},
             "plant_week": plant_week,
             "plant_day": plant_day,
             "plant_index": plant_index,
