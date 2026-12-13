@@ -19,15 +19,14 @@ The four judges are deepseek-v4.1-flash, gpt-6.1-sol, gpt-6.2-sol, and glm-5.4, 
 
 6.2 Three indicators of behavioral realism
 
-The revised comparison reports three stream-level indicators. Cross-modal coordination is removed from the metric manifest, tables, and interpretation. Morpheus results are calculated separately for employee activity and Agent transcript streams. Reference adapters for CERT, TWOS, UNM, and Chimera use their own valid observation units and denominators, which are recorded in the run manifest.
+The revised comparison reports three stream-level indicators. Cross-modal coordination is removed from the metric manifest, tables, and interpretation. Morpheus results are calculated separately for employee activity and Agent transcript streams. Reference adapters for CERT, wiki-userday, and Chimera use their own valid observation units and denominators, which are recorded in the run manifest.
 
 Table 2. Temporal distribution, within-modality diversity, and sequence complexity.
 
 | Dataset or stream | Timed days | Peak hour (mean day share) | Shannon entropy, bits (subjects) | Gzip saving (subjects) |
 |---|---:|---|---:|---:|
 | CERT r6.2 | 5,000 | 08:00 (0.110397) | 3.137781 email (2,771) | 0.788310 (2,567) |
-| TWOS | — | — | — | — |
-| UNM | — | — | — | — |
+| wiki-userday | 5,000 | 10:00 (0.153031) | 2.827647 meta_page / 3.507707 page (3,073 / 3,100) | 0.889388 (2,388) |
 | Chimera source slice | 5,000 | 14:00 (0.127083) | 7.459672 email (90) | 0.784837 (90) |
 | Internet, employee | 5,000 | 11:00 (0.144921) | 6.620797 email (100) | 0.663793 (100) |
 | Internet, Agent transcript | 5,000 | 16:00 (0.143592) | 8.331800 Agent (100) | 0.770492 (100) |
@@ -36,7 +35,7 @@ Table 2. Temporal distribution, within-modality diversity, and sequence complexi
 | AI, employee | 2,752 | 16:00 (0.164959) | 6.543068 email (56) | 0.776752 (55) |
 | AI, Agent transcript | 2,752 | 17:00 (0.166886) | 7.724766 Agent (56) | 0.787660 (56) |
 
-Temporal distribution reports both the mean normalized day histogram and the pooled event-weighted histogram in machine-readable output. Entropy reports token coverage and the eligible-subject count. Gzip saving reports the fixed compressor configuration, minimum sequence length, and treatment of untimed events. These details are not additional metrics. Morpheus values are read from `ccfa-workfiles/morpheus/{internet,finance,ai}-realism/metrics_{employee,full}.json`; the archived employee/full projections are not second model runs. CERT r6.2 is read from `output/cert-r6.2/metrics/realism_metrics.json`, and the Chimera source slice is read from `output/chimera_source_5k/realism_metrics.json`. The Finance and AI archives contain 2,701 and 2,752 usable days respectively, although their release manifests reserve 5,000 schedule slots. The official TWOS and UNM releases are not present in the current workspace, so their cells remain unreported. The phase-1 wiki-userday replacement is not labeled as either official dataset.
+Temporal distribution reports both the mean normalized day histogram and the pooled event-weighted histogram in machine-readable output. Entropy reports token coverage and the eligible-subject count. Gzip saving reports the fixed compressor configuration, minimum sequence length, and treatment of untimed events. These details are not additional metrics. Morpheus values are read from `ccfa-workfiles/morpheus/{internet,finance,ai}-realism/metrics_{employee,full}.json`; the archived employee/full projections are not second model runs. CERT r6.2 is read from `output/cert-r6.2/metrics/realism_metrics.json`, wiki-userday is read from `ccfa-workfiles/phase1/wiki-userday/outputs/realism_metrics.json`, and the Chimera source slice is read from `output/chimera_source_5k/realism_metrics.json`. Wiki-userday is the planned realism reference replacing the TWOS and UNM lanes, and it is not used for ITD training or testing. The Finance and AI archives contain 2,701 and 2,752 usable days respectively, although their release manifests reserve 5,000 schedule slots.
 
 6.3 Morpheus insider-threat detection
 
@@ -86,6 +85,8 @@ MOLE-RLM used the same endpoint, model, input projection, employee split, and no
 6.4 Label-aware attribution detection
 
 The attribution detector receives the same pooled Morpheus person-agent-day cohort, employee split, and evaluation projection as MOLE. It can query shared entity labels and trace-specific timestamp, employee, schedule, parent, source, and status labels. Ground-truth responsible-employee and threat-state fields remain withheld until offline scoring.
+
+The offline attribution projection check is complete before any model calls. It reads the 2,250 selected source traces, builds an observable entity/event graph, and reconstructs source evidence from object revisions in the separated write log. The projection contains 61,437 events and 27,401 source-evidence rows across 175 employee-days with a directly matched source revision. No hidden truth key was present in the model view. This is an evidence-availability and label-isolation result, not an attribution-quality result. The attribution Agent has not yet been run, so the attribution tables remain blank. The manifest is `output/itd/morpheus/attribution_offline_manifest.json`, with a repository copy under `docs/morpheus/evaluation_artifacts/`.
 
 Table 4. Primary attribution detector.
 

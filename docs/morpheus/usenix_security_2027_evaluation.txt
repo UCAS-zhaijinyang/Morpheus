@@ -2,7 +2,7 @@
 
 Morpheus-Harness records a complete person-agent-day. The record contains the employee's scheduled work, the employee prompt, the Agent's messages, interactions with registered tools and skills, retrieved material, memory accesses, and simulated business receipts. Every event is assigned a shared entity label and trace-specific labels for time, employee, schedule, and status. This lets an analyst inspect a day's behavior and lets an attribution procedure join evidence across employees and components.
 
-We organize the evaluation in three stages. First, model judges assess whether a complete trajectory is usable for case analysis. Second, we compare three non-cross-modal realism indicators with reference data. Third, we evaluate threat detection on the Morpheus person-agent-day cohort and evaluate a new label-aware attribution detector. The ITD experiments do not train or test on CERT. CERT, TWOS, UNM, and Chimera may remain reference datasets for the realism comparison, but traditional frequency-based ITD detection on CERT is outside the scope of this study.
+We organize the evaluation in three stages. First, model judges assess whether a complete trajectory is usable for case analysis. Second, we compare three non-cross-modal realism indicators with reference data. Third, we evaluate threat detection on the Morpheus person-agent-day cohort and evaluate a new label-aware attribution detector. The ITD experiments do not train or test on CERT. CERT, wiki-userday, and Chimera remain reference datasets for the realism comparison, but traditional frequency-based ITD detection on CERT is outside the scope of this study.
 
 RQ1. Can independent model judges reconstruct a coherent account of delegated work from a complete person-agent-day?
 RQ2. How do event timing, within-modality diversity, and sequence complexity compare across Morpheus and reference logs?
@@ -21,7 +21,7 @@ For the selected prompt, each day with four valid ratings receives the arithmeti
 
 5.2 Comparison on the three realism indicators
 
-The realism comparison uses the same sampling manifests and adapters for Morpheus and the available reference slices from CERT, TWOS, UNM, and Chimera. The observation unit, event inclusion rule, missing-data rule, and valid denominator are recorded in the metric manifest. Morpheus is evaluated separately for the employee stream and the Agent transcript stream. The comparison deliberately omits cross-modal coordination. The employee stream and Agent transcript are analyzed as separate streams because the latter includes Agent messages, tool calls, tool results, retrieved documents, skills, memory events, and outputs.
+The realism comparison uses the same sampling manifests and adapters for Morpheus and the available reference slices from CERT, wiki-userday, and Chimera. The observation unit, event inclusion rule, missing-data rule, and valid denominator are recorded in the metric manifest. Morpheus is evaluated separately for the employee stream and the Agent transcript stream. The comparison deliberately omits cross-modal coordination. The employee stream and Agent transcript are analyzed as separate streams because the latter includes Agent messages, tool calls, tool results, retrieved documents, skills, memory events, and outputs.
 
 24-hour temporal distribution. We map each timed event to a local-hour bin. We report the mean of within-day normalized histograms, the pooled event-weighted histogram, time-period shares, and coverage. Days without timed events remain in the coverage denominator.
 

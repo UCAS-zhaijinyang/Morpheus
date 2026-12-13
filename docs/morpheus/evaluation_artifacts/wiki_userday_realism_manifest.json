@@ -1,0 +1,32 @@
+{
+  "schema": "wiki-userday-realism-reference-v1",
+  "dataset": "wiki-userday",
+  "replaces": [
+    "TWOS",
+    "UNM"
+  ],
+  "scope": "phase-1 realism slice",
+  "source": "ccfa-workfiles/phase1/wiki-userday/outputs/realism_metrics.json",
+  "input_sha256": "eb638daefb11f7e048107818c9043636441bd6c6db351a7553844658cb7a49ea",
+  "person_days": 5000,
+  "employees": 3880,
+  "temporal": {
+    "peak_hour": "10:00",
+    "mean_day_share": 0.15303140009891178
+  },
+  "within_modality_entropy": {
+    "meta_page": {
+      "mean": 2.8276469912274287,
+      "n": 3073
+    },
+    "page": {
+      "mean": 3.5077072358586565,
+      "n": 3100
+    }
+  },
+  "gzip_saving": {
+    "mean": 0.8893875667475223,
+    "n": 2388
+  },
+  "itd_use": false
+}
