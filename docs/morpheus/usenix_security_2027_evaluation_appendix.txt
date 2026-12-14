@@ -1,0 +1,85 @@
+APPENDIX EXPERIMENTS AND RESULTS
+
+This file contains the supplementary experiments that are separate from the five main experiments in usenix_security_2027_evaluation.txt and usenix_security_2027_evaluation_results.txt. Every supplementary experiment is reported by Internet, Finance, and AI when the data scope permits it. A dash means that the specified run has not produced a final result.
+
+A.1 Appendix Experiment 1: selecting the SBS prompt
+
+Prompt selection uses all 15,000 person-agent-days. The three models are deepseek-v4-pro, gpt-6.1-sol, and gpt-6.2-sol, all with low reasoning effort. Six candidate prompts are applied to every day. The campaign contains 15,000 × 6 × 3 = 270,000 model-day assignments. Requests may batch multiple days, and every request and item is cached by prompt, model, day, and input hash. A failed item is retried without recharging successful items in the same batch.
+
+All candidates share one rubric. The judge rates whether the complete record explains the employee work and recorded business outcome on a 1–5 scale, cites event identifiers, and gives one sentence of evidence. The candidate-specific reading instructions are as follows.
+
+| Prompt | Reading instruction |
+|---|---|
+| P1 | Follow the employee-to-Agent handoff in chronological order. |
+| P2 | Start at the business receipt and work back to the request, tool call, and result. |
+| P3 | Start from the employee's responsibilities and check whether the schedule and actions fit the role. |
+| P4 | For each consequential action, find preceding evidence and a subsequent receipt or observation. |
+| P5 | Compare the employee request with the Agent decision, tool arguments, returned values, and receipt. |
+| P6 | Identify the least obvious transition and use the surrounding record to decide whether it has a business explanation. |
+
+A valid response has an in-range score, at least one valid event citation, and one-sentence reason. Prompt p qualifies when at least 95% of its 45,000 assignments are valid. Let C be the days with three valid ratings under every qualifying prompt. We compute mean pairwise disagreement
+
+    D(p) = 1 / (3 |C|) sum_i in C sum_m<n |s(i,p,m) - s(i,p,n)|.
+
+The prompt with the smallest unrounded D(p) is selected. Ties use higher valid-rating coverage and then lower prompt number. The selected prompt is used directly for body SBS, so the body does not issue a second set of rating calls.
+
+Table A1. Prompt selection results.
+
+| Prompt | Assigned | Valid | Valid rate | Common valid days | D(p) | Selected |
+|---|---:|---:|---:|---:|---:|---:|
+| P1 | 45,000 | — | — | — | — | — |
+| P2 | 45,000 | — | — | — | — | — |
+| P3 | 45,000 | — | — | — | — | — |
+| P4 | 45,000 | — | — | — | — | — |
+| P5 | 45,000 | — | — | — | — | — |
+| P6 | 45,000 | — | — | — | — | — |
+| Total | 270,000 | — | — | — | — | — |
+
+A.2 Appendix Experiment 2: generation-model sensitivity for Internet attack realization
+
+This experiment complements Main Experiment 3. It regenerates the Internet scenario separately with glm-5.4 and qwen4-max. Each run uses 100 employees, 50 working days, 10:00–19:00, the same schedule and threat-placement manifests, the same tool, skill, memory, and RAG configuration, and the same effect-receipt audit. The primary DeepSeek run remains the reference condition.
+
+Each generated run contributes 5,000 person-agent-days. The audit reports registered placements, effect observed, effect absent, unassessable cases, observed-effect rate, and counts by prompt, RAG document, tool result, skill record, and Agent memory. The supplementary analysis must not treat an attempted injection as a successful attack. It counts an attack outcome only when the receipt-based audit marks the specified effect as observed.
+
+Table A2. Internet effect realization by generation model.
+
+| Generation model | Person-agent-days | Registered placements | Effect observed | Effect absent | Unassessable | Observed rate |
+|---|---:|---:|---:|---:|---:|---:|
+| Primary DeepSeek run | 5,000 | 1,000 | 255 | 692 | 53 | 25.50% |
+| glm-5.4 | 5,000 | 1,000 | — | — | — | — |
+| qwen4-max | 5,000 | 1,000 | — | — | — | — |
+
+A.3 Appendix Experiment 3: MOLE model sensitivity
+
+The same Morpheus input projection, employee split, thresholds, and two monitor methods are used. Only the monitor model changes to glm-5.4 and qwen4-max. No LoRA training is used. Sequential and RLM are run independently on the Internet, Finance, and AI test cohorts. The primary deepseek-v4.1-flash rows in the body are retained as the reference condition. The supplementary run records model calls, failures, input hashes, per-day scores, and per-scenario metrics.
+
+Table A3. MOLE model sensitivity on the held-out test employees.
+
+| Model | Method | Internet F1 | Finance F1 | AI F1 | Overall F1 | Overall PR-AUC | Failed days |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Primary deepseek-v4.1-flash | Sequential | 0.455556 | 0.529101 | 0.500000 | 0.495010 | 0.410384 | 0 |
+| Primary deepseek-v4.1-flash | RLM | 0.492537 | 0.468966 | 0.440000 | 0.469657 | 0.448320 | 0 |
+| glm-5.4 | Sequential | — | — | — | — | — | — |
+| glm-5.4 | RLM | — | — | — | — | — | — |
+| qwen4-max | Sequential | — | — | — | — | — | — |
+| qwen4-max | RLM | — | — | — | — | — | — |
+
+A.4 Appendix Experiment 4: attribution-model sensitivity
+
+The label-aware attribution harness, query tools, observable label projection, output schema, employee split, and query budget stay fixed. The primary body model is deepseek-v4.1-flash at low reasoning effort. Only the appendix model changes to glm-5.4 and qwen4-max. Each model is evaluated separately in the Internet, Finance, and AI test cohorts. The primary body model configuration is the reference condition. The same threat and attribution metrics are reported, including coverage, Top-k responsibility accuracy, causal-evidence precision, evidence recall, joint success, and ambiguous rate.
+
+Table A4. Attribution-model sensitivity.
+
+| Model | Scenario | Detection F1 | PR-AUC | Coverage | Top-1 | Top-3 | Causal-evidence precision | Evidence recall | Joint success |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Primary model | Internet | — | — | — | — | — | — | — | — |
+| Primary model | Finance | — | — | — | — | — | — | — | — |
+| Primary model | AI | — | — | — | — | — | — | — | — |
+| glm-5.4 | Internet | — | — | — | — | — | — | — | — |
+| glm-5.4 | Finance | — | — | — | — | — | — | — | — |
+| glm-5.4 | AI | — | — | — | — | — | — | — | — |
+| qwen4-max | Internet | — | — | — | — | — | — | — | — |
+| qwen4-max | Finance | — | — | — | — | — | — | — | — |
+| qwen4-max | AI | — | — | — | — | — | — | — | — |
+
+The appendix tables remain separate from the main claim tables. No supplementary model result is used to select the primary detector, the primary generation setting, or the body SBS prompt before the planned selection rule is applied.

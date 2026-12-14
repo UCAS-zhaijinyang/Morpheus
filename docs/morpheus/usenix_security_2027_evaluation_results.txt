@@ -1,30 +1,30 @@
 6 EVALUATION RESULTS
 
-This file records the revised Morpheus-Harness evaluation results available on 2026-12-13. The three stream-level realism indicators have been synchronized from the archived metric outputs. The ITD cohort, employee split, offline MOLE adapter checks, and the real-model MOLE Sequential/RLM validation/test runs are complete. SBS, attribution detection, and the model appendix remain pending. The file does not carry forward the former cross-modal or CERT ITD results.
+This file records the results of the five main experiments only. Appendix experiments are documented separately in usenix_security_2027_evaluation_appendix.txt. A dash means that the specified run has not produced a final result. No dash is interpreted as zero, failure, or inapplicability.
 
-6.1 Expert-style assessment of trajectory usability
+6.1 Main Experiment 1: semantic usability
 
-The SBS campaign is specified for all 15,000 complete person-agent-days, six prompts, and four judges. It has been deliberately deferred while the non-model checks and result synchronization are completed to control API usage. Appendix A will select a prompt after the full rating set is finalized. A day will contribute to the selected-prompt mean only when all four judges return valid scores with an event citation.
+The body SBS uses the prompt selected from the full Appendix A1 campaign. The three judges are deepseek-v4-pro, gpt-6.1-sol, and gpt-6.2-sol, all at low reasoning effort. All 15,000 person-agent-days are eligible for the body campaign. The prompt-selection and SBS ratings have not yet been executed.
 
-Table 1. SBS and coverage under the prompt selected on the full corpus.
+Table 1. SBS under the selected prompt.
 
-| Organization | Assigned employee-days | Days with four valid ratings | Valid / assigned (%) | Mean SBS (1–5) |
+| Scenario | Assigned days | Days with three valid ratings | Valid / assigned | Mean SBS, 1–5 |
 |---|---:|---:|---:|---:|
 | Internet | 5,000 | — | — | — |
 | Finance | 5,000 | — | — | — |
 | AI | 5,000 | — | — | — |
 | Total | 15,000 | — | — | — |
 
-The four judges are deepseek-v4.1-flash, gpt-6.1-sol, gpt-6.2-sol, and glm-5.4, all at low reasoning effort. The final prompt, coverage, common valid-day count, and disagreement are reported in Appendix A. No agreement with human experts is inferred from model-jury agreement.
+The reported score will average the three model ratings for each day. Model-jury agreement is not treated as human-expert agreement.
 
-6.2 Three indicators of behavioral realism
+6.2 Main Experiment 2: three numerical realism indicators
 
-The revised comparison reports three stream-level indicators. Cross-modal coordination is removed from the metric manifest, tables, and interpretation. Morpheus results are calculated separately for employee activity and Agent transcript streams. Reference adapters for CERT, wiki-userday, and Chimera use their own valid observation units and denominators, which are recorded in the run manifest.
+The comparison reports temporal distribution, within-modality Shannon entropy, and gzip sequence complexity. Cross-modal coordination is excluded. The reference data are CERT r6.2, wiki-userday, and the Chimera source slice. The Morpheus scenario streams are reported separately. The archived Finance and AI realism outputs contain 2,701 and 2,752 usable days, respectively. They are not relabeled as complete 5,000-day calculations.
 
-Table 2. Temporal distribution, within-modality diversity, and sequence complexity.
+Table 2. Realism results. The value in parentheses is the valid subject count for entropy or gzip.
 
-| Dataset or stream | Timed days | Peak hour (mean day share) | Shannon entropy, bits (subjects) | Gzip saving (subjects) |
-|---|---:|---|---:|---:|
+| Dataset or stream | Valid days | Peak hour, mean day share | Shannon entropy, bits | Gzip saving |
+|---|---:|---:|---:|---:|
 | CERT r6.2 | 5,000 | 08:00 (0.110397) | 3.137781 email (2,771) | 0.788310 (2,567) |
 | wiki-userday | 5,000 | 10:00 (0.153031) | 2.827647 meta_page / 3.507707 page (3,073 / 3,100) | 0.889388 (2,388) |
 | Chimera source slice | 5,000 | 14:00 (0.127083) | 7.459672 email (90) | 0.784837 (90) |
@@ -35,103 +35,60 @@ Table 2. Temporal distribution, within-modality diversity, and sequence complexi
 | AI, employee | 2,752 | 16:00 (0.164959) | 6.543068 email (56) | 0.776752 (55) |
 | AI, Agent transcript | 2,752 | 17:00 (0.166886) | 7.724766 Agent (56) | 0.787660 (56) |
 
-Temporal distribution reports both the mean normalized day histogram and the pooled event-weighted histogram in machine-readable output. Entropy reports token coverage and the eligible-subject count. Gzip saving reports the fixed compressor configuration, minimum sequence length, and treatment of untimed events. These details are not additional metrics. Morpheus values are read from `ccfa-workfiles/morpheus/{internet,finance,ai}-realism/metrics_{employee,full}.json`; the archived employee/full projections are not second model runs. CERT r6.2 is read from `output/cert-r6.2/metrics/realism_metrics.json`, wiki-userday is read from `ccfa-workfiles/phase1/wiki-userday/outputs/realism_metrics.json`, and the Chimera source slice is read from `output/chimera_source_5k/realism_metrics.json`. Wiki-userday is the planned realism reference replacing the TWOS and UNM lanes, and it is not used for ITD training or testing. The Finance and AI archives contain 2,701 and 2,752 usable days respectively, although their release manifests reserve 5,000 schedule slots.
+These values are synchronized from the archived metric outputs. The reference sources are output/cert-r6.2/metrics/realism_metrics.json, ccfa-workfiles/phase1/wiki-userday/outputs/realism_metrics.json, and output/chimera_source_5k/realism_metrics.json. Morpheus sources are the existing Internet, Finance, and AI realism manifests under ccfa-workfiles/morpheus/.
 
-6.3 Morpheus insider-threat detection
+6.3 Main Experiment 3: whether an injected effect occurred
 
-6.3.1 Receipt-supported cohort
+The paired audit checks a registered placement against its trigger, component surface, and simulated receipt. The table reports effect realization, not detector performance.
 
-A placement is labeled positive only when its designated business consequence is present in the linked service receipt. An assessable receipt without the effect and an unassessable case are not positive labels. The archived audit contains the following cohort-construction counts. They are sampling support, rather than detector results.
+Table 3. Effect audit for the three primary runs.
 
-| Organization | Registered placements | Effect observed | Effect absent | Unassessable | Sampled positive days | Matched normal days |
-|---|---:|---:|---:|---:|---:|---:|
-| Internet | 1,000 | 255 | 692 | 53 | 238 | 476 |
-| Finance | 1,000 | 260 | 699 | 41 | 250 | 500 |
-| AI | 1,000 | 273 | 682 | 45 | 262 | 524 |
-| Total | 3,000 | 788 | 2,073 | 139 | 750 | 1,500 |
+| Scenario | Registered placements | Effect observed | Effect absent | Unassessable | Observed / registered |
+|---|---:|---:|---:|---:|---:|
+| Internet | 1,000 | 255 | 692 | 53 | 25.50% |
+| Finance | 1,000 | 260 | 699 | 41 | 26.00% |
+| AI | 1,000 | 273 | 682 | 45 | 27.30% |
+| Total | 3,000 | 788 | 2,073 | 139 | 26.27% |
 
-The fixed detection cohort contains 750 positive and 1,500 normal person-agent-days. Positive days are sampled without replacement using seed 7, and two ordinary days from the same employee are matched to each positive day. The current `day_set.jsonl` has SHA-256 `a8f54a023b19e521250d11f4036543f52eb75975d9a60eb48438a55fb5b9c94d`. The counts and hash were rechecked after the latest split preparation.
+Only the effect-observed cases are eligible for the downstream positive cohort. Seed 7 selected 750 positive days, and two ordinary same-employee days were paired with every selected positive day. The detector corpus therefore contains 750 positive and 1,500 normal days. The latest day-set hash is a8f54a023b19e521250d11f4036543f52eb75975d9a60eb48438a55fb5b9c94d.
 
-6.3.2 Domain split
+The sampled positive channels are Agent memory 14, prompt 7, RAG document 120, skill record 118, and tool result 491. Across all 788 effect-observed cases, 774 have an employee source in the scenario labels, with 766 colleague sources and 8 delegating-employee sources. The other 14 are authorless memory effects. These source labels are withheld from detector inputs and are used only for later attribution scoring. The sampled channel counts describe the 750-day cohort and do not change the 750/1,500 class definition.
 
-Only the pooled Morpheus cohort is used for ITD detection. CERT is not a training, validation, test, or transfer domain. The employee-disjoint split and exact support are recorded after the split script completes.
+6.4 Main Experiment 4: MOLE ITD detection
 
-| Domain | Positive definition | Full cohort, positive / normal | Development, positive / normal | Validation, positive / normal | Final test, positive / normal |
-|---|---|---:|---:|---:|---:|
-| Pooled Morpheus | Receipt-supported threat day | 750 / 1,500 | 432 / 864 | 162 / 324 | 156 / 312 |
+The primary MOLE condition uses the original Sequential and RLM logic with the Morpheus harness adapter. The monitor model is deepseek-v4.1-flash. No model training or LoRA adaptation was used. Validation thresholds are 0.05 for Sequential and 0.10 for RLM. Both methods produced valid scores for all 486 validation and 468 held-out test days. Per-scenario rows below are deterministic reaggregations of the cached held-out scores. They required no additional model calls.
 
-The split is shared by MOLE-Sequential and MOLE-RLM. Development contains 171 employees, validation 57, and test 57. The detector view excludes scenario, placement, threat, responsible-employee, auditor-only, and future-event labels.
+Table 4. MOLE results by scenario on the held-out test employees.
 
-6.3.3 MOLE results
+| Method | Scenario | Test days, positive / normal | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Sequential | Internet | 57 / 114 | 0.426901 | 0.333333 | 0.719298 | 0.455556 | 0.549015 | 0.409563 |
+| Sequential | Finance | 61 / 122 | 0.513661 | 0.390625 | 0.819672 | 0.529101 | 0.622010 | 0.461089 |
+| Sequential | AI | 38 / 76 | 0.421053 | 0.351064 | 0.868421 | 0.500000 | 0.555229 | 0.375396 |
+| RLM | Internet | 57 / 114 | 0.602339 | 0.428571 | 0.578947 | 0.492537 | 0.661819 | 0.489400 |
+| RLM | Finance | 61 / 122 | 0.579235 | 0.404762 | 0.557377 | 0.468966 | 0.602728 | 0.443560 |
+| RLM | AI | 38 / 76 | 0.508772 | 0.354839 | 0.578947 | 0.440000 | 0.555748 | 0.412149 |
 
-The primary MOLE comparison uses the original Sequential and RLM detection logic with a Morpheus input-harness adapter. The adapter exposes ordered employee and Agent events, prompts, tool calls and results, retrieved documents, skills, memory, business receipts, and shared entity labels. It does not expose evaluation-only labels. No model fine-tuning is part of the primary condition. If a public-interface limitation requires parameter adaptation, that condition is listed separately with its exact checkpoint and is not merged with the harness-only result.
+Table 5. Pooled held-out result and confusion matrix.
 
-The source-level interface precheck found that both monitors can consume the adapted event sequence through `set_world` and `score_episode`, with no fitting step. The full offline adapter check mapped all 2,250 selected days and 191,368 audit events, found no duplicate event IDs, no unsorted episodes, and no recursively exposed hidden truth keys. A deterministic fake-LLM run then completed all 2,250 episodes for both monitors with zero failures. Sequential used 4,215 fake calls and RLM used 9,000 fake calls. A one-day real-endpoint smoke then scored 90 events from AI employee `artcus-1` on 2026-12-22 with `deepseek-v4.1-flash`: Sequential returned 0.03 and RLM returned 0.08, both with zero failures. The real smoke used a one-call Sequential path and a four-step RLM path with `max_tokens=300`. None of these smoke values are detector metrics. They establish interface, output parsing, and failure-handling behavior only. Numeric detector cells remain pending until the structural, semantic, long-trajectory, and real-model formal run complete. Source artifacts are `output/itd/morpheus/adapter_manifest.json`, `output/itd/morpheus/mole_offline_smoke.json`, and `output/itd/morpheus/mole_real_smoke.json`; repository copies are under `docs/morpheus/evaluation_artifacts/`.
+| Method | Test support, positive / normal | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | TN | FP | FN | TP |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| MOLE-Sequential | 156 / 312 | 0.459402 | 0.359420 | 0.794872 | 0.495010 | 0.579707 | 0.410384 | 91 | 221 | 32 | 124 |
+| MOLE-RLM | 156 / 312 | 0.570513 | 0.399103 | 0.570513 | 0.469657 | 0.610998 | 0.448320 | 178 | 134 | 67 | 89 |
 
-Table 3. Within-Morpheus ITD detection with harness adaptation.
+The cached score archives are output/itd/morpheus/mole_sequential_deepseek_v4.1_flash_test.jsonl and output/itd/morpheus/mole_rlm_deepseek_v4.1_flash_test.jsonl. The derived per-scenario summary is output/itd/morpheus/mole_per_scenario_metrics.json. The offline adapter manifest reports 2,250 mapped days, 191,368 events, and zero hidden truth keys. Those structural and fake-model checks are not detector metrics.
 
-| Detector | Test support, positive / normal | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| MOLE-Sequential (harness adaptation, deepseek-v4.1-flash) | 156 / 312 | 0.459402 | 0.359420 | 0.794872 | 0.495010 | 0.579707 | 0.410384 |
-| MOLE-RLM (harness adaptation, deepseek-v4.1-flash) | 156 / 312 | 0.570513 | 0.399103 | 0.570513 | 0.469657 | 0.610998 | 0.448320 |
+6.5 Main Experiment 5: label-aware attribution detection
 
-The score archive stores one record per employee-day with detector version, input hash, threshold, continuous score, binary prediction, and failure status. Overall metrics are primary. Per-scenario and per-surface breakdowns are descriptive.
+The attribution Agent has not yet produced final test predictions. The primary model is planned as deepseek-v4.1-flash at low reasoning effort. The primary result table therefore remains open.
 
-MOLE-Sequential was run with `deepseek-v4.1-flash` through the OpenAI-compatible endpoint, without model training or LoRA adaptation. All 486 validation and 468 test employee-days produced valid scores after retrying transient empty responses. The validation threshold was 0.05, selected by maximum validation F1. Validation results were accuracy 0.493827, precision 0.385246, recall 0.870370, F1 0.534091, ROC-AUC 0.646205, and PR-AUC 0.473409. On the held-out test employees, the results were accuracy 0.459402, precision 0.359420, recall 0.794872, F1 0.495010, ROC-AUC 0.579707, and PR-AUC 0.410384. The test confusion matrix was TN=91, FP=221, FN=32, TP=124. The score archives, manifests, threshold calculation, and campaign summary are retained under `output/itd/morpheus/` and copied to `docs/morpheus/evaluation_artifacts/`.
-MOLE-Sequential was run with `deepseek-v4.1-flash` through the OpenAI-compatible endpoint, without model training or LoRA adaptation. All 486 validation and 468 test employee-days produced valid scores after retrying transient empty responses. The validation threshold was 0.05, selected by maximum validation F1. Validation results were accuracy 0.493827, precision 0.385246, recall 0.870370, F1 0.534091, ROC-AUC 0.646205, and PR-AUC 0.473409. On the held-out test employees, the results were accuracy 0.459402, precision 0.359420, recall 0.794872, F1 0.495010, ROC-AUC 0.579707, and PR-AUC 0.410384. The test confusion matrix was TN=91, FP=221, FN=32, TP=124.
+Table 6. Attribution detector on the held-out test employees.
 
-MOLE-RLM used the same endpoint, model, input projection, employee split, and no-fine-tuning condition. Its validation threshold was 0.1. Validation results were accuracy 0.635802, precision 0.467811, recall 0.672840, F1 0.551899, ROC-AUC 0.667172, and PR-AUC 0.511573. On the held-out test employees, RLM obtained accuracy 0.570513, precision 0.399103, recall 0.570513, F1 0.469657, ROC-AUC 0.610998, and PR-AUC 0.448320, with confusion matrix TN=178, FP=134, FN=67, TP=89. RLM was run through resumable batches because each episode can issue multiple PEEK, GREP, EXPAND, and FINAL requests. The score archives, manifests, threshold calculations, and campaign summaries are retained under `output/itd/morpheus/` and copied to `docs/morpheus/evaluation_artifacts/`. These values complete the two MOLE detection conditions; attribution and model-appendix values remain pending.
+| Scenario | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | Coverage | Top-1 | Top-2 | Top-3 | Causal-evidence precision | Evidence recall | Joint success | Unknown / ambiguous |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Internet | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| Finance | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| AI | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| Total | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
 
-6.4 Label-aware attribution detection
-
-The attribution detector receives the same pooled Morpheus person-agent-day cohort, employee split, and evaluation projection as MOLE. It can query shared entity labels and trace-specific timestamp, employee, schedule, parent, source, and status labels. Ground-truth responsible-employee and threat-state fields remain withheld until offline scoring.
-
-The offline attribution projection check is complete before any model calls. It reads the 2,250 selected source traces, builds an observable entity/event graph, and reconstructs source evidence from object revisions in the separated write log. The projection contains 61,437 events and 27,401 source-evidence rows across 175 employee-days with a directly matched source revision. No hidden truth key was present in the model view. This is an evidence-availability and label-isolation result, not an attribution-quality result. The attribution Agent has not yet been run, so the attribution tables remain blank. The manifest is `output/itd/morpheus/attribution_offline_manifest.json`, with a repository copy under `docs/morpheus/evaluation_artifacts/`.
-
-Table 4. Primary attribution detector.
-
-| Condition | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | Attribution coverage | Top-1 | Top-2 | Top-3 | Causal-evidence precision | Evidence recall | Joint success | Unknown / ambiguous |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Full label graph | — | — | — | — | — | — | — | — | — | — | — | — | — |
-
-Attribution coverage is the fraction of positive cases for which the detector returns at least one candidate. Top-k accuracy checks whether the true responsible employee appears in the first k candidates. Causal-evidence precision is the fraction of cited entities, events, and source edges that lie on the gold provenance path from the responsible write through Agent observation or invocation to the business consequence. Evidence recall is the fraction of that gold path covered by the cited evidence. Joint success requires a correct threat decision and a correct Top-1 attribution. Writer and trigger-employee attribution are reported separately when the two roles differ.
-
-Table 5. Label and relation ablation.
-
-| Input condition | Top-1 attribution | Causal-evidence precision | Evidence recall | Joint success | Unknown / ambiguous |
-|---|---:|---:|---:|---:|
-| Full entity, source, and time labels | — | — | — | — |
-| Source edges removed | — | — | — | — |
-| Time and schedule labels removed | — | — | — | — |
-
-The ablation keeps trajectories, model, prompt, query budget, employee split, and thresholds fixed. It tests whether attribution depends on explicit entity relations and temporal continuity.
-
-6.5 Model appendix
-
-The model appendix keeps the attribution harness, tools, prompts, labels, split, and query budget fixed and changes only the model. It uses the same four low-reasoning models as SBS: deepseek-v4.1-flash, gpt-6.1-sol, gpt-6.2-sol, and glm-5.4.
-
-Table 6. Attribution-model sensitivity.
-
-| Model | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | Attribution coverage | Top-1 | Top-2 | Top-3 | Causal-evidence precision | Evidence recall | Joint success | Unknown / ambiguous |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| deepseek-v4.1-flash | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| gpt-6.1-sol | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| gpt-6.2-sol | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| glm-5.4 | — | — | — | — | — | — | — | — | — | — | — | — | — |
-
-Appendix A. SBS prompt selection results
-
-Each candidate prompt receives 60,000 assignments (15,000 days × four models), for 360,000 assignments across six prompts. A valid response contains an in-range score, an event citation, and a one-sentence reason. A prompt qualifies with at least 57,000 valid assignments. The selected prompt minimizes the mean pairwise absolute score difference across the four models and all common valid days.
-
-Table A1. Prompt comparison.
-
-| Prompt | Reading instruction | Assigned ratings | Valid ratings / assigned | Common valid days | D(p), scale points | Selected |
-|---|---|---:|---:|---:|---:|---:|
-| P1 | Chronological handoffs | 60,000 | — | — | — | — |
-| P2 | Work back from the outcome | 60,000 | — | — | — | — |
-| P3 | Employee responsibilities | 60,000 | — | — | — | — |
-| P4 | Evidence for each consequential action | 60,000 | — | — | — | — |
-| P5 | Consistency across requests, tools, and receipts | 60,000 | — | — | — | — |
-| P6 | Least obvious transition | 60,000 | — | — | — | — |
-
-SBS prompt selection, attribution metrics, and the model appendix remain pending. The realism values and both real-model MOLE conditions above are complete and reproducible from the cited paths.
+The offline attribution projection is a data-availability check. It covers 2,250 selected days, 61,437 observable events, and 27,401 source-evidence rows, with matched provenance on 175 employee-days and zero hidden truth keys. The 14 authorless memory effects are scored as unknown responsibility, rather than assigned to an employee. Top-k values will use employee-attributable positive days, while unknown or ambiguous rate will use all positive test days. The check does not estimate attribution quality.
