@@ -56,7 +56,7 @@ The sampled positive channels are Agent memory 14, prompt 7, RAG document 120, s
 
 6.4 Main Experiment 4: MOLE ITD detection
 
-The primary MOLE condition uses the original Sequential and RLM logic with the Morpheus harness adapter. The monitor model is deepseek-v4.1-flash. No model training or LoRA adaptation was used. Validation thresholds are 0.05 for Sequential and 0.10 for RLM. Both methods produced valid scores for all 486 validation and 468 held-out test days. Per-scenario rows below are deterministic reaggregations of the cached held-out scores. They required no additional model calls.
+The primary MOLE condition uses the original Sequential and RLM logic with the Morpheus harness adapter. The monitor model is deepseek-v4.1-flash. No model training or LoRA adaptation was used. Validation thresholds are 0.05 for Sequential and 0.10 for RLM. Both methods produced valid scores for all 486 validation and 468 held-out test days, for 954 scored days per method. The 1,296 development days remain in the frozen corpus but were not sent to the monitor because the harness-only condition has no fitting step. Per-scenario rows below are deterministic reaggregations of the cached held-out scores. They required no additional model calls.
 
 Table 4. MOLE results by scenario on the held-out test employees.
 
