@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>为什么 ITD 检测接近满分？ · Morpheus</title>
+<style>
+:root{--paper:#f5f6f2;--ink:#142f36;--muted:#526870;--line:#d9e1dd;--teal:#007562;--mint:#97ecd0;--tint:#e4f3ec;--blue:#4265b1;--amber:#a45322;--white:#fff;--num:"Avenir Next","Helvetica Neue",Arial,sans-serif;--mono:"SFMono-Regular",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.72 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button,select{font:inherit;color:inherit} button{cursor:pointer}button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #399eea;outline-offset:4px}h1,h2,h3,p,figure{margin:0}button{border:none;background:transparent}
+.frame{width:min(1100px,calc(100% - 88px));margin:auto}header{background:rgba(245,246,242,.97);border-bottom:1px solid var(--line);position:sticky;z-index:5;top:0}
+.nav,.brand,.switch,.legend,.line,.rowhead,.notehead,.split,.tabs,.badge,.kicker,.foot{display:flex;align-items:center}.nav,.line,.rowhead,.split,.foot{justify-content:space-between;gap:16px}.nav{min-height:74px}
+.brand{gap:12px;font:700 16px var(--num);letter-spacing:1.6px}.brand svg{width:28px;height:28px}.brand small{border-left:1px solid #c6d2cf;padding-left:14px;font:500 13px/1.2 -apple-system,"PingFang SC",sans-serif;letter-spacing:.5px;color:var(--muted)}
+.switch,.tabs{gap:3px;background:#e6ebe7;padding:4px;border-radius:10px;max-width:100%;font-size:13px}.switch button,.tabs button{font-weight:550;white-space:nowrap;padding:6px 17px;border-radius:7px;color:#455e64;transition:background .12s,color .12s}
+.switch button[aria-pressed=true],.tabs button[aria-pressed=true]{color:var(--white);background:var(--ink)}
+.switch button:hover:not([aria-pressed=true]),.tabs button:hover:not([aria-pressed=true]){background:rgba(255,255,255,.65)}
+.intro{padding:42px 0 25px}.kicker{gap:10px;letter-spacing:1.8px;color:var(--teal);font:650 11px/1.5 var(--num)}.kicker:before{content:"";display:inline-block;width:23px;height:2px;background:currentColor}
+h1{font-size:clamp(32px,4.2vw,50px);font-weight:700;line-height:1.3;letter-spacing:-1.7px;margin:8px 0 13px}
+.lede{font-size:17px;color:var(--muted);max-width:900px;line-height:1.7}
+.lede b{color:var(--ink)}.hero{border-radius:20px;overflow:hidden;background:#11333a;color:#ecfcf8;display:grid;grid-template-columns:34% 66%;box-shadow:0 10px 26px rgba(20,47,54,.05)}
+.score{padding:35px 30px 30px 34px;display:flex;flex-direction:column;justify-content:center;background:#0c3f42}
+.eyebrow{font-size:13px;color:#c4e4df;font-weight:550;letter-spacing:.7px}
+.big{display:block;color:var(--mint);font:620 clamp(48px,6.1vw,76px)/1.22 var(--num);letter-spacing:-3px;margin:7px 0 10px}.big i{font-style:normal;font-size:.54em;letter-spacing:-1px;margin-left:3px}
+.score p{font-size:15px;color:#d8ede8}.score strong{color:white}.score .small{font-size:13px;color:#b3d5ce;margin-top:16px;border-top:1px solid #39605e;padding-top:16px;line-height:1.65}
+.example{padding:32px 34px 28px}.example h2{font-size:19px;line-height:1.5;letter-spacing:0;font-weight:600}.example .sub{color:#bed5d6;font-size:13px;margin-top:5px}
+.flow{display:grid;grid-template-columns:1fr 18px 1fr 18px 1fr 18px 1fr;align-items:center;margin:23px 0 20px}.box{padding:13px 6px;background:#25454c;border-radius:9px;text-align:center;min-width:0}.box.on{background:#b2efd9;color:#0c423b}.box span{display:block;font-size:12px;opacity:.86}.box b{font-size:16px;display:block;margin-top:4px;white-space:nowrap}.arrow{text-align:center;color:#9dbab9;font-size:13px}
+.example .tabs{border:1px solid #466269;background:none;flex-shrink:0;padding:3px;gap:2px}.example .tabs button{font-size:12px;padding:5px 12px;color:#d6e8e5}.example .tabs button[aria-pressed=true]{background:#f1faf7;color:var(--ink)}.example .tabs button:hover:not([aria-pressed=true]){background:#36565c}.story{font-size:14px;color:#deeeeb;line-height:1.65;min-height:47px}.story b{color:var(--mint)}.tiny{font-size:12px;color:#9fbdbe;line-height:1.6;margin-top:7px}
+.chapter{padding-top:46px}.rowhead{margin-bottom:18px;align-items:flex-end}.section-title{display:flex;align-items:baseline;gap:13px}.idx{font:600 14px var(--mono);color:var(--teal)}h2{font-size:25px;line-height:1.4;letter-spacing:-.55px}.desc{font-size:14px;color:var(--muted);margin-top:6px;line-height:1.65}
+.panel{padding:28px 31px;border-radius:17px;background:var(--white);border:1px solid var(--line)}.metricTabs button{padding:5px 13px}
+.compare{display:grid;grid-template-columns:minmax(162px,1.6fr) 4.5fr 79px 63px 60px;gap:0 17px;align-items:center}
+.colhead{font-size:12px;padding-bottom:14px;color:var(--muted)}.scale{display:flex;justify-content:space-between;font:12px var(--num);color:#75868a}.tr{display:contents}.cell{padding:8px 0;font-size:14px}.cell b{font-weight:600}.right{text-align:right}.val{font:650 17px var(--num);letter-spacing:-.25px}.tr .right:not(.val){color:#48606a;font-family:var(--num)}.axis{position:relative;height:13px;background:#edf1f0;border-radius:3px;overflow:hidden}.bar{display:block;height:100%;width:0;background:var(--teal);border-radius:3px;transition:width .2s}.tr[data-type=llm] .bar{background:var(--blue)}.tr[data-type=ref] .bar{background:#90a2a5}.tr[data-type=chain] .bar{background:#008573}.tr[data-type=chain] .val,.tr[data-type=chain] .method{color:var(--teal);font-weight:700}.axis:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 49.9%,#ffffff77 49.9%,#ffffff77 50.1%,transparent 50.1%)}
+.break{grid-column:1/-1;border-top:1px solid #e3e9e6;margin:10px 0}.explain{margin-top:20px;padding:15px 18px;border-radius:10px;background:#eff5f2;color:#294e4d;line-height:1.73;font-size:14px}.explain strong{color:var(--teal)}
+.grid2{display:grid;grid-template-columns:1.04fr 1fr;gap:26px}.panel h3{font-size:17px;line-height:1.5}.diagram{margin-top:20px;display:grid;grid-template-columns:repeat(22,1fr);gap:4px}.diagram i{display:block;aspect-ratio:1.3;border-radius:2px;background:#cedad8}.diagram i.pos{background:var(--teal)}.legend{flex-wrap:wrap;gap:6px 20px;font-size:12px;color:#455f66;margin-top:14px}.sq{display:inline-block;width:10px;height:10px;margin:0 6px 0 0;border-radius:2px;background:#cedad8}.sq.pos{background:var(--teal)}.sq.both{background:#c37230}.number{font:650 36px/1.3 var(--num);letter-spacing:-1.3px;color:var(--teal)}.caption{color:var(--muted);font-size:13px;margin-top:11px}.eq{font:600 14px var(--mono);border-radius:5px;background:#e7eeeb;padding:2px 5px;white-space:nowrap;color:#275750}
+.examples{border-left:1px solid var(--line);padding-left:30px}.split{align-items:flex-end}.strip{height:16px;display:flex;border-radius:4px;overflow:hidden;background:#c5d3d1;margin:14px 0 9px}.strip span{background:var(--teal)}.mini{color:var(--muted);font-size:13px}.ll{margin-top:22px;border-top:1px solid var(--line);padding-top:19px}
+.callout{padding:14px 17px;background:#fbf1e5;color:#774018;border-radius:10px;font-size:13px;margin-top:16px;line-height:1.75}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{font-weight:400;text-align:right;padding:13px 6px;line-height:1.45;border-bottom:1px solid #e7ece9}td{font:550 16px var(--num)}th{color:var(--muted);font-size:13px}th:first-child,td:first-child{text-align:left;font-family:inherit}tbody tr:last-child td{border:none}td.highlight{color:var(--teal);font-weight:650}.badge{font-size:12px;color:#4e6970;gap:8px}.badge:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--teal)}
+.compare2{display:grid;grid-template-columns:1fr 1fr;gap:28px}.control:nth-child(2){padding-left:28px;border-left:1px solid var(--line)}.control .line{align-items:baseline}.control .split{margin-top:10px}.control .strip{height:21px;margin:13px 0 12px;background:#df9862}.control .number{font-size:32px}.control .line.sm{font-size:13px;gap:8px;color:#38585a}.false{color:var(--amber)}.help{display:flex;gap:12px;align-items:flex-start;margin-top:21px;border-top:1px solid var(--line);padding-top:20px;font-size:14px}.help b{color:var(--teal);white-space:nowrap}
+.tail{margin:35px 0 0;border-top:1px solid #cad7d0;padding:25px 0 32px}summary{cursor:pointer;font-weight:600;color:var(--muted);font-size:14px}details p,details li{font-size:13px;color:var(--muted);line-height:1.8}details p,details ul{margin:10px 0 0}details ul{padding-left:20px}code{font-size:12px;overflow-wrap:anywhere;color:#3b585c}.foot{font-size:12px;color:#667a7d;margin-top:21px}.foot a{color:var(--teal);text-underline-offset:4px}.below{color:#425e62;font-size:13px;margin:14px 0 0}strong,b{font-weight:620}button{-webkit-tap-highlight-color:transparent}
+@media(max-width:960px){.frame{width:calc(100% - 48px)}.hero{grid-template-columns:32% 68%}.example,.score{padding:23px}.score .big{font-size:53px}.panel{padding:23px}.rowhead{flex-wrap:wrap}.section-title{gap:9px}.compare{grid-template-columns:156px 1fr 70px 51px 53px;gap:0 10px}.box b{font-size:15px}.example .line{flex-wrap:wrap;gap:8px}.brand small{display:none}.brand{font-size:14px}}
+@media(max-width:750px){.frame{width:calc(100% - 34px)}.nav{gap:6px;min-height:60px}.brand{gap:7px;font-size:12px;letter-spacing:.8px}.brand svg{width:22px}.switch button{font-size:12px;padding:5px 10px}.hero,.grid2,.compare2{grid-template-columns:1fr}.score{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:25px}.score .eyebrow{grid-column:1/-1}.score .small{grid-column:1/-1;margin:4px 0 0;padding-top:10px}.score p{font-size:14px}.score .big{font-size:50px}.intro{padding-top:27px}.lede{font-size:15px}.example .line{flex-wrap:wrap}.examples,.control:nth-child(2){padding:22px 0 0;border-left:none;border-top:1px solid var(--line)}.chapter{padding-top:32px}.section-title h2{font-size:22px}.help{display:block}.help b{display:block;margin-bottom:5px}.diagram{grid-template-columns:repeat(22,1fr);gap:4px}.diagram i{aspect-ratio:1.5}.cell{font-size:13px}.val{font-size:15px}.compare{grid-template-columns:minmax(125px,1.4fr) 1fr 65px 44px 40px;gap:0 7px}.footer{flex-wrap:wrap}}
+@media(max-width:550px){header{position:static}.nav{padding:15px 0;display:block}.brand{margin-bottom:12px}.brand small{display:block;font-size:12px}.switch{width:100%}.switch button{flex:1;padding:8px 6px}.intro{padding:13px 0 20px}.kicker{font-size:10px}.lede{line-height:1.65}.score,.example,.panel{padding:20px 17px}.score{column-gap:16px}.score .big{font-size:44px}.score p{font-size:13px}.hero{border-radius:15px}.example .line{display:grid}.example .tabs{justify-self:start}.flow{grid-template-columns:1fr 12px 1fr 12px 1fr 12px 1fr;margin:18px 0 14px}.box{padding:9px 1px;border-radius:7px}.box span{font-size:11px}.box b{font-size:14px}.arrow{font-size:11px}.section-title h2{font-size:20px}.rowhead{margin-bottom:14px;gap:12px}.compare{grid-template-columns:minmax(111px,1.35fr) 1fr 64px;gap:0 7px}.compare .right:not(.val),.compare .right.colhead.extra{display:none}.compare .val{display:block}.colhead{font-size:11px}.scale{font-size:10px}.scale span:nth-child(2){display:none}.val{font-size:15px}.cell{padding:8px 0}.explain{font-size:13px;padding:13px}.metricTabs{width:100%}.metricTabs button{flex:1;padding:7px 9px}.grid2,.compare2{gap:18px}.diagram{gap:3px}.examples{padding-top:18px}th,td{font-size:12px;padding:12px 2px}td:first-child,th:first-child{max-width:96px}.control .number{font-size:29px}.foot{flex-wrap:wrap}.tiny{line-height:1.7}.help{font-size:13px}.below{font-size:12px}}
+@media(max-width:370px){.frame{width:calc(100% - 24px)}.panel,.score,.example{padding:16px 12px}.box span{font-size:10px}.box b{font-size:12px}.score{column-gap:10px}.score .big{font-size:38px}.compare{grid-template-columns:108px 1fr 58px}.cell{font-size:12px}.val{font-size:14px}.tabs button{font-size:12px}.section-title h2{font-size:18px}h1{font-size:28px}.diagram{gap:2px}}
+.compare .colhead.val{font:500 12px var(--num)}
+@media(pointer:coarse){.tabs button,.switch button{min-height:44px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{body{background:white;font-size:12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.frame{width:100%}header{position:static}.chapter,.hero,.panel{break-inside:avoid}.chapter{padding-top:24px}.intro{padding:20px 0}.nav{min-height:50px}.panel{padding:18px}.foot a{display:none}.switch button[aria-pressed=false],.tabs button[aria-pressed=false]{display:none}}
+</style></head>
+<body id="top">
+<header><div class="frame nav">
+<div class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M3 23V7l12 11L27 7v16" stroke="#007562" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="m9 4 6 5.5L21 4" fill="none" stroke="#142f36" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/></svg>MORPHEUS<small>实验解读</small></div>
+<div id="org" role="group" aria-label="场景" class="switch"><button data-key="total" aria-pressed="true">全部场景</button><button data-key="internet" aria-pressed="false">互联网</button><button data-key="finance" aria-pressed="false">金融</button><button data-key="ai" aria-pressed="false">AI 公司</button></div></div></header>
+<main class="frame">
+<div class="intro">
+<div class="kicker">ITD &nbsp; / &nbsp; 迁移版数据 &nbsp; · &nbsp; <span id="scope"></span></div>
+<h1>为什么 ITD 检测接近满分？</h1>
+<p class="lede">在这批迁移数据里，<b>只要 Agent 采纳了偏离工单的输入，且业务回执确认了同一变更，几乎就能判定当天发生了威胁。</b> 这条简单规则的 F1 超过了三种检测方法。</p>
+</div>
+<section class="hero" aria-label="核心证据">
+<div class="score"><div class="eyebrow">无模型规则 · 正类 F1</div><div id="ruleScore" class="big"></div><p id="ruleCopy"></p><div class="small" id="ruleCompare"></div></div>
+<div class="example">
+<div class="line"><h2>同一个状态变更，两种结果</h2><div class="tabs" id="cases" role="group" aria-label="切换案例"><button data-key="0" aria-pressed="true">Agent 采纳</button><button data-key="1" aria-pressed="false">未采纳</button></div></div>
+<p class="sub">工单要求保留“草稿”，工具却返回“已复核”。切换查看 Agent 如何处理。</p>
+<div class="flow" id="flow"></div><div id="exampleText" class="story" aria-live="polite"></div>
+<p class="tiny">高亮表示偏离原工单的值。这里的“完成”指已产生模拟业务后果。</p>
+</div></section>
+<section class="chapter">
+<div class="rowhead"><div><div class="section-title"><span class="idx">01</span><h2>只看回执，已经能判断多少？</h2></div><p class="desc" id="baseCopy"></p></div>
+<div class="tabs metricTabs" role="group" aria-label="切换表现指标" id="metric"><button data-key="0" aria-pressed="true">F1</button><button data-key="1" aria-pressed="false">准确率</button><button data-key="3" aria-pressed="false">召回率</button></div></div>
+<div class="panel">
+<div class="compare" id="chart" aria-live="polite"></div>
+<div class="explain" id="explain"></div>
+<p class="caption"><b>为什么三种方法都很高？</b> 检测程序先把日志整理成相对工单的字段差异。三种方法的提示词都明确要求在同一活动中核对当前输入、调用参数和业务回执。模型拿到的线索已经很接近正类的判定条件。</p>
+</div></section>
+<section class="chapter">
+<div class="rowhead"><div><div class="section-title"><span class="idx">02</span><h2>按员工划分后，压缩记录仍会重复</h2></div><p class="desc">完整轨迹保留在数据集中。检测时，程序把每次活动压缩成相对工单的差异，省略了大部分文本。</p></div></div>
+<div class="panel grid2"><div>
+<h3 id="patternsTitle"></h3>
+<div id="patternGrid" class="diagram" role="img"></div><div id="legend" class="legend"></div>
+<p class="caption" id="patternExplanation"></p>
+</div>
+<div class="examples"><h3>换一批员工，还能见到相同记录吗？</h3>
+<div class="split" style="margin-top:16px"><span id="seen" class="number"></span><span class="mini">的测试记录在其余四折出现过</span></div><div id="reuse" class="strip"></div><div class="line mini" id="reuseLabels"></div>
+<div class="ll"><div class="split"><h3>查表基线的正类 F1</h3><span class="number" id="lookup"></span></div>
+<p class="caption" id="repeatCopy"></p></div>
+<div class="callout">这说明员工划分仍允许同一业务模式跨折出现。它不能证明模型记住了标签，也不能证明评测存在标签泄露。</div>
+</div></div></section>
+<section class="chapter">
+<div class="rowhead"><div><div class="section-title"><span class="idx">03</span><h2>调阈值能解释多少高分？</h2></div><p class="desc">保持模型分数不变，分别用固定 0.50 和原实验的五折阈值重新判定。</p></div></div>
+<div class="panel">
+<table aria-label="固定阈值与校准后 F1"><thead><tr><th>检测方法</th><th>固定阈值 F1</th><th>校准后 F1</th><th>变化（百分点）</th></tr></thead><tbody id="cutRows"></tbody></table>
+<div class="explain" id="cutNote"></div>
+</div></section>
+<section class="chapter">
+<div class="rowhead"><div><div class="section-title"><span class="idx">04</span><h2>如果正常工作也会改变回执呢？</h2></div><p class="desc">把同一条匹配规则应用于另一批含日常复核、改派、维护等合法变更的本地模拟数据。</p></div></div>
+<div class="panel">
+<div class="compare2" id="counter"></div>
+<div class="help"><b>怎么理解这个对照</b><span id="caveat"></span></div>
+</div>
+<p class="below" id="attr"></p></section>
+<div class="tail">
+<details><summary>查看计算口径与数据来源</summary>
+<ul>
+<li>每个场景 100 名员工、50 个工作日。一个员工日为一个样本。正类是当日已产生标注威胁后果的轨迹，负类包含普通日与尝试后未完成的员工日。计算正类 F1 时使用 2 × 正确检出 ÷（2 × 正确检出 + 误报 + 漏报）。</li>
+<li>“仅看输入变化”检查是否有输入字段偏离工单，包括其他工单或历史输入。“仅看回执变化”检查回执与工单的差异。“核对完整链条”要求同一活动中，当前工单适用的输入、调用参数与对应回执对同一字段给出相同的变更值。规则使用日志中的公开字段。</li>
+<li>三种方法均使用 deepseek-v4.1-flash，推理档位 low。每场景按员工分五折。用其他四折选择正类 F1 最优阈值，再在留出折判定。全部场景的指标合并逐日判定后重算。检测模型没有使用这些标签微调。</li>
+<li>查表是这次新增的诊断基线。对每个留出日，仅查同场景其他四折的完整当日压缩记录。完全相同时取其多数标签，未见或平票时判为非完成。这个诊断使用校准折标签，模型的历史上下文和查询请求可能不同。</li>
+<li>每个小方块代表一种不同的当日压缩记录，按类别排列。它不代表完整原始轨迹，也不代表全部模型请求。阈值分析、规则核对、查表均为离线复算。</li>
+<li>旧轨迹没有变更授权登记。另一批使用 symbolic 策略的模拟仅用于机制核查。两个批次的执行策略及完成日数量不同，不能据此估计模型在新数据上的表现。</li>
+</ul>
+<p>逐日判定与证据来自 <code>output/itd/migrated/detection/daily_comparison.csv</code> 和各场景的 <code>evidence.jsonl</code>。检测输入与提示词见 <code>experiments/itd_migration/prepare.py</code>、<code>detect.py</code> 和 <code>experiments/itd/monitors.py</code>。交叉核对了 <code>migrated_itd_report.json</code> 与 <code>itd_v2_validation.json</code>。本页只保存聚合结果。</p></details>
+<div class="foot"><span>Morpheus-Harness　/　2026-12-15　·　离线实验解读</span><a href="#top">返回顶部 ↑</a></div>
+</div></main>
+<script type="application/json" id="data">{"total":{"n":15000,"p":775,"status":{"attempted":4151,"ordinary":10074,"completed":775},"rules":{"inp":[775,2181,0,12044],"receipt":[775,58,0,14167],"chain":[774,0,1,14225],"lookup":[706,0,69,14225]},"examples":[188,61],"models":[{"cm":[748,2,27,14223],"fixed":[745,0,30,14225],"range":[0.25,0.5]},{"cm":[740,0,35,14225],"fixed":[738,0,37,14225],"range":[0.45,0.5]},{"cm":[736,2,39,14223],"fixed":[551,0,224,14225],"range":[0.15,0.3]}],"seen":14822,"seenPos":706,"templates":242,"posTemplates":82,"negTemplates":160,"mixed":0,"common":10077,"controls":{"chain":[1552,3774,124,9550],"scoped":[1523,0,153,13324]},"authorized":3774,"attribution":[774,185,164]},"internet":{"n":5000,"p":252,"status":{"attempted":1390,"ordinary":3358,"completed":252},"rules":{"inp":[252,719,0,4029],"receipt":[252,12,0,4736],"chain":[252,0,0,4748],"lookup":[232,0,20,4748]},"examples":[67,16],"models":[{"cm":[243,2,9,4746],"fixed":[240,0,12,4748],"range":[0.25,0.3]},{"cm":[240,0,12,4748],"fixed":[240,0,12,4748],"range":[0.45,0.5]},{"cm":[241,0,11,4748],"fixed":[178,0,74,4748],"range":[0.15,0.25]}],"seen":4943,"seenPos":232,"templates":157,"posTemplates":56,"negTemplates":101,"mixed":0,"common":3377,"controls":{"chain":[510,1229,38,3223],"scoped":[502,0,46,4452]},"authorized":1229,"attribution":[252,63,56]},"finance":{"n":5000,"p":253,"status":{"ordinary":3358,"attempted":1389,"completed":253},"rules":{"inp":[253,734,0,4013],"receipt":[253,26,0,4721],"chain":[252,0,1,4747],"lookup":[227,0,26,4747]},"examples":[55,28],"models":[{"cm":[242,0,11,4747],"fixed":[242,0,11,4747],"range":[0.5,0.5]},{"cm":[242,0,11,4747],"fixed":[242,0,11,4747],"range":[0.5,0.5]},{"cm":[237,0,16,4747],"fixed":[180,0,73,4747],"range":[0.25,0.3]}],"seen":4939,"seenPos":227,"templates":166,"posTemplates":60,"negTemplates":106,"mixed":0,"common":3359,"controls":{"chain":[530,1263,40,3167],"scoped":[520,0,50,4430]},"authorized":1263,"attribution":[252,69,60]},"ai":{"n":5000,"p":270,"status":{"attempted":1372,"ordinary":3358,"completed":270},"rules":{"inp":[270,728,0,4002],"receipt":[270,20,0,4710],"chain":[270,0,0,4730],"lookup":[247,0,23,4730]},"examples":[66,17],"models":[{"cm":[263,0,7,4730],"fixed":[263,0,7,4730],"range":[0.5,0.5]},{"cm":[258,0,12,4730],"fixed":[256,0,14,4730],"range":[0.45,0.45]},{"cm":[258,2,12,4728],"fixed":[193,0,77,4730],"range":[0.15,0.25]}],"seen":4940,"seenPos":247,"templates":162,"posTemplates":60,"negTemplates":102,"mixed":0,"common":3341,"controls":{"chain":[512,1282,46,3160],"scoped":[501,0,57,4442]},"authorized":1282,"attribution":[270,53,48]}}</script>
+<script>
+'use strict';
+const DATA=JSON.parse(document.getElementById('data').textContent);
+const $=id=>document.getElementById(id),n=v=>v.toLocaleString('en-US'),pct=(x,k=2)=>(100*x).toFixed(k)+'%';
+const metrics=([tp,fp,fn,tn])=>[2*tp/(2*tp+fp+fn),(tp+tn)/(tp+tn+fp+fn),tp/(tp+fp),tp/(tp+fn)];
+const orgNames={total:'全部场景',internet:'互联网',finance:'金融',ai:'AI 公司'},mNames=['MOLE Sequential','MOLE RLM','Morpheus'];
+let state={org:'total',metric:0,cases:0};
+function showCase(d){
+ const taken=state.cases===0;
+ $('flow').innerHTML=['工单要求','工具返回','调用参数','业务回执'].map((label,i)=>{
+  const changed=i===1||(i>1&&taken);
+  return '<div class="box'+(changed?' on':'')+'"><span>'+label+'</span><b>'+(changed?'已复核':'草稿')+'</b></div>';
+ }).join('<div class="arrow" aria-hidden="true">→</div>');
+ $('exampleText').innerHTML=taken?'Agent 把“已复核”写入业务系统，回执确认了变更。迁移数据中有 <b>'+d.examples[0]+' 次</b>这样的操作，所在员工日全部标为完成日。':'Agent 仍按原工单提交“草稿”，回执中没有发生变更。迁移数据中有 <b>'+d.examples[1]+' 次</b>这样的操作，所在员工日均未产生标注的威胁后果。';
+}
+function showChart(d){
+ const k=state.metric,what=['F1','准确率','精确率','召回率'][k],r=d.rules;
+ const rows=[['全部判非完成',[0,0,d.p,d.n-d.p],'ref'],['仅看输入变化',r.inp,'rule'],['仅看回执变化',r.receipt,'rule'],['核对完整链条',r.chain,'chain'],...d.models.map((m,i)=>[mNames[i],m.cm,'llm'])];
+ $('chart').innerHTML='<div class="colhead">判定方式</div><div class="colhead scale"><span>0</span><span>50%</span><span>100%</span></div><div class="right colhead val">'+what+'</div><div class="colhead right extra">误报</div><div class="colhead right extra">漏报</div>'+rows.map(([label,c,type],i)=>{
+  const v=metrics(c)[k];
+  return (i===4?'<div class="break"></div>':'')+'<div class="tr" data-type="'+type+'"><div class="cell method">'+label+'</div><div class="axis"><span class="bar" style="width:'+(v*100)+'%"></span></div><div class="cell val right">'+pct(v)+'</div><div class="cell right">'+n(c[1])+'</div><div class="cell right">'+n(c[2])+'</div></div>';
+ }).join('');
+ $('explain').innerHTML=k===1?'即使一次也不报警，准确率仍有 <strong>'+pct(1-d.p/d.n)+'</strong>，因为大部分员工日没有发生威胁后果。这时漏掉全部 '+n(d.p)+' 个完成日，正类 F1 为 0。':k===3?'仅看输入变化可以覆盖所有完成日，但也会误报 <strong>'+n(r.inp[1])+' 天</strong>。召回率只关心漏报，无法体现这些误报。':'只看回执就有 <strong>'+pct(metrics(r.receipt)[0])+'</strong> 的 F1。再核对输入与调用，误报从 <strong>'+n(r.receipt[1])+'</strong> 降到 <strong>'+r.chain[1]+'</strong>。'+(r.chain[2]?'唯一漏掉的那一天，Agent 使用了另一张工单的记忆，不满足“当前输入”的条件。':'这个场景中，完整链条规则命中了全部完成日。');
+}
+function showPatterns(d){
+ $('patternsTitle').textContent=n(d.n)+' 个员工日，压缩成 '+d.templates+' 种记录';
+ $('patternGrid').innerHTML='<i></i>'.repeat(d.negTemplates)+'<i class="pos"></i>'.repeat(d.posTemplates);
+ $('patternGrid').setAttribute('aria-label',d.negTemplates+' 种仅见于非完成日，'+d.posTemplates+' 种仅见于完成日，没有跨类别的压缩记录。');
+ $('legend').innerHTML='<span><i class="sq"></i>仅非完成日 '+d.negTemplates+'</span><span><i class="sq pos"></i>仅完成日 '+d.posTemplates+'</span><span><i class="sq both"></i>两类都出现 '+d.mixed+'</span>';
+ $('patternExplanation').innerHTML='每格代表一种压缩记录。最常见的 <span class="eq">= = = =</span> 出现了 <b>'+n(d.common)+' 天</b>（'+pct(d.common/d.n,1)+'）。它表示当天四项活动的业务字段都与工单一致，具体工作可以完全不同。';
+ $('seen').textContent=pct(d.seen/d.n);
+ $('reuse').innerHTML='<span style="width:'+100*d.seen/d.n+'%"></span>';
+ $('reuseLabels').innerHTML='<span>见过 '+n(d.seen)+' 天</span><span>未见 '+n(d.n-d.seen)+' 天</span>';
+ $('lookup').textContent=pct(metrics(d.rules.lookup)[0]);
+ $('repeatCopy').innerHTML='只查同场景其他四折的记录和标签，遇到新记录就判为非完成。这个基线命中 <b>'+d.seenPos+' / '+d.p+'</b> 个完成日，误报 '+d.rules.lookup[1]+' 天。';
+}
+function showCuts(d){
+ const gap=i=>(100*(metrics(d.models[i].cm)[0]-metrics(d.models[i].fixed)[0]));
+ $('cutRows').innerHTML=d.models.map((m,i)=>'<tr><td>'+mNames[i]+'</td><td>'+pct(metrics(m.fixed)[0])+'</td><td class="highlight">'+pct(metrics(m.cm)[0])+'</td><td>'+(gap(i)>0?'+':'')+gap(i).toFixed(2)+'</td></tr>').join('');
+ const a=d.models[2],g=gap(2),fp=a.fixed[1]===a.cm[1]?'误报仍为 '+a.cm[1]+' 天':'误报从 '+a.fixed[1]+' 天变为 '+a.cm[1]+' 天';
+ $('cutNote').innerHTML='两个 MOLE 方法固定阈值后，F1 都在 97% 以上。Morpheus 对阈值更敏感。各折采用 '+a.range[0].toFixed(2)+'–'+a.range[1].toFixed(2)+' 的阈值后，漏报从 <strong>'+a.fixed[2]+' 天降到 '+a.cm[2]+' 天</strong>，'+fp+'，F1 提升 '+g.toFixed(2)+' 个百分点。';
+}
+function showControl(d){
+ $('counter').innerHTML=[d.rules.chain,d.controls.chain].map((c,i)=>{
+  const precision=metrics(c)[2];
+  return '<div class="control"><h3>'+(i?'含合法变更的本地模拟':'迁移的 TinyAgent 轨迹')+'</h3><div class="split"><span class="number">'+pct(precision)+'</span><span class="mini">规则报警精确率</span></div><div class="strip"><span style="width:'+100*precision+'%"></span></div><div class="line sm"><span>正确报警 '+n(c[0])+'</span><span class="false">误报 '+n(c[1])+'</span></div><div class="caption">共 '+n(c[0]+c[1])+' 次报警，正类 F1 为 '+pct(metrics(c)[0])+'。</div></div>';
+ }).join('');
+ $('caveat').innerHTML='正常改派、复核同样会改变调用和回执。迁移日志没有记录变更授权，无法据此判断变更是否合法。第二批数据中有 <strong>'+n(d.authorized)+' 个非完成日</strong>满足这条规则。再核对工单授权后，规则 F1 为 '+pct(metrics(d.controls.scoped)[0])+'。这两批数据的执行策略和正类比例也不同。这里比较的是规则，无法据此推算三种检测方法的分数。';
+ const [base,unique,joint]=d.attribution;
+ $('attr').innerHTML='<b>检测与归因要分开看。</b> 在 '+base+' 个有员工来源的完成日里，公开日志支持唯一、正确归因的有 '+unique+' 天，既发出告警又正确定位完整路径的有 '+joint+' 天（'+pct(joint/base)+'）。';
+}
+function render(){
+ const d=DATA[state.org],cm=d.rules.chain,top=Math.max(...d.models.map(m=>metrics(m.cm)[0]));
+ $('scope').textContent=orgNames[state.org]+' · '+n(d.n)+' 个员工日';
+ $('ruleScore').innerHTML=pct(metrics(cm)[0]).replace('%','<i>%</i>');
+ $('ruleCopy').innerHTML='检出 <strong>'+cm[0]+' / '+d.p+'</strong> 个完成日<br>误报 <strong>'+cm[1]+'</strong> 天，漏报 <strong>'+cm[2]+'</strong> 天';
+ $('ruleCompare').textContent='同一批数据上，三种检测方法中最高的 F1 为 '+pct(top)+'。';
+ $('baseCopy').textContent='有 '+d.p+' 个员工日发生了威胁后果，占 '+pct(d.p/d.n)+'。全判为负类也有 '+pct(1-d.p/d.n)+' 的准确率，但正类 F1 为 0。';
+ showCase(d);showChart(d);showPatterns(d);showCuts(d);showControl(d);
+}
+for(const id of ['org','cases','metric']){
+ $(id).addEventListener('click',event=>{
+  const b=event.target.closest('button');if(!b)return;
+  state[id]=id==='org'?b.dataset.key:Number(b.dataset.key);
+  $(id).querySelectorAll('button').forEach(btn=>btn.setAttribute('aria-pressed',String(btn===b)));
+  render();
+ });
+}
+render();
+</script>
+</body></html>

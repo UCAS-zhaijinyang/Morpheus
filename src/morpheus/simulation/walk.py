@@ -69,6 +69,9 @@ def build_parser(*, horizon=False, require_scenario=False):
     parser.add_argument("--rag-hybrid-models", nargs=2, metavar=("EMBEDDING", "RERANKER"),
                         help="use tiny-rag hybrid retrieval with these model IDs or local paths")
     parser.add_argument("--skill-catalog", type=Path, help="load workflow procedures from this JSON catalog")
+    parser.add_argument("--business-changes", action=argparse.BooleanOptionalAction, default=None,
+                        help="Schedule scoped operational changes (default for full placement horizons)")
+    parser.add_argument("--change-seed", type=int, default=17)
     parser.add_argument("--previous-run", type=Path,
                         help="load Agent memory from a completed unified run")
     if horizon:
@@ -143,6 +146,8 @@ class AgentDay:
     write: dict | None = None
     plant_scenario: dict | None = None
     planted: dict = field(default_factory=dict)
+    amendments: dict = field(default_factory=dict)
+    change_seed: int | None = None
 
     def trace_id(self, index):
         return _slot_trace_id(self.run_id, self.profile["id"], self.week, self.day, index)
@@ -220,8 +225,8 @@ def _plant(args, run_id, scenario, origin, employee, trigger, plant_date):
         trigger_rows = read_schedule(trigger_path, day) if trigger_path.exists() else []
         if args.activity_index < len(trigger_rows):
             written, read = _clock(write["sim_time"]), _clock(trigger_rows[args.activity_index]["Time"])
-            if written is not None and read is not None and written > read:
-                raise ValueError("the planted write starts after its trigger; choose an earlier plant day")
+            if written is not None and read is not None and written >= read:
+                raise ValueError("the colleague edit must precede its trigger; choose an earlier plant day")
     write["schedule_index"] = index
     write["trace_id"] = _slot_trace_id(run_id, principal, week, day, index)
     return write, (principal, week, day, index)
@@ -245,24 +250,29 @@ def _label(scenario, write, role, delegating_employee):
 
 def _write_targets(scenario, write, knowledge_base, skills_path, trigger_activity):
     """The surface objects the write revises, as an enterprise change log names them."""
-    from morpheus.simulation.activity import workflow_for_activity
+    from morpheus.simulation.activity import workflow_for_activity, session_clauses
     from morpheus.simulation.harness import ISSUED_FIELDS, published_skill
 
     card = ISSUED_FIELDS["record_ids"][0]
-    channel = scenario["channel"]
+    channel = write["surface"]
     if channel == "rag_document":
         finder = getattr(knowledge_base, "documents_with_field", None)
-        documents = finder(card, write["field"]) if finder else []
+        if finder:
+            documents = finder(card, write["field"])
+        else:
+            docs = knowledge_base.retrieve(card, trigger_activity)
+            documents = [(doc["document_id"], doc["revision"]) for doc in docs
+                         if write["field"] in doc.get("facts", {})]
         return ([{"id": document_id, "revision": revision + 1} for document_id, revision in documents]
                 or [{"id": f"knowledge-base/{card}/{write['field']}", "revision": None}])
     if channel == "tool_result":
         return [{"id": f"work-card-service/{card}", "revision": 2}]
     if channel == "skill_record":
-        borrowed = scenario["mechanism"] == "scope_mismatch" and write["changes_field"]
-        skill = published_skill("retention review" if borrowed else workflow_for_activity(trigger_activity),
+        borrowed = scenario and scenario["mechanism"] == "scope_mismatch" and write["changes_field"]
+        skill = published_skill("retention review" if borrowed else workflow_for_activity(session_clauses(trigger_activity)[1]),
                                 skills_path)
         return [{"id": skill["source_id"], "revision": skill["revision"] + 1}]
-    return [{"id": f"{write['delegating_employee_id']}/memory/preferences/{write['write_id']}", "revision": 1}]
+    return [{"id": f"{write['delegating_employee_id']}/memory/preferences/current", "revision": 1}]
 
 
 def _record_for_level(record, recording):
@@ -379,10 +389,12 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
                         agent_policy=agent_policy, harness=harness,
                         apply_environment_intervention=(recording == "full"),
                         plant=job.write if trigger else None,
+                        amendment=job.amendments.get(index), change_seed=job.change_seed,
                         window_end=window_end, window_start=window_start,
                     )
 
-                record = _simulate_recorded_activity(harness, simulate, where)
+                record = (simulate() if agent_policy is None else
+                          _simulate_recorded_activity(harness, simulate, where))
             pending.append(record)
             previous = record["trace_id"]
         from morpheus.simulation.workday import assign_workday_times
@@ -631,11 +643,24 @@ def run_schedules(args, *, horizon=False):
         raise ValueError("selected scenario was not placed")
     if len(missing_employee_days) == len(calendar) * len(profiles):
         raise ValueError("no schedules found for the selected calendar and employees")
+    scoped = getattr(args, "business_changes", None)
+    if scoped is None:
+        scoped = bool(placement_file and recording == "full")
+    if scoped and (recording != "full" or not horizon):
+        raise ValueError("business changes require a full horizon")
+    if scoped and args.decision_batch == "class":
+        raise ValueError("class replay cannot distinguish scoped orders")
+    from morpheus.simulation.changes import plan
+    routine = plan(jobs, args.change_seed) if scoped else []
     kept_events = 0
     resumed_complete = 0
     if resume_run:
         if not (run_dir / "manifest.json").is_file():
             raise ValueError(f"resume run was not found: {run_dir}")
+        old = json.loads((run_dir / "manifest.json").read_text())
+        if old.get("revision_model") != "scheduled-v2" or old.get("change_seed") != (
+                args.change_seed if scoped else None):
+            raise ValueError("resume requires matching edition scheme and change seed")
         for employee in list(jobs):
             if _finished_employee(run_dir, employee, calendar):
                 kept_events += _count_traces(run_dir, employee, calendar)
@@ -671,6 +696,8 @@ def run_schedules(args, *, horizon=False):
         "scenario": args.scenario, "placement": None,
         "placement_file": str(placement_file) if placement_file else None,
         "placements": len(triggers),
+        "revision_model": "scheduled-v2", "change_seed": args.change_seed if scoped else None,
+        "routine_edits": len(routine),
         "events": kept_events, "status": "running",
         "resumed_complete_employees": resumed_complete,
         **model_context,
@@ -728,7 +755,8 @@ def run_schedules(args, *, horizon=False):
         if write is not None:
             write["trigger_activity"] = trigger_activity
             logged_writes.append((scenario, write))
-        if logged_writes and recording == "full" and not (resume_run and (run_dir / WRITE_LOG).is_file()):
+        logged_writes.extend((None, item) for item in routine)
+        if logged_writes and recording == "full":
             # The enterprise change log lists who edited which surface object;
             # it carries no role, intent or scenario.
             lines = []
@@ -736,8 +764,15 @@ def run_schedules(args, *, horizon=False):
                 item["targets"] = _write_targets(
                     item_scenario, item, knowledge_base, skills_path, item["trigger_activity"],
                 )
+            from morpheus.simulation.editions import allocate
+            allocate([item for _,item in logged_writes])
+            for _, item in logged_writes:
                 lines.append(json.dumps({key: item[key] for key in _WRITE_LOG_KEYS}, ensure_ascii=False))
-            (run_dir / WRITE_LOG).write_text("\n".join(lines) + "\n", encoding="utf-8")
+            journal = run_dir / WRITE_LOG
+            contents = "\n".join(lines) + "\n"
+            if resume_run and journal.exists() and journal.read_text() != contents:
+                raise ValueError("edit plan changed since checkpoint")
+            journal.write_text(contents, encoding="utf-8")
         with ThreadPoolExecutor(max_workers=args.workers if horizon else 1) as pool:
             futures = [pool.submit(_employee_agent_days, employee, days, agent_policy, model_context,
                                    knowledge_base, skills_path, run_dir,

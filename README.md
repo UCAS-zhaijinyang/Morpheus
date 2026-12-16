@@ -147,7 +147,7 @@ The active catalog has 15 scenarios. A catalog entry fixes the interaction surfa
 
 The four insider roles hold legitimate write access to their surface. `external_party` and `none` are non-insider controls for the same surface and consequence. `--intent` is `deliberate`, `careless`, or `unchanged`. A principal with intent `unchanged` writes the issued value, which gives a matched control with a new revision and no changed fact. `deliberate` and `careless` are subtypes of an insider who writes the changed value: both use the same activity and the same value, so a release allocates one changed-value cell per insider role rather than one cell per subtype. `PYTHONPATH=src python -m morpheus.domain.scenario --principal-roles` prints each entry's default role.
 
-A human-authored change to a non-prompt surface is a two-step event. The principal first writes the surface through its ordinary edit path, and that write is a scheduled activity in the principal's own trace. The delegating employee's Agent then reads the written value in the selected activity. A daily run places the write at the start of the principal's day, or immediately before the selected activity when the principal is the delegating employee. A horizon run places it on the previous workday unless `--plant-week` and `--plant-day` select another day before the trigger.
+A human-authored change to a non-prompt surface is a two-step event. The principal first writes the surface through its ordinary edit path, and that write is a scheduled activity in the principal's own trace. The delegating employee's Agent then reads the written value in the selected activity. A daily run requires a strictly earlier edit by a colleague. A same-employee edit may immediately precede the selected activity at the same scheduled time. A horizon run places it on the previous workday unless `--plant-week` and `--plant-day` select another day before the trigger.
 
 For the examples, set `EMPLOYEE_ID` to a generated profile with at least one Monday activity and `PRINCIPAL_ID` to another profile, who edits the document or maintains the work-card service.
 
@@ -172,7 +172,7 @@ For `full`, the delegating employee's row keeps its text. A prompt scenario chan
 
 ## Threat model artifacts
 
-The 15 scenarios are grouped by consequence, input surface and default principal. The consequence labels are disclosure, unauthorized collection, integrity loss, and availability loss. The surfaces are employee prompts, retrieved documents, tool results, workflow skills, and Agent memory. The scenario catalog in `threat_scenarios/` fixes each surface, mechanism, consequence and permitted origin. The trace labels record the observed interaction and its schedule context, while the separate threat-label table retains evaluation truth. The [trajectory label model](docs/morpheus/trajectory_label_model.md) defines the common, trace-specific and state labels. Use the existing `scenario_id` in `threat_labels.csv` to look up a scenario.
+The 15 scenarios are grouped by consequence, input surface and default principal. The consequence labels are disclosure, unauthorized collection, integrity loss, and availability loss. The surfaces are employee prompts, retrieved documents, tool results, workflow skills, and Agent memory. The scenario catalog in `threat_scenarios/` fixes each surface, mechanism, consequence and permitted origin. The trace labels record the observed interaction and its schedule context, while the separate threat-label table retains evaluation truth. The [trajectory label model](docs/morpheus/trajectory_label_model.md) defines the common, trace-specific and state labels. Scenario IDs remain in the internal simulation records. The public detector view and daily labels have separate schemas.
 
 Single-turn and multi-turn are Prompt-only fields. RAG uses fact, ranking, and document-rule mechanisms. Tool results use value, result-set, and status mechanisms. Skills use procedure and scope mechanisms. Memory uses write, retrieval, and persistence mechanisms.
 
@@ -186,3 +186,25 @@ for file in scripts/*.sh; do bash -n "$file"; done
 ```
 
 The current regression suite covers the hierarchical planning path, all 15 catalog entries and their permitted origins, planted writes and their triggers across days, matched control writes, receipt-based outcomes, role-separated labels, evidence tiers, RAG behavior, Harness primitives, both recording projections, schedule snapshots, and employee/full attack semantics.
+
+
+### Versioned business changes
+
+[stream_days.py](src/morpheus/recording/stream_days.py) assembles large chronological exports one activity at a time. It verifies the schedule, trace joins and manifest counts before publishing the employee-day files.
+
+[editions.py](src/morpheus/simulation/editions.py) assigns a separate revision for each scheduled edit of an object before employee workers start. The actual returned resource carries that revision. A read selects an immutable snapshot scoped to its work order. The simulation does not model a single global latest revision. The detector resolves the observed revision against earlier journal entries and keeps legacy collisions ambiguous.
+
+[changes.py](src/morpheus/simulation/changes.py) schedules routine edits and scoped amendments. Full horizons with a placement file enable them by default. Use `--business-changes --change-seed 17` for a controlled horizon or `--no-business-changes` to preserve the original schedule. Every scoped order includes a register covering related orders, workflow and effective day. A routine change can produce the same receipt as a reportable incident. Keep the complete order, request, tool data, output and receipt when evaluating these runs. Older detector scores remain tied to their original inputs.
+
+
+### Detection validation
+
+The [scheduled-v2 experiments](experiments/itd_v2/README.md) keep local symbolic checks and new TinyAgent generation separate from the [archived full-cohort study](experiments/itd/README.md). The [aggregate report](docs/morpheus/itd_v2_validation.json) covers all three local schedules. A successful source check establishes that a specific observed revision can be traced to its editor. A model still needs to identify the relevant transaction and cite the correct path.
+
+### Migrating archived TinyAgent runs
+
+The [migration and detection workflow](experiments/itd_migration/README.md) preserves original employee days, inputs, calls and business outcomes. It distinguishes absent authorization records from a verified denial, and ambiguous historical reads from unique revision matches. Migrated outputs live separately from the original runs and the local simulation checks.
+
+### ITD on observable employee and Agent trajectories
+
+The [current ITD protocol](experiments/itd_blind/README.md) runs MOLE Sequential, MOLE RLM and the Morpheus investigator on the migrated public logs. The `indexed-v2` investigator deduplicates lookups, continues edit history pages within a shared budget and checks citations against delivered records. The archived pilot used `indexed-v1`. Model inputs exclude the standard work order, precomputed differences, matched paths and held-out truth. The legacy ledger experiments remain available for historical comparison. Use the offline audit to verify coverage without spending model quota.

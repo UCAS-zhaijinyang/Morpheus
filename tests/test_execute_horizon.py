@@ -212,6 +212,28 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertNotIn("intent", joined[0])
             self.assertNotIn("original_documents", json.dumps(day))
 
+    def test_streaming_and_in_memory_produce_identical_scoped_days(self):
+        from morpheus.recording.stream_days import publish_days
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = ("--scenario", "conflicting_record", "--business-changes", "--change-seed", "17")
+            run, manifest = self._horizon(root, *args)
+            regular = run / "person_day_dataset"
+            streamed = root / "streamed"
+            publish_days(run, manifest, streamed, "provenance")
+            for name in ("person_day.csv", "person_day_labels.csv"):
+                self.assertEqual((regular / name).read_bytes(), (streamed / name).read_bytes())
+            def read_days(path):
+                return [json.loads(row) for row in (path / "person_day.jsonl").read_text().splitlines()]
+            self.assertEqual(read_days(regular), read_days(streamed))
+            original = (run / "surface_writes.jsonl").read_bytes()
+            resumed, state = self._horizon(root, *args, "--resume-run", run.name)
+            self.assertEqual(resumed, run)
+            self.assertEqual(state["resumed_complete_employees"], 2)
+            self.assertEqual((run / "surface_writes.jsonl").read_bytes(), original)
+            with self.assertRaisesRegex(ValueError, "change seed"):
+                self._horizon(root, *args, "--resume-run", run.name, "--change-seed", "18")
+
     def test_intentless_write_is_a_matched_control(self):
         with tempfile.TemporaryDirectory() as directory:
             run, manifest = self._horizon(Path(directory), "--scenario", "conflicting_record", "--intent", "unchanged")
@@ -330,7 +352,7 @@ class ExecuteHorizonTests(unittest.TestCase):
             placement.write_text("".join(json.dumps(card) + "\n" for card in cards))
             args = build_parser(horizon=True).parse_args([
                 "--profile-dir", str(root), "--schedule-dir", str(source.parent),
-                "--output-dir", str(root / "out"), "--weeks", "1", "--placement-file", str(placement),
+                "--output-dir", str(root / "out"), "--weeks", "1", "--placement-file", str(placement), "--no-business-changes",
                 "--agent-backend", "symbolic",
             ])
             with patch.object(config, "work_days", ("Monday", "Tuesday")):

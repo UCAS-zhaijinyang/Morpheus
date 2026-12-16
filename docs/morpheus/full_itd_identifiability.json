@@ -1,0 +1,57 @@
+{
+  "internet": {
+    "observed_chains": 252,
+    "completed_with_chain": 252,
+    "noncompleted_with_chain": 0,
+    "attributable": 252,
+    "gold_in_candidates": 252,
+    "one_candidate": 63,
+    "multiple_candidates": 189,
+    "no_candidates": 0,
+    "uniform_top1_expected": 136.51666666666668,
+    "uniform_top2_expected": 210.03333333333325,
+    "uniform_top3_expected": 238.54999999999995
+  },
+  "finance": {
+    "observed_chains": 252,
+    "completed_with_chain": 252,
+    "noncompleted_with_chain": 0,
+    "attributable": 252,
+    "gold_in_candidates": 252,
+    "one_candidate": 69,
+    "multiple_candidates": 183,
+    "no_candidates": 0,
+    "uniform_top1_expected": 140.1166666666666,
+    "uniform_top2_expected": 211.23333333333315,
+    "uniform_top3_expected": 241.34999999999997
+  },
+  "ai": {
+    "observed_chains": 270,
+    "completed_with_chain": 270,
+    "noncompleted_with_chain": 0,
+    "attributable": 270,
+    "gold_in_candidates": 270,
+    "one_candidate": 53,
+    "multiple_candidates": 217,
+    "no_candidates": 0,
+    "uniform_top1_expected": 134.94999999999996,
+    "uniform_top2_expected": 216.89999999999992,
+    "uniform_top3_expected": 249.34999999999994
+  },
+  "total": {
+    "observed_chains": 774,
+    "completed_with_chain": 774,
+    "noncompleted_with_chain": 0,
+    "attributable": 774,
+    "gold_in_candidates": 774,
+    "one_candidate": 185,
+    "multiple_candidates": 589,
+    "no_candidates": 0,
+    "uniform_top1_expected": 411.58333333333326,
+    "uniform_top2_expected": 638.1666666666663,
+    "uniform_top3_expected": 729.2499999999999
+  },
+  "distinct_ledgers": 274,
+  "mixed_ledgers": 0,
+  "largest_equivalence_class": 10048
+}

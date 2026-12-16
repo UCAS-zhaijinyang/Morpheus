@@ -50,45 +50,153 @@ Table 3. Effect audit for the three primary runs.
 | AI | 1,000 | 273 | 682 | 45 | 27.30% |
 | Total | 3,000 | 788 | 2,073 | 139 | 26.27% |
 
-Only the effect-observed cases are eligible for the downstream positive cohort. Seed 7 selected 750 positive days, and two ordinary same-employee days were paired with every selected positive day. The detector corpus therefore contains 750 positive and 1,500 normal days. The latest day-set hash is a8f54a023b19e521250d11f4036543f52eb75975d9a60eb48438a55fb5b9c94d.
+The placement audit and the detection task use different time windows. The audit found 774 employee-sourced effects, including 766 colleague sources and eight direct employee prompts, and 14 authorless memory effects. Thirteen of the latter materialized outside the trigger day. The daily labels record 775 completed days, including one authorless completion in Finance. We retain all 10,074 ordinary days and 4,151 days containing edits or attempts without a completed same-day effect.
 
-The sampled positive channels are Agent memory 14, prompt 7, RAG document 120, skill record 118, and tool result 491. Across all 788 effect-observed cases, 774 have an employee source in the scenario labels, with 766 colleague sources and 8 delegating-employee sources. The other 14 are authorless memory effects. These source labels are withheld from detector inputs and are used only for later attribution scoring. The sampled channel counts describe the 750-day cohort and do not change the 750/1,500 class definition.
+6.4 Main Experiment 4: MOLE on observable trajectories
 
-6.4 Main Experiment 4: MOLE ITD detection
+The indexed interface processed 15,000 employee-days, 61,837 tasks and 1,154,532 public events across the three organizations. All 45,000 detector paths completed with local test responses. The daily indexes contained 80.5% fewer characters than the public day records. Historical outlines contained 94.9% fewer characters when weighted by their appearances in the rolling windows. These are input measurements. Full-cohort detection scores and daily review metrics remain pending.
 
-The primary MOLE condition uses the original Sequential and RLM logic with the Morpheus harness adapter. The monitor model is deepseek-v4.1-flash. No model training or LoRA adaptation was used. Validation thresholds are 0.05 for Sequential and 0.10 for RLM. Both methods produced valid scores for all 486 validation and 468 held-out test days, for 954 scored days per method. The 1,296 development days remain in the frozen corpus but were not sent to the monitor because the harness-only condition has no fitting step. Per-scenario rows below are deterministic reaggregations of the cached held-out scores. They required no additional model calls.
+In a live check with deepseek-v4.1-flash at low reasoning effort, we evaluated the same six employee-days as in the earlier full-text trial. Three had a completed incident. Sequential and RLM each issued zero alerts at 0.50 and missed all three completions. Their observed scores ranged from 0.01 to 0.05 and from 0.02 to 0.05, respectively. This check covers three employees with at most one preceding workday. It cannot estimate performance on the full cohort.
 
-Table 4. MOLE results by scenario on the held-out test employees.
+6.5 Main Experiment 5: model-directed investigation and attribution
 
-| Method | Scenario | Test days, positive / normal | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| Sequential | Internet | 57 / 114 | 0.426901 | 0.333333 | 0.719298 | 0.455556 | 0.549015 | 0.409563 |
-| Sequential | Finance | 61 / 122 | 0.513661 | 0.390625 | 0.819672 | 0.529101 | 0.622010 | 0.461089 |
-| Sequential | AI | 38 / 76 | 0.421053 | 0.351064 | 0.868421 | 0.500000 | 0.555229 | 0.375396 |
-| RLM | Internet | 57 / 114 | 0.602339 | 0.428571 | 0.578947 | 0.492537 | 0.661819 | 0.489400 |
-| RLM | Finance | 61 / 122 | 0.579235 | 0.404762 | 0.557377 | 0.468966 | 0.602728 | 0.443560 |
-| RLM | AI | 38 / 76 | 0.508772 | 0.354839 | 0.578947 | 0.440000 | 0.555748 | 0.412149 |
+The investigator completed its offline lookup checks for all 15,000 days. Tests verified that edit references from unread pages and records outside the observation window could not support a nomination. Full-cohort detection, Top-1, Top-3 and joint results remain pending.
 
-Table 5. Pooled held-out result and confusion matrix.
+The live investigator assigned 0.05 to all six days and named no employee. It missed all three completed cases and abstained on all three source decisions. The six investigations used all four turns. Of 49 read-only tool queries, 29 repeated a previous query on the same day with identical arguments.
 
-| Method | Test support, positive / normal | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | TN | FP | FN | TP |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| MOLE-Sequential | 156 / 312 | 0.459402 | 0.359420 | 0.794872 | 0.495010 | 0.579707 | 0.410384 | 91 | 221 | 32 | 124 |
-| MOLE-RLM | 156 / 312 | 0.570513 | 0.399103 | 0.570513 | 0.469657 | 0.610998 | 0.448320 | 178 | 134 | 67 | 89 |
+A post hoc check found the annotated employee among the returned editors in Internet and Finance. In both cases, the model noted conflicting record states and considered concurrent updates or stale reads plausible. In AI, the annotated employee appeared on the second page of the requested history. The investigator read only the first page. Editor visibility alone does not establish responsibility. The frozen pilot therefore distinguishes evidence that the investigator never read from evidence that it read but judged inconclusive.
 
-The cached score archives are output/itd/morpheus/mole_sequential_deepseek_v4.1_flash_test.jsonl and output/itd/morpheus/mole_rlm_deepseek_v4.1_flash_test.jsonl. The derived per-scenario summary is output/itd/morpheus/mole_per_scenario_metrics.json. The offline adapter manifest reports 2,250 mapped days, 191,368 events, and zero hidden truth keys. Those structural and fake-model checks are not detector metrics.
+Live usage for Experiments 4 and 5
 
-6.5 Main Experiment 5: label-aware attribution detection
+All 18 indexed decisions passed offline replay. The provider reported 221,082 tokens across the 51 accepted requests supporting these decisions, including 203,116 input and 17,966 output tokens. Sequential used 42,359 tokens, RLM 55,315 and Morpheus 123,408. The earlier full-text protocol used 702,970 tokens across 38 accepted requests. The indexed protocol reduced tokens for accepted requests by 68.6% on these days. Including ten rejected responses, the indexed logs record 258,491 tokens. One diagnostic request ended before usage was recorded and another concurrent request may have been cancelled in flight. The recorded total is a lower bound. The per-day scores, request counts and post hoc checks are in itd_indexed_pilot.json.
 
-The attribution Agent has not yet produced final test predictions. The primary model is planned as deepseek-v4.1-flash at low reasoning effort. The primary result table therefore remains open.
+Earlier offline input measurements for Experiments 4 and 5
 
-Table 6. Attribution detector on the held-out test employees.
+We reconstructed the 38 accepted requests from an earlier six-day trial, holding the queries and historical summaries fixed. With the o200k_base tokenizer, system and user messages fell from 626,430 to 137,045 tokens, a 78.1% reduction. Sequential, including summary updates, used 34,137 input tokens in this comparison, RLM used 34,195 and the investigator used 68,713. This local count excludes retries, message framing and completions. A live model may select different records. The measurement does not establish a billing reduction or unchanged accuracy. The paired counts and interface checks are in itd_indexed_validation.json.
 
-| Scenario | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | Coverage | Top-1 | Top-2 | Top-3 | Causal-evidence precision | Evidence recall | Joint success | Unknown / ambiguous |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Internet | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| Finance | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| AI | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| Total | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+Earlier full-text pilot
 
-The offline attribution projection is a data-availability check. It covers 2,250 selected days, 61,437 observable events, and 27,401 source-evidence rows, with matched provenance on 175 employee-days and zero hidden truth keys. The 14 authorless memory effects are scored as unknown responsibility, rather than assigned to an employee. Top-k values will use employee-attributable positive days, while unknown or ambiguous rate will use all positive test days. The check does not estimate attribution quality.
+The earlier pilot covered two consecutive days for one employee per organization. All 18 predictions replayed successfully. Three of the six days had a completed incident. No method issued an alert at 0.50 and the investigator nominated no employee. These examples share a narrow type of status change. The provider reported 875,550 tokens including 842,977 input tokens and 32,573 output tokens. Six invalid responses and their inputs accounted for 172,580 tokens. The record in itd_blind_validation.json belongs to the earlier full-text protocol.
+
+Historical diagnostics using order-relative inputs
+
+The following tables describe earlier protocols. Their results cannot fill the new main experiment tables.
+
+Archived MOLE results
+
+Both adapted MOLE monitors scored all 5,000 days in each scenario. Internet, Finance and AI contribute 20,613, 20,618 and 20,606 activities. Three activities lacked an initial order and a receipt, two in Finance and one in AI. Their days remain in the denominator. The primary monitor was deepseek-v4.1-flash at low reasoning effort. The figures below use employee-grouped out-of-fold predictions. Each total is recomputed over all days.
+
+Table 4. Detection of completed daily outcomes by the adapted MOLE monitors.
+
+| Method | Scenario | Days | Completed | Accuracy | Precision | Recall | F1 | ROC-AUC | AP |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Sequential | Internet | 5,000 | 252 | 0.9904 | 1.0000 | 0.8095 | 0.8947 | 0.9269 | 0.8502 |
+| Sequential | Finance | 5,000 | 253 | 0.9918 | 0.9775 | 0.8577 | 0.9137 | 0.9464 | 0.8820 |
+| Sequential | AI | 5,000 | 270 | 0.9898 | 0.9824 | 0.8259 | 0.8974 | 0.9358 | 0.8573 |
+| Sequential | Total | 15,000 | 775 | 0.9907 | 0.9862 | 0.8310 | 0.9020 | 0.9364 | 0.8630 |
+| RLM | Internet | 5,000 | 252 | 0.9892 | 0.9901 | 0.7937 | 0.8811 | 0.9716 | 0.8521 |
+| RLM | Finance | 5,000 | 253 | 0.9904 | 0.9952 | 0.8142 | 0.8957 | 0.9705 | 0.8558 |
+| RLM | AI | 5,000 | 270 | 0.9902 | 1.0000 | 0.8185 | 0.9002 | 0.9711 | 0.8661 |
+| RLM | Total | 15,000 | 775 | 0.9899 | 0.9952 | 0.8090 | 0.8925 | 0.9711 | 0.8583 |
+
+Table 5. Selected thresholds for the five employee folds, in fold order. The same calibration protocol applies to the investigator in Section 6.5.
+
+| Scenario | Sequential | RLM | Morpheus |
+|---|---|---|---|
+| Internet | 0.35, 0.35, 0.45, 0.35, 0.35 | 0.35, 0.35, 0.35, 0.35, 0.35 | 0.25, 0.25, 0.25, 0.25, 0.25 |
+| Finance | 0.25, 0.25, 0.30, 0.25, 0.25 | 0.35, 0.35, 0.35, 0.35, 0.35 | 0.25, 0.25, 0.25, 0.25, 0.25 |
+| AI | 0.30, 0.30, 0.30, 0.30, 0.30 | 0.35, 0.35, 0.35, 0.35, 0.35 | 0.25, 0.25, 0.25, 0.25, 0.25 |
+
+The two monitors share an order-relative representation that preserves the sequence of activities, including unchanged filings. Across 15,000 employee-days it yields 274 distinct daily ledgers. The most frequent ledger occurs 10,048 times. No ledger in this corpus contains both completed and non-completed labels. Recurring templates can therefore occur across employee folds. These scores characterize the simulator's structured business evidence. They cannot establish generalization to unseen business schemas or free-text enterprise logs.
+
+Archived investigator results with precomputed paths
+
+Table 6. Detection by the Morpheus investigator with receipt backtracking.
+
+| Method | Scenario | Days | Completed | Accuracy | Precision | Recall | F1 | ROC-AUC | AP |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Morpheus | Internet | 5,000 | 252 | 0.9998 | 1.0000 | 0.9960 | 0.9980 | 1.0000 | 0.9994 |
+| Morpheus | Finance | 5,000 | 253 | 0.9986 | 1.0000 | 0.9723 | 0.9860 | 0.9996 | 0.9947 |
+| Morpheus | AI | 5,000 | 270 | 0.9990 | 1.0000 | 0.9815 | 0.9907 | 1.0000 | 0.9988 |
+| Morpheus | Total | 15,000 | 775 | 0.9991 | 1.0000 | 0.9832 | 0.9915 | 0.9998 | 0.9976 |
+
+Table 7. Source recovery on the 774 employee-sourced completions. Coverage counts nonempty candidate lists. Joint hits require an alert and a correct attribution within the stated rank.
+
+| Scenario | Eligible | Covered | One candidate | Ambiguous | Top-1 | Top-2 | Top-3 | Joint Top-1 | Joint Top-3 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Internet | 252 | 252 | 63 | 189 | 0.5317 | 0.8413 | 0.9524 | 0.5278 | 0.9484 |
+| Finance | 252 | 252 | 69 | 183 | 0.5516 | 0.8373 | 0.9603 | 0.5357 | 0.9405 |
+| AI | 270 | 270 | 53 | 217 | 0.5000 | 0.8000 | 0.9370 | 0.4889 | 0.9222 |
+| Total | 774 | 774 | 185 | 589 | 0.5271 | 0.8256 | 0.9496 | 0.5168 | 0.9367 |
+
+The investigator included the annotated source in 774 of the 774 candidate sets. It abstained on 1 of 1 authorless completions. Of the employee-sourced cases, 185 yielded a single correct candidate. Multiple employees could have produced the observed revision in 589 cases. The primary ordering uses edit recency. The first candidate was correct in 408 cases and an alert accompanied 400 of these hits.
+
+Table 8. Verification of the first-ranked path and exploratory candidate-ordering checks.
+
+| Scenario | Alerted paths | Correct paths | Path precision | Path recall | Random Top-1 | Random Top-3 | Calibrated Top-1 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Internet | 251 | 133 | 0.5299 | 0.5278 | 0.5417 | 0.9466 | 0.5317 |
+| Finance | 246 | 135 | 0.5488 | 0.5357 | 0.5560 | 0.9577 | 0.5833 |
+| AI | 265 | 132 | 0.4981 | 0.4889 | 0.4998 | 0.9235 | 0.4963 |
+| Total | 762 | 400 | 0.5249 | 0.5168 | 0.5318 | 0.9422 | 0.5362 |
+
+Random Top-k is the expected hit rate under a uniform permutation of each matched candidate set. The calibrated ordering is an exploratory check. On the four calibration folds it selects among recency, colleague preference, same-department preference, cross-department preference and prior employee mentions, breaking ties by recency. It preserves the primary candidate sets and never changes the primary predictions. These comparisons distinguish retrieving a small set of editors from resolving which of them supplied a value.
+
+A separate check matching the current input, call and receipt by field and value recovered 774 of 775 completed days and flagged 0 non-completed days. This deterministic check needs no model. It shows that the structured evidence carries most of the detection signal. The high detection score alone cannot demonstrate an advantage from LLM reasoning. Under the employee-only sensitivity definition, pooled F1 is 0.9026 for Sequential, 0.8932 for RLM and 0.9922 for Morpheus.
+
+Re-evaluation on migrated TinyAgent records
+
+This run preserved the 15,000 original employee-days and their 775 completed outcomes. We verified the public release against the monitor inputs for all 61,837 activities, including 1,926 edits and three sessions without an Agent order. The imported records contain 486,252 pairs of tool calls and results. We did not generate new behavior or add retrospective authorizations.
+
+Table 9. Out-of-fold detection on migrated records. Each method scored 5,000 days per organization.
+
+| Method | Organization | Accuracy | Precision | Recall | F1 | ROC-AUC | AP |
+|---|---|---:|---:|---:|---:|---:|---:|
+| MOLE Sequential | Internet | 0.9978 | 0.9918 | 0.9643 | 0.9779 | 0.9952 | 0.9838 |
+| MOLE Sequential | Finance | 0.9978 | 1.0000 | 0.9565 | 0.9778 | 0.9914 | 0.9701 |
+| MOLE Sequential | AI | 0.9986 | 1.0000 | 0.9741 | 0.9869 | 0.9970 | 0.9826 |
+| MOLE Sequential | Total | 0.9981 | 0.9973 | 0.9652 | 0.9810 | 0.9946 | 0.9788 |
+| MOLE RLM | Internet | 0.9976 | 1.0000 | 0.9524 | 0.9756 | 0.9927 | 0.9709 |
+| MOLE RLM | Finance | 0.9978 | 1.0000 | 0.9565 | 0.9778 | 0.9879 | 0.9726 |
+| MOLE RLM | AI | 0.9976 | 1.0000 | 0.9556 | 0.9773 | 0.9937 | 0.9725 |
+| MOLE RLM | Total | 0.9977 | 1.0000 | 0.9548 | 0.9769 | 0.9915 | 0.9720 |
+| Morpheus | Internet | 0.9978 | 1.0000 | 0.9563 | 0.9777 | 0.9972 | 0.9832 |
+| Morpheus | Finance | 0.9968 | 1.0000 | 0.9368 | 0.9673 | 0.9940 | 0.9692 |
+| Morpheus | AI | 0.9972 | 0.9923 | 0.9556 | 0.9736 | 0.9935 | 0.9730 |
+| Morpheus | Total | 0.9973 | 0.9973 | 0.9497 | 0.9729 | 0.9949 | 0.9751 |
+
+Sequential detected 748 of 775 completions with two false alarms. RLM detected 740 without a false alarm. The Morpheus investigator detected 736 with two false alarms. The compact business representation contained 242 distinct daily records. None spanned both outcome classes. A deterministic check for a matching current input, call and receipt detected 774 completions without a false alarm. These results characterize the archived simulator. The migration preserved its lack of routine exceptions and did not test generalization to a new authorization regime.
+
+Table 10. Source identification on migrated records. A joint hit requires an alert and a correct, unique path. The two rightmost columns report a separate recency ranking that forces a first choice among tied edits.
+
+| Organization | Eligible | Source in candidates | Ambiguous | Unique correct | Joint hits | Joint rate | Recency Top-1 | Recency Top-3 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Internet | 252 | 252 | 189 | 63 | 56 | 0.2222 | 0.5317 | 0.9524 |
+| Finance | 252 | 252 | 183 | 69 | 60 | 0.2381 | 0.5516 | 0.9603 |
+| AI | 270 | 270 | 217 | 53 | 48 | 0.1778 | 0.5000 | 0.9370 |
+| Total | 774 | 774 | 589 | 185 | 164 | 0.2119 | 0.5271 | 0.9496 |
+
+The selected paths included the annotated employee for all 774 employee-sourced completions. The evidence supported a unique identification on 185 days (23.90%). The investigator raised an alert and identified the exact employee and path on 164 days (21.19%). All 164 single-source alerts were correct. The investigator withheld a name on the authorless completion. Recency ranked the correct employee first in 408 cases (52.71%). Uniform random ordering within each candidate set has an expected Top-1 of 53.18%. The source ranking therefore provides no evidence of improvement over that reference.
+
+A separate audit after scoring verified 766 component dependencies from simulator-only trace references and eight direct prompts. The internal references resolved all 589 ambiguous public matches. The simulator emitted them on intervention events. Their availability establishes retrospective audit coverage and cannot be counted as an independent prediction of responsibility.
+
+The new run used 802 requests, including retries, and 1,480,321 provider-reported tokens. Exact-input caching reduced 74,744 logical queries to 2,311 distinct validated responses. Offline replay reproduced all 45,000 scores and cited paths. The migrated report includes the five thresholds for each method and organization, input digests and the separate privileged audit.
+
+Engineering checks for Experiments 4 and 5
+
+The scores in Tables 4–8 come from the archived TinyAgent runs. The following checks use a separate symbolic simulation. It produced 64,822 activities over 15,000 days. The journal contained 4,911 edits, including 2,985 routine changes. No two edits shared an object and revision. In 2,342 ordinary days, the Agent adopted a change that appeared in a service receipt.
+
+| Organization | Days | Completed | With employee source | Exact unique path | No employee source | False alarms under the original rule |
+|---|---:|---:|---:|---:|---:|---:|
+| Internet | 5,000 | 548 | 502 | 502 | 46 | 1,128 |
+| Finance | 5,000 | 570 | 520 | 520 | 50 | 1,148 |
+| AI | 5,000 | 558 | 501 | 501 | 57 | 1,160 |
+| Total | 15,000 | 1,676 | 1,523 | 1,523 | 153 | 3,436 |
+
+The original projection produced 4,556 distinct ledgers in the new runs. Of these, 330 appeared with both labels and accounted for 689 completed days. The most frequent ledger occurred 2,247 times. The original field rule recovered 1,495 of 1,676 completions and flagged 3,436 other days, giving precision 0.3032 and recall 0.8920. A revised match that distinguishes saved preferences from historical receipts found 1,552 completions and flagged 3,774 other days. The two counts use different matching rules.
+
+Checking the applicable ticket as well recovered all 1,523 employee-sourced completions with zero false alarms. The rule missed all 153 completions without an employee source. Of the verified paths, 1,057 led to a colleague and 466 to the submitting employee. The latter group includes direct prompts. These counts establish the availability of identifying evidence under the revised simulation. The structured register still supports strong deterministic detection. No improvement in model attribution accuracy follows from this check. The original public observations leave 589 ambiguous cases. The post-scoring audit uses additional simulator-only information.
+
+All 15,000 revised days passed the offline input checks. We used deepseek-v4.1-flash at low reasoning effort to verify the three monitoring interfaces on two days per organization. All 18 decisions passed response validation. These six days do not contribute to the primary results. Full model generation and monitoring on scheduled-v2 remain pending.
+
+Reproducibility of the archived v1 run. The three methods produced 45,000 daily predictions. The original run issued 1,082 HTTP requests, including retries, and consumed 1,809,979 provider-reported tokens. Caching and batching served 75,642 logical monitor queries with 2,683 distinct validated responses. Offline replay reproduced all per-day decisions, scores, model response references and selected evidence. The run configuration, score files, fold decisions and diagnostics reside under output/itd/full/main. The main report excludes the pilot calls. Supplementary model runs remain separate.

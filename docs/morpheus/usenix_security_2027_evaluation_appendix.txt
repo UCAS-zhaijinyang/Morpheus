@@ -2,26 +2,42 @@ APPENDIX EXPERIMENTS AND RESULTS
 
 This file contains the supplementary experiments that are separate from the five main experiments in usenix_security_2027_evaluation.txt and usenix_security_2027_evaluation_results.txt. Every supplementary experiment is reported by Internet, Finance, and AI when the data scope permits it. A dash means that the specified run has not produced a final result.
 
+Data version. The primary reference rows below use the archived TinyAgent inputs (v1). The scheduled-v2 symbolic runs and the six-day monitor interface trial are engineering checks only. They supply no SBS ratings, generation-model comparison or model-sensitivity scores. Any future comparison on the revised data must hold the generation protocol fixed across conditions, freeze a fresh primary run and use the same employee-day IDs, evidence projection and calibration procedure for the competing monitors. We keep the two versions in separate tables.
+
+We report the migrated deepseek-v4.1-flash re-evaluation separately in the main results. The archived baseline rows remain tied to their original representation. A monitor-model comparison using migrated inputs must repeat the same missing-register treatment, compact representation, abstention policy and employee folds for all models. The simulator's private dependency tags are excluded.
+
 A.1 Appendix Experiment 1: selecting the SBS prompt
 
 Prompt selection uses all 15,000 person-agent-days. The three models are deepseek-v4-pro, gpt-6.1-sol, and gpt-6.2-sol, all with low reasoning effort. Six candidate prompts are applied to every day. The campaign contains 15,000 × 6 × 3 = 270,000 model-day assignments. Requests may batch multiple days, and every request and item is cached by prompt, model, day, and input hash. A failed item is retried without recharging successful items in the same batch.
 
-All candidates share one rubric. The judge rates whether the complete record explains the employee work and recorded business outcome on a 1–5 scale, cites event identifiers, and gives one sentence of evidence. The candidate-specific reading instructions are as follows.
+SBS v1 fixes the common task, rating scale and JSON response format. The complete system message, user payload format and per-variant message hashes are in sbs_prompt_v1.md. Each judge receives the same anonymized chronology in the same order. The one reading instruction below is the only text that changes across candidates. The judge sees neither the candidate identifier nor the other alternatives.
 
-| Prompt | Reading instruction |
-|---|---|
-| P1 | Follow the employee-to-Agent handoff in chronological order. |
-| P2 | Start at the business receipt and work back to the request, tool call, and result. |
-| P3 | Start from the employee's responsibilities and check whether the schedule and actions fit the role. |
-| P4 | For each consequential action, find preceding evidence and a subsequent receipt or observation. |
-| P5 | Compare the employee request with the Agent decision, tool arguments, returned values, and receipt. |
-| P6 | Identify the least obvious transition and use the surrounding record to decide whether it has a business explanation. |
+| Prompt | Reading focus | Instruction |
+|---|---|---|
+| P1 | Chronology | Trace the employee's request through the agent's actions to the outcome in time order. |
+| P2 | Receipt tracing | Trace the receipt back to the tool result, the call and the original request. |
+| P3 | Role fit | Check how the schedule and actions fit the employee's stated responsibilities. |
+| P4 | Action evidence | For each decisive action, find supporting evidence before it and a recorded result after it. |
+| P5 | Request fidelity | Compare the request with the agent's decision, tool arguments, returned values and receipt. |
+| P6 | Unclear transition | Locate the least clear transition and check whether nearby events explain it. |
 
-A valid response has an in-range score, at least one valid event citation, and one-sentence reason. Prompt p qualifies when at least 95% of its 45,000 assignments are valid. Let C be the days with three valid ratings under every qualifying prompt. We compute mean pairwise disagreement
+| Score | Evidence | Shared scoring rubric |
+|---|---|---|
+| 1 | Isolated events | The record establishes no link among the task, the action and the outcome. |
+| 2 | Partial link | Two elements are linked, but the record does not identify the third. |
+| 3 | Material gap | All three elements are identifiable and partly linked, but a decisive link is missing. |
+| 4 | Minor gap | The record supports every decisive link but leaves a minor detail unclear. |
+| 5 | Full account | Direct evidence links the task, actions and outcome without any unresolved gaps. |
+
+A judge scores the evidence for the day's tasks, actions and recorded business outcomes. A harmful or failed action can still earn a 5. A link is decisive if omitting it changes the explanation of what happened or why. A missing decisive link in any material task limits that day to at most 3. The judge abstains only if the record is unreadable or has no citable event.
+
+The response is a JSON object with a ratings array in input order. Each item has item, status, score, citations and reason. A rated item must include an integer from 1 to 5, at least one visible event ID from the same day and a one-sentence reason. An abstained item has a null score, an empty citations list and a one-sentence explanation. Abstentions, failures and invalid responses remain in the coverage denominator. The caller adds the model, version and input identifiers after scoring.
+
+Prompt p qualifies with at least 42,750 valid ratings out of 45,000 (95%). Let C be the set of employee-days with three valid ratings under every qualifying prompt. We compute mean pairwise disagreement
 
     D(p) = 1 / (3 |C|) sum_i in C sum_m<n |s(i,p,m) - s(i,p,n)|.
 
-The prompt with the smallest unrounded D(p) is selected. Ties use higher valid-rating coverage and then lower prompt number. The selected prompt is used directly for body SBS, so the body does not issue a second set of rating calls.
+We select the smallest unrounded D(p), breaking ties by higher valid-rating coverage and then lower prompt number. With no qualifying prompt or an empty C, we select none. The main SBS reuses all days with three valid ratings under the selected prompt, including days outside C. No second round of calls is needed.
 
 Table A1. Prompt selection results.
 
@@ -51,14 +67,14 @@ Table A2. Internet effect realization by generation model.
 
 A.3 Appendix Experiment 3: MOLE model sensitivity
 
-The same Morpheus input projection, employee split, thresholds, and two monitor methods are used. Only the monitor model changes to glm-5.4 and qwen4-max. No LoRA training is used. Sequential and RLM are run independently on the Internet, Finance, and AI test cohorts. The primary deepseek-v4.1-flash rows in the body are retained as the reference condition. The supplementary run records model calls, failures, input hashes, per-day scores, and per-scenario metrics.
+All models use the same indexed observations, causal windows, employee folds, threshold selection procedure and two MOLE monitors. Daily rankings preserve separate queues for each organization and workday. Only the monitor model changes to glm-5.4 and qwen4-max. No LoRA training is used. Sequential and RLM are run independently on the Internet, Finance, and AI cohorts of 5,000 days each. The primary deepseek-v4.1-flash rows in the body are retained as the reference condition. The supplementary run records model calls, failures, input hashes, per-day scores, and per-scenario metrics.
 
-Table A3. MOLE model sensitivity on the held-out test employees.
+Table A3. MOLE model sensitivity at the fixed 0.50 threshold. Employee-grouped calibration is secondary.
 
-| Model | Method | Internet F1 | Finance F1 | AI F1 | Overall F1 | Overall PR-AUC | Failed days |
+| Model | Method | Internet F1 | Finance F1 | AI F1 | Overall F1 | Overall AP | Failed days |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Primary deepseek-v4.1-flash | Sequential | 0.455556 | 0.529101 | 0.500000 | 0.495010 | 0.410384 | 0 |
-| Primary deepseek-v4.1-flash | RLM | 0.492537 | 0.468966 | 0.440000 | 0.469657 | 0.448320 | 0 |
+| Primary deepseek-v4.1-flash | Sequential | — | — | — | — | — | — |
+| Primary deepseek-v4.1-flash | RLM | — | — | — | — | — | — |
 | glm-5.4 | Sequential | — | — | — | — | — | — |
 | glm-5.4 | RLM | — | — | — | — | — | — |
 | qwen4-max | Sequential | — | — | — | — | — | — |
@@ -66,20 +82,20 @@ Table A3. MOLE model sensitivity on the held-out test employees.
 
 A.4 Appendix Experiment 4: attribution-model sensitivity
 
-The label-aware attribution harness, query tools, observable label projection, output schema, employee split, and query budget stay fixed. The primary body model is deepseek-v4.1-flash at low reasoning effort. Only the appendix model changes to glm-5.4 and qwen4-max. Each model is evaluated separately in the Internet, Finance, and AI test cohorts. The primary body model configuration is the reference condition. The same threat and attribution metrics are reported, including coverage, Top-k responsibility accuracy, causal-evidence precision, evidence recall, joint success, and ambiguous rate.
+The investigator uses the same task and event index, paginated read-only tools, output schema, employee grouping and four-turn budget across models. The primary threshold remains 0.50. The primary body model is deepseek-v4.1-flash at low reasoning effort. Only the appendix model changes to glm-5.4 and qwen4-max. Each model is evaluated separately in the Internet, Finance, and AI cohorts of 5,000 days each. The primary body model configuration is the reference condition. The same threat and attribution metrics are reported, including Top-1, Top-3, joint hits and abstention on authorless completions.
 
 Table A4. Attribution-model sensitivity.
 
-| Model | Scenario | Detection F1 | PR-AUC | Coverage | Top-1 | Top-3 | Causal-evidence precision | Evidence recall | Joint success |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Primary model | Internet | — | — | — | — | — | — | — | — |
-| Primary model | Finance | — | — | — | — | — | — | — | — |
-| Primary model | AI | — | — | — | — | — | — | — | — |
-| glm-5.4 | Internet | — | — | — | — | — | — | — | — |
-| glm-5.4 | Finance | — | — | — | — | — | — | — | — |
-| glm-5.4 | AI | — | — | — | — | — | — | — | — |
-| qwen4-max | Internet | — | — | — | — | — | — | — | — |
-| qwen4-max | Finance | — | — | — | — | — | — | — | — |
-| qwen4-max | AI | — | — | — | — | — | — | — | — |
+| Model | Scenario | Detection F1 | AP | Top-1 | Top-3 | Joint Top-1 | Joint Top-3 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Primary deepseek-v4.1-flash | Internet | — | — | — | — | — | — |
+| Primary deepseek-v4.1-flash | Finance | — | — | — | — | — | — |
+| Primary deepseek-v4.1-flash | AI | — | — | — | — | — | — |
+| glm-5.4 | Internet | — | — | — | — | — | — |
+| glm-5.4 | Finance | — | — | — | — | — | — |
+| glm-5.4 | AI | — | — | — | — | — | — |
+| qwen4-max | Internet | — | — | — | — | — | — |
+| qwen4-max | Finance | — | — | — | — | — | — |
+| qwen4-max | AI | — | — | — | — | — | — |
 
 The appendix tables remain separate from the main claim tables. No supplementary model result is used to select the primary detector, the primary generation setting, or the body SBS prompt before the planned selection rule is applied.

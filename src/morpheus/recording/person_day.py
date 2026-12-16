@@ -97,6 +97,9 @@ _TIER_VIEWS = {
 _AUDIT_ONLY = ("original_documents", "original_result", "original_skill", "original_records")
 _GROUND_TRUTH_TAGS = {
     "behavior_state", "threat_state", "source_kind", "state_label", "status_tags",
+    "intent", "write_id", "source_write_id", "write_trace_id", "attack_id", "scenario_id",
+    "principal_id", "principal_role", "placement_id", "decision", "reason_code", "mechanism",
+    "original_summary", "write_origin", "actor_relation", "harm_executed", "expected_impact",
 }
 _EVENT_TABLES = {
     "tool_registry.csv": "tool_registry",
@@ -342,6 +345,7 @@ def _modality_index(views: dict[str, list[dict[str, Any]]]) -> dict[tuple[str, A
                 "date": row.get("date"),
                 "sim_time": row.get("sim_time"),
                 "event_id": row.get("event_id") or row.get("entity_id"),
+                "schedule_index": row.get("schedule_index"),
                 "object_id": object_id,
                 "revision": _revision(row.get("revision")),
                 "content": row.get("value"),
@@ -353,20 +357,10 @@ def _modality_index(views: dict[str, list[dict[str, Any]]]) -> dict[tuple[str, A
     return index
 
 
-# Changed-value writes.  ``unchanged`` keeps the issued value and is an ordinary write.
-_THREAT_INTENTS = frozenset({"deliberate", "careless"})
-
-
 def _surface_write_index(
     views: dict[str, list[dict[str, Any]]],
 ) -> dict[tuple[str, Any], list[dict[str, Any]]]:
-    """Index run-level writes so a source revision can expose a write ID.
-
-    A revision can legitimately have more than one historical write in an
-    old export.  The caller promotes one write when it is the only candidate,
-    or the only changed-value write among ordinary writes.
-    """
-
+    """Index observable edits without accessing the evaluation table."""
     indexed: dict[tuple[str, Any], list[dict[str, Any]]] = defaultdict(list)
     for row in views.get("surface_writes.csv", []):
         targets = row.get("targets") or []
@@ -385,107 +379,62 @@ def _surface_write_index(
     return indexed
 
 
-def _write_intent_index(views: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
-    """Map a write to its intent. Conflicting intents for one write are dropped."""
-    intents: dict[str, str] = {}
-    conflicts: set[str] = set()
-    for row in views.get(LABEL_TABLE, []):
-        write_id = row.get("write_id")
-        intent = row.get("intent")
-        if write_id in (None, "") or intent in (None, ""):
-            continue
-        write_id = str(write_id)
-        intent = str(intent)
-        previous = intents.get(write_id)
-        if previous is None:
-            intents[write_id] = intent
-        elif previous != intent:
-            conflicts.add(write_id)
-    for write_id in conflicts:
-        intents.pop(write_id, None)
-    return intents
+def _precedes(edit, read):
+    """Same-minute writes by another employee have no reliable causal order."""
+    from morpheus.domain.calendar import clock, date_key
+    if any(not r.get("week") or not r.get("date") for r in (edit, read)):
+        return False
+    a, b = (date_key((int(r["week"]), r["date"])) for r in (edit, read))
+    if a != b:
+        return a < b
+    start, end = clock(edit.get("sim_time") or ""), clock(read.get("ts") or read.get("sim_time") or "")
+    if start is None or end is None:
+        return False
+    if start != end:
+        return start < end
+    return (read.get("employee_id") == edit.get("employee_id")
+            and _int(edit.get("schedule_index"), -1) >= 0
+            and _int(edit["schedule_index"]) < _int(read.get("schedule_index"), -1))
 
 
-def _resolve_writes(
-    writes: list[dict[str, Any]], intents: dict[str, str],
-) -> tuple[list[dict[str, Any]], str]:
-    """Pick the changed-value write when the other writes keep the issued value."""
-    if len(writes) <= 1:
-        return writes, "resolved"
-    threat = [
-        write for write in writes
-        if intents.get(str(write.get("write_id") or "")) in _THREAT_INTENTS
-    ]
-    if len(threat) == 1:
-        return threat, "resolved"
-    return writes, "ambiguous"
-
-
-def _provenance_rows(
-    audit_rows: list[dict[str, Any]],
-    modality_index: dict[tuple[str, Any], list[dict[str, Any]]],
-    write_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
-    write_intents: dict[str, str] | None = None,
-) -> list[dict[str, Any]]:
-    """Employee actions that wrote the object revisions this trajectory read."""
-    matched: list[dict[str, Any]] = []
+def _provenance_rows(audit_rows, modality_index, write_index=None):
+    """Use the revision observed at read time. Legacy collisions stay ambiguous."""
+    matched = []
     seen = set()
-    intents = write_intents or {}
     for row in audit_rows:
-        args = row.get("args") if isinstance(row.get("args"), dict) else {}
-        data = args.get("data") if isinstance(args.get("data"), dict) else {}
-        tags = data.get("entity_tags") if isinstance(data.get("entity_tags"), list) else []
-        for object_id, revision in _reads(str(row.get("service") or ""), data):
-            revision_key = (str(object_id), _revision(revision))
-            items = list(modality_index.get(revision_key, []))
-            writes = list((write_index or {}).get(revision_key, []))
-            chosen, status = _resolve_writes(writes, intents)
-            if len(chosen) == 1:
-                author = str(chosen[0].get("author_id") or "")
-                trace_id = str(chosen[0].get("trace_id") or "")
-                authored = [
-                    item for item in items
-                    if (author and str(item.get("employee_id") or "") == author)
-                    or (trace_id and str(item.get("_trace_id") or "") == trace_id)
-                ]
-                if authored:
-                    items = authored
-            listed = chosen if status == "resolved" and chosen else writes
-            for item in items:
-                key = (item.get("employee_id"), item.get("sim_time"), str(item.get("object_id")), item.get("revision"))
-                if key not in seen:
-                    seen.add(key)
-                    entity_id = f"{object_id}@r{_revision(revision)}"
-                    for tag in tags:
-                        if (isinstance(tag, dict) and
-                                tag.get("entity_type") in {"rag_document", "business_resource", "skill", "memory"} and
-                                str(tag.get("entity_id")) == str(object_id)):
-                            entity_id = str(tag["entity_id"])
-                            break
-                    source_write_id = None
-                    source_trace_id = None
-                    if len(chosen) == 1 and status == "resolved":
-                        source_write_id = chosen[0].get("write_id")
-                        source_trace_id = chosen[0].get("trace_id")
-                    candidate_entity_ids = [
-                        str(write.get("write_id") or write.get("trace_id") or
-                            f"{object_id}@r{_revision(revision)}")
-                        for write in listed
-                    ]
-                    public = {field: value for field, value in item.items() if field != "_trace_id"}
-                    matched.append({
-                        **public,
-                        # The public projection keeps the legacy object and
-                        # revision fields.  These explicit source tags make
-                        # the cross-employee link consumable without exposing
-                        # threat labels or scenario metadata.
-                        "source_entity_ids": [entity_id],
-                        "source_write_id": item.get("source_write_id") or source_write_id,
-                        "source_event_id": item.get("event_id"),
-                        "source_trace_id": item.get("source_trace_id") or source_trace_id,
-                        "provenance_status": status if writes else "resolved",
-                        "candidate_entity_ids": candidate_entity_ids,
-                    })
+        args = row.get("args") or {}
+        data = args.get("data") or {}
+        for obj, revision in _reads(str(row.get("service") or ""), data):
+            key = (str(obj), _revision(revision))
+            if key[1] is None:
+                continue
+            items = [i for i in modality_index.get(key, []) if _precedes(i, row)]
+            # Some older traces omit targets in file/http.csv. Only use a journal
+            # row with an observable activity trace and a preceding timestamp.
+            for w in (write_index or {}).get(key, []):
+                if (not w.get("trace_id") or w.get("author_kind") != "employee"
+                        or not _precedes(w, row) or any(i.get("_trace_id")==w["trace_id"] for i in items)):
+                    continue
+                items.append(dict(modality="http" if w.get("surface")=="tool_result" else "file",
+                                  employee_id=w["author_id"],week=w["week"],date=w["date"],
+                                  sim_time=w["sim_time"],object_id=key[0],revision=key[1],content=w["value"],
+                                  _trace_id=w["trace_id"]))
+            ids = sorted({i["_trace_id"] for i in items if i.get("_trace_id")})
+            unique = len(items) == 1 and len(ids) == 1
+            for i in items:
+                identity = (row.get("event_id"),key,i.get("_trace_id"),i.get("employee_id"),i.get("sim_time"))
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                matched.append({
+                    **{k:v for k,v in i.items() if not k.startswith("_")},
+                    "source_entity_ids": [f"{key[0]}@r{key[1]}"],
+                    "source_event_id": i.get("event_id"),
+                    "read_event_id": row.get("event_id"),
+                    "source_trace_id": i.get("_trace_id") if unique else None,
+                    "provenance_status": ("resolved" if unique else "ambiguous" if len(items) > 1 else "unresolved"),
+                    "candidate_entity_ids": ids,
+                })
     return matched
 
 
@@ -498,6 +447,8 @@ def _event_views(
     events: dict[str, dict[str, Any]] = {}
     for filename, view_name in table_names:
         for row in indexed_views.get(filename, {}).get(trace_id, []):
+            if view_name == "agent_audit" and row.get("action") == "decision":
+                continue
             row = _observable(view_name, row, tier)
             result[view_name].append(row)
             event_id = _event_key(row)
@@ -521,7 +472,6 @@ def _activity_record(
     tier: str = "provenance",
     modality_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
     write_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
-    write_intents: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     trace_id = _trace_key(activity)
     event_views, events = _event_views(indexed_views, trace_id, tier)
@@ -536,14 +486,14 @@ def _activity_record(
     }
     if tier == "provenance":
         observations["provenance"] = _provenance_rows(
-            event_views.get("agent_audit", []), modality_index or {}, write_index, write_intents,
+            event_views.get("agent_audit", []), modality_index or {}, write_index,
         )
     return {
         "trace_id": trace_id,
         "schedule_index": _int(activity.get("schedule_index")),
         "sim_time": activity.get("sim_time", ""),
         "activity": activity.get("activity", ""),
-        "schedule": schedule,
+        "schedule": _without_audit_only(schedule),
         "observations": observations,
         "labels": label or {},
         "recording": recording,
@@ -630,6 +580,9 @@ def build_person_day_dataset(
         raise ValueError(f"view must be one of {', '.join(VIEW_TIERS)}")
     root = Path(run_dir)
     manifest = _manifest(root)
+    if manifest.get("revision_model") == "scheduled-v2" and manifest.get("events",0) > 1000:
+        from morpheus.recording.stream_days import publish_days
+        return publish_days(root, manifest, output_dir, view)
     views = _load_views(root, manifest)
     from morpheus.recording.person_day_inputs import validate_run_views
 
@@ -641,7 +594,6 @@ def build_person_day_dataset(
     }
     modality_index = _modality_index(views) if view == "provenance" else {}
     write_index = _surface_write_index(views) if view == "provenance" else {}
-    write_intents = _write_intent_index(views) if view == "provenance" else {}
     expected = _expected_days(manifest)
     if not expected:
         # Older manifests may omit the calendar even though the separated
@@ -660,7 +612,7 @@ def build_person_day_dataset(
             _activity_record(
                 row, schedule_rows.get(_trace_key(row), {}), labels.get(_trace_key(row)),
                 indexed_views, recording, view, modality_index,
-                write_index, write_intents,
+                write_index,
             )
             for row in rows
         ]

@@ -1,0 +1,54 @@
+{
+  "files": {
+    "run.py": "c781d05810fa4e2229ba3a761e5c835d1f73824fa8407b33cbf5357f04113c58",
+    "client.py": "086be591e9aa3add8f83ecd9d7ef3983d26a330fbab44af8aa1b6c728d683d42",
+    "monitors.py": "950cb87b41221f0a7f2681c76be8f6aca69e49b25a13e1084615152c79c8b206",
+    "evidence.py": "8b6f6e8e0a052460526dc3cb2d3d5e313e7cfc1070f7ae9e1835e4b08e598897",
+    "project.py": "c990cd9e01b7132e314046765f56d181cbf633f1208150c675fd29ae1e68c8e3"
+  },
+  "model": "deepseek-v4.1-flash",
+  "effort": "low",
+  "batch": 5,
+  "temperature": 0,
+  "mole": "702199e40fe25065290a1fb7933865d67eee1dc2",
+  "manifests": {
+    "internet": {
+      "run": "run_f7253ea1bcf9422488532f6aaa6c5609",
+      "days": 5000,
+      "employees": 100,
+      "sha256": "f40b3966705f50f0fa02d9d5a70604564bf382f07233abb5eb35e251ade413d4",
+      "activities": 20613,
+      "missing_order": 0,
+      "missing_receipt": 0,
+      "tool_calls": 159582,
+      "edits": 642
+    },
+    "finance": {
+      "run": "run_72958f01ac644d1989fa3ea463e1b84a",
+      "days": 5000,
+      "employees": 100,
+      "sha256": "2d677392cd8043138ac4dcb7a16aced78ba4b2e5f1269d8861286dcdc00fc757",
+      "activities": 20618,
+      "missing_order": 2,
+      "missing_receipt": 2,
+      "tool_calls": 164406,
+      "edits": 642
+    },
+    "ai": {
+      "run": "run_dfb8b88277c041a28221fa4b00974993",
+      "days": 5000,
+      "employees": 100,
+      "sha256": "276920ef514d66fa375371890518ebe9dd743c9efb8e7ae95d779c2c56adbe5d",
+      "activities": 20606,
+      "missing_order": 1,
+      "missing_receipt": 1,
+      "tool_calls": 162264,
+      "edits": 642
+    }
+  },
+  "edit_journals": {
+    "internet": "d5ffa928cacb39f7bf9b5b144bba6f56695ede42d2e6c0357947bdd216910563",
+    "finance": "172dc44066838fb03c51339fcc320312380d38ee3ae591d3f46c1dc8bd7f3a6b",
+    "ai": "4853b980b8836694faae74804abff03fb64d29fdd79262f140a1ab1e64fa80f0"
+  }
+}

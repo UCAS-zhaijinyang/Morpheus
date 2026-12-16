@@ -1,0 +1,264 @@
+{
+  "interface": {
+    "kind": "offline interface validation only",
+    "provider_calls": 0,
+    "scenarios": {
+      "internet": {
+        "counts": {
+          "sequential": 5000,
+          "rlm": 5000,
+          "morpheus": 5000
+        },
+        "logical_calls": {
+          "blind.sequential": 5000,
+          "blind.rlm": 10000,
+          "blind.morpheus": 10000,
+          "blind.summary": 27900
+        },
+        "source": {
+          "days": 5000,
+          "activities": 20613,
+          "masked_days": 5,
+          "events": 379982,
+          "emails": 10012,
+          "logons": 617,
+          "prompts": 20115,
+          "edits": 642
+        },
+        "max_chars": 456371,
+        "public_hash": "dd7274394eacb0307c5ee551735d3354ca5a14acbd57c33f1cfac1da31d20ce4"
+      },
+      "finance": {
+        "counts": {
+          "sequential": 5000,
+          "rlm": 5000,
+          "morpheus": 5000
+        },
+        "logical_calls": {
+          "blind.sequential": 5000,
+          "blind.rlm": 10000,
+          "blind.morpheus": 10000,
+          "blind.summary": 27900
+        },
+        "source": {
+          "days": 5000,
+          "activities": 20618,
+          "masked_days": 3,
+          "events": 389522,
+          "emails": 10052,
+          "logons": 500,
+          "prompts": 20118,
+          "edits": 642
+        },
+        "max_chars": 598856,
+        "public_hash": "2ab826b0923e4e4fe21e157feb2e36796435006df3ad9b90246f41e6c558ba52"
+      },
+      "ai": {
+        "counts": {
+          "sequential": 5000,
+          "rlm": 5000,
+          "morpheus": 5000
+        },
+        "logical_calls": {
+          "blind.sequential": 5000,
+          "blind.rlm": 10000,
+          "blind.morpheus": 10000,
+          "blind.summary": 27900
+        },
+        "source": {
+          "days": 5000,
+          "activities": 20606,
+          "masked_days": 9,
+          "events": 385028,
+          "emails": 10561,
+          "logons": 323,
+          "prompts": 20107,
+          "edits": 642
+        },
+        "max_chars": 582111,
+        "public_hash": "7750324b172e70bb570beef88800b7a9b54e9ba3f1d92604b4ba9c320553cc06"
+      }
+    }
+  },
+  "usage": {
+    "pilot": {
+      "requests": 44,
+      "tokens": 875550,
+      "prompt": 842977,
+      "prompt_cached": 56000,
+      "completion": 32573,
+      "discarded": 172580,
+      "invalid": 6
+    },
+    "by_phase": {
+      "blind.rlm": 136990,
+      "blind.sequential": 130826,
+      "blind.summary": 46959,
+      "blind.morpheus": 560775
+    },
+    "by_org": {
+      "internet": {
+        "blind.rlm": 46847,
+        "blind.sequential": 44629,
+        "blind.summary": 15821,
+        "blind.morpheus": 102736
+      },
+      "finance": {
+        "blind.rlm": 35005,
+        "blind.sequential": 33202,
+        "blind.summary": 16892,
+        "blind.morpheus": 134274
+      },
+      "ai": {
+        "blind.rlm": 55138,
+        "blind.sequential": 52995,
+        "blind.summary": 14246,
+        "blind.morpheus": 323765
+      }
+    },
+    "development_including_pilot": {
+      "tokens": 1118932,
+      "requests": 62,
+      "missing_usage": 0
+    },
+    "input_sizes": {
+      "internet": {
+        "search_characters": 135822052,
+        "search_share": 0.3478546337089446,
+        "days": 5000,
+        "characters": 390456354,
+        "sequential_history_characters": 2175883097
+      },
+      "finance": {
+        "search_characters": 191818820,
+        "search_share": 0.4259248057481613,
+        "days": 5000,
+        "characters": 450358414,
+        "sequential_history_characters": 2516521959
+      },
+      "ai": {
+        "search_characters": 164928813,
+        "search_share": 0.3958486817405992,
+        "days": 5000,
+        "characters": 416646109,
+        "sequential_history_characters": 2323480656
+      }
+    },
+    "summary": "Six selected employee-days. MOLE responses reused from direct. No formal run."
+  },
+  "pilot": {
+    "scope": "integration only",
+    "primary_threshold": 0.5,
+    "scenarios": {
+      "internet": {
+        "sequential": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0
+          }
+        },
+        "rlm": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0
+          }
+        },
+        "morpheus": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0,
+            "with_ranked_source": 0
+          }
+        }
+      },
+      "finance": {
+        "sequential": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0
+          }
+        },
+        "rlm": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0
+          }
+        },
+        "morpheus": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0,
+            "with_ranked_source": 0
+          }
+        }
+      },
+      "ai": {
+        "sequential": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0
+          }
+        },
+        "rlm": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0
+          }
+        },
+        "morpheus": {
+          "fixed": {
+            "days": 2,
+            "positives": 1,
+            "alerts": 0,
+            "hits": 0,
+            "with_ranked_source": 0
+          }
+        }
+      }
+    },
+    "pooled": {
+      "sequential": {
+        "fixed": {
+          "days": 6,
+          "positives": 3,
+          "alerts": 0,
+          "hits": 0
+        }
+      },
+      "rlm": {
+        "fixed": {
+          "days": 6,
+          "positives": 3,
+          "alerts": 0,
+          "hits": 0
+        }
+      },
+      "morpheus": {
+        "fixed": {
+          "days": 6,
+          "positives": 3,
+          "alerts": 0,
+          "hits": 0,
+          "with_ranked_source": 0
+        }
+      }
+    }
+  },
+  "formal": "pending"
+}

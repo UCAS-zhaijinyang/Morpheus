@@ -1,0 +1,184 @@
+{
+  "coverage": {
+    "kind": "offline interface validation only",
+    "provider_calls": 0,
+    "protocol": "indexed-v1",
+    "code": "6713cefadecd5f0fc215964f418d884c0ea8fa5fca5273c18b9463daf64a7e51",
+    "scenarios": {
+      "internet": {
+        "counts": {
+          "sequential": 5000,
+          "rlm": 5000,
+          "morpheus": 5000
+        },
+        "logical_calls": {
+          "indexed.sequential": 5000,
+          "indexed.rlm": 10000,
+          "indexed.morpheus": 10000,
+          "indexed.summary": 27900
+        },
+        "characters": {
+          "day_raw": 390456354,
+          "day_index": 81184324,
+          "largest_index": 21603,
+          "prior_raw": 2175883097,
+          "prior_outline": 117951068
+        },
+        "source": {
+          "days": 5000,
+          "activities": 20613,
+          "masked_days": 5,
+          "events": 379982,
+          "emails": 10012,
+          "logons": 617,
+          "prompts": 20115,
+          "edits": 642
+        },
+        "max_chars": 456371,
+        "public_hash": "dd7274394eacb0307c5ee551735d3354ca5a14acbd57c33f1cfac1da31d20ce4"
+      },
+      "finance": {
+        "counts": {
+          "sequential": 5000,
+          "rlm": 5000,
+          "morpheus": 5000
+        },
+        "logical_calls": {
+          "indexed.sequential": 5000,
+          "indexed.rlm": 10000,
+          "indexed.morpheus": 10000,
+          "indexed.summary": 27900
+        },
+        "characters": {
+          "day_raw": 450358414,
+          "day_index": 82497529,
+          "largest_index": 22140,
+          "prior_raw": 2516521959,
+          "prior_outline": 118769851
+        },
+        "source": {
+          "days": 5000,
+          "activities": 20618,
+          "masked_days": 3,
+          "events": 389522,
+          "emails": 10052,
+          "logons": 500,
+          "prompts": 20118,
+          "edits": 642
+        },
+        "max_chars": 598856,
+        "public_hash": "2ab826b0923e4e4fe21e157feb2e36796435006df3ad9b90246f41e6c558ba52"
+      },
+      "ai": {
+        "counts": {
+          "sequential": 5000,
+          "rlm": 5000,
+          "morpheus": 5000
+        },
+        "logical_calls": {
+          "indexed.sequential": 5000,
+          "indexed.rlm": 10000,
+          "indexed.morpheus": 10000,
+          "indexed.summary": 27900
+        },
+        "characters": {
+          "day_raw": 416646109,
+          "day_index": 81160681,
+          "largest_index": 21611,
+          "prior_raw": 2323480656,
+          "prior_outline": 117761921
+        },
+        "source": {
+          "days": 5000,
+          "activities": 20606,
+          "masked_days": 9,
+          "events": 385028,
+          "emails": 10561,
+          "logons": 323,
+          "prompts": 20107,
+          "edits": 642
+        },
+        "max_chars": 582111,
+        "public_hash": "7750324b172e70bb570beef88800b7a9b54e9ba3f1d92604b4ba9c320553cc06"
+      }
+    }
+  },
+  "paired_inputs": {
+    "kind": "Offline paired request sizing only. No inference or accuracy estimate.",
+    "code": "6713cefadecd5f0fc215964f418d884c0ea8fa5fca5273c18b9463daf64a7e51",
+    "protocol": "indexed-v1",
+    "days": 6,
+    "decisions": 18,
+    "provider_calls": 0,
+    "tokenizer": "o200k_base",
+    "tokenizer_library": "tiktoken 0.14.0",
+    "unit": "System and user content of successful turns. Same archived commands and summaries. No retries, framing or completions.",
+    "caveat": "Proxy counts are not provider token counts. New model requests may follow different paths.",
+    "archived_response_hashes": {
+      "internet": "c2233799f60ef6bfe9db5488a7638202ec59f0bcad065eb92fe4dd70a9aa77ef",
+      "finance": "7152e4a6251af3b3e8ec08972a2579e17ad9ed981bb2b64778d6d771cef2eb7b",
+      "ai": "3531c52241f23a56eb092073f3acee64ebdfd63fe1473645548bbcce330b3003"
+    },
+    "measurements": {
+      "sequential": {
+        "requests": 6,
+        "verbatim_characters": 470099,
+        "verbatim_bytes": 473144,
+        "verbatim_tokens": 122366,
+        "indexed_characters": 113532,
+        "indexed_bytes": 114177,
+        "indexed_tokens": 29836,
+        "token_reduction": 0.756174100648873
+      },
+      "rlm": {
+        "requests": 12,
+        "verbatim_characters": 490819,
+        "verbatim_bytes": 493864,
+        "verbatim_tokens": 115541,
+        "indexed_characters": 126537,
+        "indexed_bytes": 127182,
+        "indexed_tokens": 34195,
+        "token_reduction": 0.7040444517530573
+      },
+      "morpheus": {
+        "requests": 17,
+        "verbatim_characters": 1424703,
+        "verbatim_bytes": 1434847,
+        "verbatim_tokens": 345367,
+        "indexed_characters": 264180,
+        "indexed_bytes": 265176,
+        "indexed_tokens": 68713,
+        "token_reduction": 0.80104352760976
+      },
+      "summary": {
+        "requests": 3,
+        "verbatim_characters": 163285,
+        "verbatim_bytes": 163393,
+        "verbatim_tokens": 43156,
+        "indexed_characters": 17090,
+        "indexed_bytes": 17181,
+        "indexed_tokens": 4301,
+        "token_reduction": 0.9003383075354527
+      },
+      "all": {
+        "requests": 38,
+        "verbatim_characters": 2548906,
+        "verbatim_bytes": 2565248,
+        "verbatim_tokens": 626430,
+        "indexed_characters": 521339,
+        "indexed_bytes": 523716,
+        "indexed_tokens": 137045,
+        "token_reduction": 0.7812285490797056
+      }
+    }
+  },
+  "characters": {
+    "day_raw": 1257460877,
+    "day_index": 244842534,
+    "largest_index": 22140,
+    "prior_raw": 7015885712,
+    "prior_outline": 354482840
+  },
+  "day_character_reduction": 0.8052881497322322,
+  "prior_character_reduction": 0.9494742567722146
+}

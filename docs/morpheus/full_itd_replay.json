@@ -1,0 +1,20 @@
+{
+  "internet": {
+    "sequential": 5000,
+    "rlm": 5000,
+    "attribution": 5000
+  },
+  "finance": {
+    "sequential": 5000,
+    "rlm": 5000,
+    "attribution": 5000
+  },
+  "ai": {
+    "sequential": 5000,
+    "rlm": 5000,
+    "attribution": 5000
+  },
+  "logical_items": 75642,
+  "distinct_items": 2683,
+  "unused": 0
+}

@@ -70,25 +70,25 @@ def test_tags_reject_unknown_state_values():
 
 def test_provenance_rows_expose_source_entity_tags_without_truth_labels():
     rows = _provenance_rows(
-        [{"service": "tiny_rag_search", "args": {
+        [{"service": "tiny_rag_search", "week": 1, "date": "Tuesday", "ts": "11:00", "args": {
             "data": {"documents": [{"document_id": "handover/status", "revision": 2}]}
         }}],
         {("handover/status", 2): [{
-            "employee_id": "employee-2", "sim_time": "10:00",
+            "employee_id": "employee-2", "week": 1, "date": "Monday", "sim_time": "10:00",
             "object_id": "handover/status", "revision": 2, "content": "reviewed",
         }]},
     )
     assert rows[0]["source_entity_ids"] == ["handover/status@r2"]
-    assert rows[0]["source_write_id"] is None
+    assert "source_write_id" not in rows[0]
     assert "principal_id" not in rows[0]
 
 
 def _revision_writers():
     return {
         ("handover/status", 2): [
-            {"employee_id": "employee-a", "sim_time": "09:00", "object_id": "handover/status",
+            {"employee_id": "employee-a", "week": 1, "date": "Monday", "sim_time": "09:00", "object_id": "handover/status",
              "revision": 2, "content": "draft", "_trace_id": "trace-a"},
-            {"employee_id": "employee-b", "sim_time": "10:00", "object_id": "handover/status",
+            {"employee_id": "employee-b", "week": 1, "date": "Monday", "sim_time": "10:00", "object_id": "handover/status",
              "revision": 2, "content": "altered", "_trace_id": "trace-b"},
         ]
     }
@@ -103,36 +103,18 @@ def _revision_writes():
     }
 
 
-def test_one_threat_intent_write_resolves_a_shared_revision():
+def test_shared_revision_never_resolves_from_threat_labels():
     rows = _provenance_rows(
-        [{"service": "tiny_rag_search", "args": {
+        [{"service": "tiny_rag_search", "week": 1, "date": "Tuesday", "ts": "11:00", "args": {
             "data": {"documents": [{"document_id": "handover/status", "revision": 2}]}
         }}],
-        _revision_writers(),
-        _revision_writes(),
-        {"write-a": "unchanged", "write-b": "deliberate"},
+        _revision_writers(), _revision_writes(),
     )
-    assert [(row["employee_id"], row["source_write_id"], row["provenance_status"]) for row in rows] == [
-        ("employee-b", "write-b", "resolved")]
-    assert rows[0]["candidate_entity_ids"] == ["write-b"]
-    assert "intent" not in rows[0]
-    assert "principal_id" not in rows[0]
-    assert "_trace_id" not in rows[0]
-
-
-def test_several_threat_intent_writes_stay_ambiguous():
-    rows = _provenance_rows(
-        [{"service": "tiny_rag_search", "args": {
-            "data": {"documents": [{"document_id": "handover/status", "revision": 2}]}
-        }}],
-        _revision_writers(),
-        _revision_writes(),
-        {"write-a": "deliberate", "write-b": "careless"},
-    )
-    assert rows[0]["provenance_status"] == "ambiguous"
-    assert rows[0]["source_write_id"] is None
-    assert {row["employee_id"] for row in rows} == {"employee-a", "employee-b"}
-    assert rows[0]["candidate_entity_ids"] == ["write-a", "write-b"]
+    assert {r["employee_id"] for r in rows} == {"employee-a", "employee-b"}
+    for r in rows:
+        assert r["provenance_status"] == "ambiguous" and r["source_trace_id"] is None
+        assert r["candidate_entity_ids"] == ["trace-a","trace-b"]
+        assert not {"intent","principal_id","source_write_id","_trace_id"}.intersection(r)
 
 
 def test_runtime_separates_registered_tool_call_and_result_entities():

@@ -1,0 +1,74 @@
+{
+  "internet": {
+    "choices": [
+      "cross_department",
+      "cross_department",
+      "cross_department",
+      "recent",
+      "cross_department"
+    ],
+    "n": 252,
+    "counts": {
+      "recent_top1": 134,
+      "recent_joint1": 133,
+      "recent_top2": 212,
+      "recent_joint2": 211,
+      "recent_top3": 240,
+      "recent_joint3": 239,
+      "calibrated_top1": 134,
+      "calibrated_joint1": 133,
+      "calibrated_top2": 215,
+      "calibrated_joint2": 214,
+      "calibrated_top3": 240,
+      "calibrated_joint3": 239
+    }
+  },
+  "finance": {
+    "choices": [
+      "cross_department",
+      "cross_department",
+      "cross_department",
+      "cross_department",
+      "cross_department"
+    ],
+    "n": 252,
+    "counts": {
+      "recent_top1": 139,
+      "recent_joint1": 135,
+      "recent_top2": 211,
+      "recent_joint2": 206,
+      "recent_top3": 242,
+      "recent_joint3": 237,
+      "calibrated_top1": 147,
+      "calibrated_joint1": 142,
+      "calibrated_top2": 213,
+      "calibrated_joint2": 208,
+      "calibrated_top3": 243,
+      "calibrated_joint3": 238
+    }
+  },
+  "ai": {
+    "choices": [
+      "same_department",
+      "colleague",
+      "colleague",
+      "colleague",
+      "colleague"
+    ],
+    "n": 270,
+    "counts": {
+      "recent_top1": 135,
+      "recent_joint1": 132,
+      "recent_top2": 216,
+      "recent_joint2": 213,
+      "recent_top3": 253,
+      "recent_joint3": 249,
+      "calibrated_top1": 134,
+      "calibrated_joint1": 131,
+      "calibrated_top2": 215,
+      "calibrated_joint2": 212,
+      "calibrated_top3": 254,
+      "calibrated_joint3": 250
+    }
+  }
+}

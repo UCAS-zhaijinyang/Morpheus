@@ -69,7 +69,7 @@ AGENT_ACTIONS = {"agent_acknowledgment", "agent_read_plan", "context_assembled",
                  "agent_decision", "agent_output"}
 ENVELOPE = {"trace_id", "event_id", "parent_event_id", "event_type", "actor", "sim_time"}
 _AGENT_EVENT_TYPES = {
-    "agent_tool_call", "agent_tool_result", "agent_acknowledgment", "agent_read_plan",
+    "agent_tool_call", "agent_tool_result", "agent_acknowledgment", "agent_read_plan", "work_order", "employee_prompt",
     "context_assembled", "agent_decision", "agent_output", "memory_written", "memory_recalled",
 }
 _HIDDEN = {
@@ -196,12 +196,18 @@ def _audit_rows(record, base):
     for event in record.get("events") or []:
         if event.get("event_type") not in _AGENT_EVENT_TYPES or event.get("actor") == "scenario_simulator":
             continue
+        if event.get("event_type") == "employee_prompt" and not (
+                (record.get("agent") or {}).get("input", {}).get("issued_order", {}).get("change_register")):
+            continue
         index += 1
         kind = event["event_type"]
         data = event.get("data") if isinstance(event.get("data"), dict) else {}
         data = {key: value for key, value in data.items() if key not in _HIDDEN}
         resource = ""
-        if kind == "agent_tool_call":
+        if kind in {"work_order","employee_prompt"}:
+            service, action = "employee", kind
+            args = {"data": event["order" if kind == "work_order" else "prompt"]}
+        elif kind == "agent_tool_call":
             service, action = event.get("tool_name") or "agent", "call"
             args = {"arguments": event.get("arguments")}
         elif kind == "agent_tool_result":
@@ -226,7 +232,7 @@ def _audit_rows(record, base):
         audit_row = {
             **base, "event_index": index, "event_id": event["event_id"],
             "ts": event.get("sim_time") or base["sim_time"],
-            "account": base["employee_id"], "account_kind": "agent", "service": service,
+            "account": base["employee_id"], "account_kind": "human" if service=="employee" else "agent", "service": service,
             "action": action, "resource_id": resource, "args": args, "parent_event_id": call,
             "task_id": base["trace_id"], "exit_code": 1 if error else 0,
             "bytes": len(encoded.encode("utf-8")), "error": error,

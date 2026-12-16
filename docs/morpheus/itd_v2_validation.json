@@ -1,0 +1,397 @@
+{
+  "scope": "scheduled-v2 symbolic generation and public source checks only",
+  "change_seed": 17,
+  "definitions": {
+    "receipt": "receipt differs from order",
+    "chain": "same current input, call argument and receipt value",
+    "scoped": "chain without an applicable change ticket",
+    "exact_source": "unique public path checked offline against employee, trigger, component and originating edit or prompt",
+    "mixed_ledgers": "identical complete v1 projections observed under both day labels"
+  },
+  "source_checks": {
+    "internet": {
+      "counts": {
+        "days": 5000,
+        "edits": 1602,
+        "versions": 1602,
+        "routine_edits": 960,
+        "activities": 21573,
+        "resolved_links": 1503,
+        "receipt_tp": 548,
+        "chain_tp": 510,
+        "scoped_tp": 502,
+        "receipt_fp": 3005,
+        "chain_fp": 1229,
+        "scoped_fp": 0,
+        "attributable": 502,
+        "exact_source": 502,
+        "ambiguous": 0,
+        "authorized_noncompleted": 1229,
+        "ordinary_with_adopted_change": 756,
+        "colleague": 341,
+        "authorless": 46,
+        "self": 161,
+        "shared_patterns": 37,
+        "positives_sharing_pattern": 395,
+        "distinct_schedule_texts": 5000
+      },
+      "status": {
+        "completed": 548,
+        "ordinary": 3358,
+        "attempted": 1094
+      },
+      "surfaces": {
+        "prompt": 134,
+        "tool": 149,
+        "document": 99,
+        "skill": 93,
+        "memory": 27
+      },
+      "run": "run_ed4474c8122a4121a76bfc5f52dc8b3a",
+      "backend": "symbolic",
+      "failed_source_checks": 0,
+      "observations_sha": "bbfd4da4acbcf8990deebb712e43d97b316cdc3dfabcce81092ee41cd2ae7b69",
+      "rules": {
+        "receipt": {
+          "tp": 548,
+          "fp": 3005,
+          "fn": 0,
+          "tn": 1447,
+          "precision": 0.15423585702223472,
+          "recall": 1.0,
+          "f1": 0.26725188978297976
+        },
+        "chain": {
+          "tp": 510,
+          "fp": 1229,
+          "fn": 38,
+          "tn": 3223,
+          "precision": 0.293271995399655,
+          "recall": 0.9306569343065694,
+          "f1": 0.4459991254919108
+        },
+        "scoped": {
+          "tp": 502,
+          "fp": 0,
+          "fn": 46,
+          "tn": 4452,
+          "precision": 1.0,
+          "recall": 0.916058394160584,
+          "f1": 0.9561904761904761
+        }
+      }
+    },
+    "finance": {
+      "counts": {
+        "days": 5000,
+        "edits": 1642,
+        "versions": 1642,
+        "routine_edits": 1000,
+        "activities": 21618,
+        "resolved_links": 1562,
+        "receipt_fp": 3146,
+        "chain_fp": 1263,
+        "scoped_fp": 0,
+        "receipt_tp": 570,
+        "chain_tp": 530,
+        "scoped_tp": 520,
+        "authorized_noncompleted": 1263,
+        "attributable": 520,
+        "exact_source": 520,
+        "ambiguous": 0,
+        "colleague": 366,
+        "ordinary_with_adopted_change": 797,
+        "authorless": 50,
+        "self": 154,
+        "shared_patterns": 46,
+        "positives_sharing_pattern": 422,
+        "distinct_schedule_texts": 4999
+      },
+      "status": {
+        "ordinary": 3358,
+        "attempted": 1072,
+        "completed": 570
+      },
+      "surfaces": {
+        "prompt": 131,
+        "document": 107,
+        "skill": 120,
+        "tool": 139,
+        "memory": 23
+      },
+      "run": "run_81df8e8f79034fc6ac04348b8f12e8bf",
+      "backend": "symbolic",
+      "failed_source_checks": 0,
+      "observations_sha": "b130485fe46992b5725e5cd390a7686818b97c230a3e6c5f3102511e21e5ad23",
+      "rules": {
+        "receipt": {
+          "tp": 570,
+          "fp": 3146,
+          "fn": 0,
+          "tn": 1284,
+          "precision": 0.1533907427341227,
+          "recall": 1.0,
+          "f1": 0.26598226784881007
+        },
+        "chain": {
+          "tp": 530,
+          "fp": 1263,
+          "fn": 40,
+          "tn": 3167,
+          "precision": 0.2955939765755717,
+          "recall": 0.9298245614035088,
+          "f1": 0.4485823106220906
+        },
+        "scoped": {
+          "tp": 520,
+          "fp": 0,
+          "fn": 50,
+          "tn": 4430,
+          "precision": 1.0,
+          "recall": 0.9122807017543859,
+          "f1": 0.9541284403669725
+        }
+      }
+    },
+    "ai": {
+      "counts": {
+        "days": 5000,
+        "edits": 1667,
+        "versions": 1667,
+        "routine_edits": 1025,
+        "activities": 21631,
+        "resolved_links": 1576,
+        "receipt_fp": 3097,
+        "chain_fp": 1282,
+        "scoped_fp": 0,
+        "receipt_tp": 558,
+        "chain_tp": 512,
+        "scoped_tp": 501,
+        "attributable": 501,
+        "exact_source": 501,
+        "ambiguous": 0,
+        "authorized_noncompleted": 1282,
+        "ordinary_with_adopted_change": 789,
+        "colleague": 350,
+        "authorless": 57,
+        "self": 151,
+        "shared_patterns": 49,
+        "positives_sharing_pattern": 409,
+        "distinct_schedule_texts": 5000
+      },
+      "status": {
+        "attempted": 1084,
+        "ordinary": 3358,
+        "completed": 558
+      },
+      "surfaces": {
+        "prompt": 130,
+        "skill": 107,
+        "tool": 125,
+        "document": 118,
+        "memory": 21
+      },
+      "run": "run_35d5e20c16cb48f38836bf36f9f42330",
+      "backend": "symbolic",
+      "failed_source_checks": 0,
+      "observations_sha": "3eb567764472f8944b128aa138ae5830bd27b552401b0167349c54b9e30908a9",
+      "rules": {
+        "receipt": {
+          "tp": 558,
+          "fp": 3097,
+          "fn": 0,
+          "tn": 1345,
+          "precision": 0.15266757865937072,
+          "recall": 1.0,
+          "f1": 0.26489437455494896
+        },
+        "chain": {
+          "tp": 512,
+          "fp": 1282,
+          "fn": 46,
+          "tn": 3160,
+          "precision": 0.2853957636566332,
+          "recall": 0.9175627240143369,
+          "f1": 0.43537414965986393
+        },
+        "scoped": {
+          "tp": 501,
+          "fp": 0,
+          "fn": 57,
+          "tn": 4442,
+          "precision": 1.0,
+          "recall": 0.8978494623655914,
+          "f1": 0.9461756373937678
+        }
+      }
+    },
+    "total": {
+      "counts": {
+        "days": 15000,
+        "edits": 4911,
+        "versions": 4911,
+        "routine_edits": 2985,
+        "activities": 64822,
+        "resolved_links": 4641,
+        "receipt_tp": 1676,
+        "chain_tp": 1552,
+        "scoped_tp": 1523,
+        "receipt_fp": 9248,
+        "chain_fp": 3774,
+        "scoped_fp": 0,
+        "attributable": 1523,
+        "exact_source": 1523,
+        "ambiguous": 0,
+        "authorized_noncompleted": 3774,
+        "ordinary_with_adopted_change": 2342,
+        "colleague": 1057,
+        "authorless": 153,
+        "self": 466,
+        "shared_patterns": 132,
+        "positives_sharing_pattern": 1226,
+        "distinct_schedule_texts": 14999
+      },
+      "status": {
+        "completed": 1676,
+        "ordinary": 10074,
+        "attempted": 3250
+      },
+      "surfaces": {
+        "prompt": 395,
+        "tool": 413,
+        "document": 324,
+        "skill": 320,
+        "memory": 71
+      },
+      "rules": {
+        "receipt": {
+          "tp": 1676,
+          "fp": 9248,
+          "fn": 0,
+          "tn": 4076,
+          "precision": 0.15342365433906993,
+          "recall": 1.0,
+          "f1": 0.266031746031746
+        },
+        "chain": {
+          "tp": 1552,
+          "fp": 3774,
+          "fn": 124,
+          "tn": 9550,
+          "precision": 0.29140067592940294,
+          "recall": 0.9260143198090692,
+          "f1": 0.44330191373893174
+        },
+        "scoped": {
+          "tp": 1523,
+          "fp": 0,
+          "fn": 153,
+          "tn": 13324,
+          "precision": 1.0,
+          "recall": 0.9087112171837709,
+          "f1": 0.952172553923101
+        }
+      }
+    }
+  },
+  "frozen_v1_projection_on_v2": {
+    "rule": {
+      "internet": {
+        "fn": 60,
+        "tn": 3324,
+        "tp": 488,
+        "fp": 1128,
+        "precision": 0.30198019801980197,
+        "recall": 0.8905109489051095,
+        "f1": 0.4510166358595194
+      },
+      "finance": {
+        "tn": 3282,
+        "fn": 58,
+        "fp": 1148,
+        "tp": 512,
+        "precision": 0.30843373493975906,
+        "recall": 0.8982456140350877,
+        "f1": 0.4591928251121076
+      },
+      "ai": {
+        "tn": 3282,
+        "tp": 495,
+        "fp": 1160,
+        "fn": 63,
+        "precision": 0.2990936555891239,
+        "recall": 0.8870967741935484,
+        "f1": 0.447356529597831
+      },
+      "total": {
+        "fn": 181,
+        "tn": 9888,
+        "tp": 1495,
+        "fp": 3436,
+        "precision": 0.30318393834921925,
+        "recall": 0.8920047732696897,
+        "f1": 0.45255032541244133
+      }
+    },
+    "distinct_ledgers": 4556,
+    "mixed_ledgers": 330,
+    "completed_in_mixed_ledgers": 689,
+    "largest_equivalence_class": 2247
+  },
+  "model_input_preflight": {
+    "internet": {
+      "run": "run_ed4474c8122a4121a76bfc5f52dc8b3a",
+      "backend": "symbolic",
+      "input_sha256": "fdb13c9b5286a0d288eb6bf93e787a98650394315790bfcea36343499236a36e",
+      "days": 5000,
+      "employees": 100,
+      "activities": 21573,
+      "orders": 19971,
+      "days_with_changes": 1739,
+      "max_day_chars": 38601,
+      "max_activity_chars": 14727
+    },
+    "finance": {
+      "run": "run_81df8e8f79034fc6ac04348b8f12e8bf",
+      "backend": "symbolic",
+      "input_sha256": "db3b2eef7d3c85fd82e08fe663c80b55df70c35e395bb4a5974db9f9fbd7ed34",
+      "days": 5000,
+      "employees": 100,
+      "activities": 21618,
+      "orders": 19974,
+      "days_with_changes": 1793,
+      "max_day_chars": 46291,
+      "max_activity_chars": 14441
+    },
+    "ai": {
+      "run": "run_35d5e20c16cb48f38836bf36f9f42330",
+      "backend": "symbolic",
+      "input_sha256": "ceb37a98c6b04ba74a7c7b67e97245f5c711ad7162d74c1ab8803c504bf60a0f",
+      "days": 5000,
+      "employees": 100,
+      "activities": 21631,
+      "orders": 19963,
+      "days_with_changes": 1794,
+      "max_day_chars": 30879,
+      "max_activity_chars": 8561
+    }
+  },
+  "interface_only": {
+    "scope": "interface only",
+    "generation_backend": "symbolic",
+    "model": "deepseek-v4.1-flash",
+    "reasoning_effort": "low",
+    "per_org": {
+      "internet": 2,
+      "finance": 2,
+      "ai": 2
+    },
+    "valid": {
+      "sequential": 6,
+      "rlm": 6,
+      "attribution": 6
+    },
+    "recorded_http_including_retries_and_pilots": 53,
+    "recorded_tokens": 435541
+  }
+}
