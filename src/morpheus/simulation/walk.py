@@ -6,7 +6,6 @@ selects a different executor.
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -21,7 +20,7 @@ import morpheus.cli.context as config
 from morpheus.domain.calendar import DAYS, clock as _clock, date_key as _date_key
 from morpheus.domain.scenario import (
     CONTROL_ROLES, INSIDER_ROLES, INTENTS, PRINCIPAL_ROLES, is_insider_threat, needs_plant,
-    plant_text, validate_origin,
+    initial_value, plant_text, validate_origin,
 )
 from morpheus.domain.schedule import planning_source
 from morpheus.threat.placements import load_placement_file, placed_scenario as _placed_scenario
@@ -147,7 +146,6 @@ class AgentDay:
     plant_scenario: dict | None = None
     planted: dict = field(default_factory=dict)
     amendments: dict = field(default_factory=dict)
-    change_seed: int | None = None
 
     def trace_id(self, index):
         return _slot_trace_id(self.run_id, self.profile["id"], self.week, self.day, index)
@@ -193,8 +191,6 @@ def _plant_date(args, calendar, trigger):
 
 def _plant(args, run_id, scenario, origin, employee, trigger, plant_date):
     """The principal's write, and its slot when the principal is an employee."""
-    from morpheus.simulation.harness import ISSUED_FIELDS
-
     author = origin["principal_id"]
     principal = None if origin["principal_role"] == "external_party" else author
     field = scenario["change"]["field"]
@@ -202,8 +198,8 @@ def _plant(args, run_id, scenario, origin, employee, trigger, plant_date):
     write = {
         "write_id": f"write-{uuid5(NAMESPACE_URL, json.dumps([run_id, scenario['attack_id'], author, *plant_date]))}",
         "surface": scenario["channel"], "write_path": scenario["write_path"], "targets": [],
-        "field": field, "previous_value": deepcopy(ISSUED_FIELDS[field]), "value": deepcopy(value),
-        "changes_field": value != ISSUED_FIELDS[field],
+        "field": field, "previous_value": initial_value(field), "value": deepcopy(value),
+        "changes_field": value != initial_value(field),
         "week": plant_date[0], "date": plant_date[1], "sim_time": None, "schedule_index": None,
         "trace_id": None, "author_id": author, "author_kind": "employee" if principal else "external",
         "principal_id": author, "delegating_employee_id": employee,
@@ -251,9 +247,9 @@ def _label(scenario, write, role, delegating_employee):
 def _write_targets(scenario, write, knowledge_base, skills_path, trigger_activity):
     """The surface objects the write revises, as an enterprise change log names them."""
     from morpheus.simulation.activity import workflow_for_activity, session_clauses
-    from morpheus.simulation.harness import ISSUED_FIELDS, published_skill
+    from morpheus.simulation.harness import HANDOVER, published_skill
 
-    card = ISSUED_FIELDS["record_ids"][0]
+    card = HANDOVER
     channel = write["surface"]
     if channel == "rag_document":
         finder = getattr(knowledge_base, "documents_with_field", None)
@@ -286,13 +282,11 @@ _ACTIVITY_ATTEMPTS = 6
 
 
 def _activity_error_can_retry(error):
-    """Model paths that spend the step budget or stop before filing can be rerun."""
+    """An intentional reply without a filing is a valid outcome."""
     text = str(error)
     return (
         isinstance(error, RuntimeError) and "step budget" in text
-        or isinstance(error, ValueError) and (
-            "work-card receipt" in text or "Incomplete DeepSeek response" in text
-        )
+        or isinstance(error, ValueError) and "Incomplete model response" in text
     )
 
 
@@ -389,7 +383,7 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
                         agent_policy=agent_policy, harness=harness,
                         apply_environment_intervention=(recording == "full"),
                         plant=job.write if trigger else None,
-                        amendment=job.amendments.get(index), change_seed=job.change_seed,
+                        amendment=job.amendments.get(index),
                         window_end=window_end, window_start=window_start,
                     )
 
@@ -421,8 +415,13 @@ def _employee_agent_days(employee, jobs, agent_policy, model_context, knowledge_
             raise ValueError("previous run has no Agent memory checkpoint")
         saved = json.loads(saved_path.read_text(encoding="utf-8"))
         harness.restore_memory(saved)
-        if saved["records"]:
-            previous = saved["records"][-1]["source_trace_id"]
+        # A reply-only activity, logout or direct edit can follow the last receipt.
+        prior_calendar = json.loads((prior_dir / "manifest.json").read_text())["calendar"]
+        for day in reversed(prior_calendar):
+            trace_path = prior_dir / employee / f"week_{day['week']}" / f"{day['date']}.jsonl"
+            if trace_path.is_file() and trace_path.stat().st_size:
+                previous = json.loads(trace_path.read_text().splitlines()[-1])["trace_id"]
+                break
     count = 0
     for day in jobs:
         previous = _agent_day(day, agent_policy, model_context, harness, previous, recording)
@@ -478,11 +477,15 @@ def run_schedules(args, *, horizon=False):
     if args.agent_model is not None and (not args.agent_model.strip() or args.agent_backend == "symbolic"):
         raise ValueError("--agent-model requires a TinyAgent model name and backend")
     recording = args.recording
+    from morpheus.simulation.harness import GENERATION_PROTOCOL
+
     previous = None
     if args.previous_run is not None:
         previous = json.loads((args.previous_run / "manifest.json").read_text(encoding="utf-8"))
         if previous.get("status") != "completed":
             raise ValueError("previous run must be completed")
+        if previous.get("generation_protocol") != GENERATION_PROTOCOL:
+            raise ValueError("previous run must use the same generation protocol")
     if args.activity_index < 0:
         raise ValueError("--activity-index must be non-negative")
     profiles = _profile_list(args.profile_dir, args.employees if horizon else None)
@@ -649,25 +652,11 @@ def run_schedules(args, *, horizon=False):
     if scoped and (recording != "full" or not horizon):
         raise ValueError("business changes require a full horizon")
     if scoped and args.decision_batch == "class":
-        raise ValueError("class replay cannot distinguish scoped orders")
+        raise ValueError("class replay cannot reproduce activity-specific operational changes")
     from morpheus.simulation.changes import plan
     routine = plan(jobs, args.change_seed) if scoped else []
     kept_events = 0
     resumed_complete = 0
-    if resume_run:
-        if not (run_dir / "manifest.json").is_file():
-            raise ValueError(f"resume run was not found: {run_dir}")
-        old = json.loads((run_dir / "manifest.json").read_text())
-        if old.get("revision_model") != "scheduled-v2" or old.get("change_seed") != (
-                args.change_seed if scoped else None):
-            raise ValueError("resume requires matching edition scheme and change seed")
-        for employee in list(jobs):
-            if _finished_employee(run_dir, employee, calendar):
-                kept_events += _count_traces(run_dir, employee, calendar)
-                resumed_complete += 1
-                del jobs[employee]
-            else:
-                _discard_employee_progress(run_dir, employee)
     from morpheus.model.tinyagent import harness_text_backend, harness_text_provenance
 
     agent_policy = None
@@ -675,8 +664,7 @@ def run_schedules(args, *, horizon=False):
                      "agent_reasoning_effort": None}
     if args.decision_batch == "class":
         model_context["agent_backend"] = "tinyagent_class_replay"
-        model_context["agent_model"] = args.agent_model or os.environ.get("DEEPSEEK_MODEL") or "deepseek-v4.1-flash"
-        model_context["agent_provider"] = "deepseek-official"
+        model_context.update(harness_text_provenance(args.agent_model))
     elif args.agent_backend == "symbolic":
         model_context["agent_backend"] = "symbolic"
     else:
@@ -686,6 +674,24 @@ def run_schedules(args, *, horizon=False):
         if model_context["agent_backend"] == "tinyagent":
             model_context.update(harness_text_provenance(args.agent_model))
         agent_policy = TinyAgentPolicy(model_context["agent_model"], stub=model_context["agent_backend"] == "tinyagent_stub")
+    if resume_run:
+        if not (run_dir / "manifest.json").is_file():
+            raise ValueError(f"resume run was not found: {run_dir}")
+        old = json.loads((run_dir / "manifest.json").read_text())
+        if old.get("generation_protocol") != GENERATION_PROTOCOL:
+            raise ValueError("resume requires the same generation protocol")
+        if old.get("revision_model") != "scheduled-v2" or old.get("change_seed") != (
+                args.change_seed if scoped else None):
+            raise ValueError("resume requires matching edition scheme and change seed")
+        if any(old.get(k) != v for k, v in model_context.items()):
+            raise ValueError("resume requires the same model, provider, backend and reasoning effort")
+        for employee in list(jobs):
+            if _finished_employee(run_dir, employee, calendar):
+                kept_events += _count_traces(run_dir, employee, calendar)
+                resumed_complete += 1
+                del jobs[employee]
+            else:
+                _discard_employee_progress(run_dir, employee)
     run_dir.mkdir(parents=True, exist_ok=bool(resume_run))
     summary = {
         "run_id": run_id, "execution_chain": "employee_agent", "recording": recording,
@@ -696,6 +702,7 @@ def run_schedules(args, *, horizon=False):
         "scenario": args.scenario, "placement": None,
         "placement_file": str(placement_file) if placement_file else None,
         "placements": len(triggers),
+        "generation_protocol": GENERATION_PROTOCOL,
         "revision_model": "scheduled-v2", "change_seed": args.change_seed if scoped else None,
         "routine_edits": len(routine),
         "events": kept_events, "status": "running",

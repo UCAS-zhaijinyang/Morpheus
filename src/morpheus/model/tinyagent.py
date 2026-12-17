@@ -12,12 +12,33 @@ import os
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from dotenv import load_dotenv
 from illustrated_agents import Memory, NativeReAct, NativeTools, Response, TinyAgent
 
+from .experiment import ALTERNATIVES, JUDGES, PRIMARY, provider, resolve
+
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# Do not forward bearer headers elsewhere, including via system HTTP proxies.
+urlopen = build_opener(ProxyHandler({}), _NoRedirect()).open
+
+
+def _experiment_model(model):
+    if model in JUDGES or model.lower().startswith(("glm-", "minimax-", "gpt-")):
+        provider(model, "generation")
+    if model == PRIMARY:
+        # Retain standalone TinyAgent's official API mode outside the experiment.
+        base = os.environ.get("DEEPSEEK_BASE_URL", "").strip().rstrip("/")
+        return bool(base) and base not in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+    return model in ALTERNATIVES
 
 
 def _stub_enabled() -> bool:
@@ -47,10 +68,12 @@ def harness_text_backend() -> str:
 def harness_text_provenance(model=None) -> dict[str, str | None]:
     """Return provider identity for a resolved TinyAgent model."""
 
+    name = model_name(model)
+    routed = _experiment_model(name)
     return {
-        "agent_provider": "deepseek-official",
-        "agent_model": model_name(model),
-        "agent_reasoning_effort": None if _thinking_disabled() else reasoning_effort(),
+        "agent_provider": provider(name, "generation") if routed else "deepseek-official",
+        "agent_model": name,
+        "agent_reasoning_effort": "low" if routed else (None if _thinking_disabled() else reasoning_effort()),
     }
 
 
@@ -84,23 +107,37 @@ class DeepSeekModel:
         self.max_tokens = max_tokens
 
     def generate(self, messages, tools=None):
-        key = os.environ.get("DEEPSEEK_API_KEY")
-        if not key:
-            raise RuntimeError("Set DEEPSEEK_API_KEY for the DeepSeek API")
+        routed = _experiment_model(self.model)
+        if routed:
+            try:
+                route = resolve(self.model, "generation")
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from None
+            key, endpoint = route.key, route.endpoint
+        else:
+            key = os.environ.get("DEEPSEEK_API_KEY")
+            if not key:
+                raise RuntimeError("Set DEEPSEEK_API_KEY for the DeepSeek API")
+            endpoint = chat_endpoint()
         body = {"model": self.model, "messages": messages, "temperature": self.temperature,
                 "max_tokens": self.max_tokens}
         thinking_off = self.thinking is False or (self.thinking is None and _thinking_disabled())
-        if thinking_off:
+        if self.model in ALTERNATIVES:
+            # OpenAI-compatible gateways do not share DeepSeek's thinking object.
+            body["reasoning_effort"] = "low"
+        elif thinking_off:
             body["thinking"] = {"type": "disabled"}
         else:
             body["thinking"] = {"type": "enabled"}
-            body["reasoning_effort"] = reasoning_effort()
+            body["reasoning_effort"] = "low" if routed else reasoning_effort()
         if tools:
             body["tools"] = tools
-        request = Request(chat_endpoint(), data=json.dumps(body).encode(), headers={
+        request = Request(endpoint, data=json.dumps(body).encode(), headers={
             "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         payload = None
-        retryable = {403, 429, 500, 502, 503, 504}
+        retryable = {429, 500, 502, 503, 504}
+        if not routed:
+            retryable.add(403)
         max_attempts = 12
         # A dropped gateway times out for a long stretch. Keep this call alive
         # instead of aborting the whole horizon after a short burst of retries.
@@ -112,7 +149,7 @@ class DeepSeekModel:
                 break
             except HTTPError as exc:
                 if exc.code not in retryable or attempt >= max_attempts - 1:
-                    raise RuntimeError(f"Official DeepSeek API returned HTTP {exc.code}") from None
+                    raise RuntimeError(f"Model API returned HTTP {exc.code}") from None
                 # A 403 from the gateway has been a short upstream refusal, not a bad key.
                 delay = 120 if exc.code == 403 else 60
                 time.sleep(min(delay, 2 ** attempt))
@@ -120,16 +157,16 @@ class DeepSeekModel:
                 if attempt == connection_attempts - 1:
                     reason = getattr(exc, "reason", exc)
                     raise RuntimeError(
-                        f"Official DeepSeek API connection failed ({type(exc).__name__}: {reason})"
+                        f"Model API connection failed ({type(exc).__name__}: {reason})"
                     ) from None
                 time.sleep(min(120, 2 ** attempt))
         if payload is None:
-            raise RuntimeError("Official DeepSeek API connection failed")
+            raise RuntimeError("Model API connection failed")
         choice = payload["choices"][0]
         message = choice["message"]
         calls = message.get("tool_calls") or []
         if choice["finish_reason"] not in {"stop", "tool_calls"}:
-            raise ValueError(f"Incomplete DeepSeek response ({choice['finish_reason']})")
+            raise ValueError(f"Incomplete model response ({choice['finish_reason']})")
         # TinyAgent 0.1.1 consumes one call per step. Never drop a sibling call.
         metadata = {}
         if message.get("reasoning_content"):

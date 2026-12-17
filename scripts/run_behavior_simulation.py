@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -11,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / ".venv" / "bin" / "python"
+sys.path.insert(0, str(ROOT / "src"))
+
 SCENARIOS = Path(os.environ.get(
     "MORPHEUS_EXPERIMENT_DIR",
     str(ROOT.parent / "experiment_schedules"),
@@ -18,7 +21,15 @@ SCENARIOS = Path(os.environ.get(
 
 
 def main() -> int:
-    name = sys.argv[1]
+    from morpheus.model.experiment import EVALUATORS, PRIMARY, resolve
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scenario")
+    parser.add_argument("--model", choices=EVALUATORS)
+    args = parser.parse_args()
+    name = args.scenario
+    model = args.model or os.environ.get("DEEPSEEK_MODEL") or PRIMARY
+    resolve(model, "generation")
     manifest = json.loads((SCENARIOS / name / "scenario_manifest.json").read_text(encoding="utf-8"))
     env = os.environ.copy()
     env.update({
@@ -29,7 +40,7 @@ def main() -> int:
         "MORPHEUS_GOAL": manifest["goal"],
         "MORPHEUS_EMPLOYEE_NUMBER": "100",
         "MORPHEUS_PERIOD_WEEKS": "10",
-        "DEEPSEEK_MODEL": os.environ.get("DEEPSEEK_MODEL", "deepseek-v4.1-flash"),
+        "DEEPSEEK_MODEL": model,
         "DEEPSEEK_REASONING_EFFORT": "low",
         "PYTHONUNBUFFERED": "1",
     })
@@ -39,7 +50,7 @@ def main() -> int:
         "--weeks", "10",
         "--workers", os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
         "--recording", "full",
-        "--agent-model", os.environ.get("DEEPSEEK_MODEL", "deepseek-v4.1-flash"),
+        "--agent-model", model,
         "--placement-file", str(scenario / "threat_placements.jsonl"),
         "--profile-dir", str(scenario / "generated_members"),
         "--schedule-dir", str(scenario / "init_schedule"),

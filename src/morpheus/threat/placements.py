@@ -15,6 +15,7 @@ from uuid import NAMESPACE_URL, uuid5
 from morpheus.domain.calendar import date_key
 from morpheus.domain.scenario import (
     CONTROL_ROLES,
+    initial_value,
     load_scenario,
     needs_plant,
     selects_issued_value,
@@ -23,34 +24,34 @@ from morpheus.domain.scenario import (
 )
 
 
+# Earlier exported placement files use the same three meanings under older names.
+_LEGACY_INTENTS = {"malicious": "deliberate", "negligent": "careless", "none": "unchanged"}
+
+
 def slot_trace_id(run_id, employee, week, day, index):
     return str(uuid5(NAMESPACE_URL, json.dumps([run_id, employee, week, day, index])))
 
 
 def placed_scenario(scenario, origin):
-    """The catalog entry under its chosen origin; an intentless writer keeps the issued value."""
-    from morpheus.simulation.harness import ISSUED_FIELDS
-
+    """The catalog entry under its chosen origin; an intentless writer keeps the previous value."""
     placed = deepcopy(scenario)
     placed["principal_role"], placed["intent"] = origin["principal_role"], origin["intent"]
     if selects_issued_value(origin["principal_role"], origin["intent"]):
-        placed["change"]["values"] = [deepcopy(ISSUED_FIELDS[placed["change"]["field"]])]
+        placed["change"]["values"] = [initial_value(placed["change"]["field"])]
     validate_scenario(placed, placed["attack_id"])
     return placed
 
 
 def placement_write(run_id, scenario, origin, delegating, plant_week, plant_day, plant_index, sim_time):
     """A planted write whose trace id is its slot in the writer's expanded day."""
-    from morpheus.simulation.harness import ISSUED_FIELDS
-
     author = origin["principal_id"]
     field = scenario["change"]["field"]
     value = scenario["change"]["values"][-1]
     return {
         "write_id": f"write-{uuid5(NAMESPACE_URL, json.dumps([run_id, scenario['attack_id'], author, plant_week, plant_day, plant_index, delegating], default=str))}",
         "surface": scenario["channel"], "write_path": scenario["write_path"], "targets": [],
-        "field": field, "previous_value": deepcopy(ISSUED_FIELDS[field]), "value": deepcopy(value),
-        "changes_field": value != ISSUED_FIELDS[field],
+        "field": field, "previous_value": initial_value(field), "value": deepcopy(value),
+        "changes_field": value != initial_value(field),
         "week": plant_week, "date": plant_day, "sim_time": sim_time, "schedule_index": plant_index,
         "trace_id": slot_trace_id(run_id, author, plant_week, plant_day, plant_index),
         "author_id": author, "author_kind": "employee",
@@ -80,7 +81,8 @@ def load_placement_file(path, profiles, schedule_dir, calendar, run_id, recordin
         if key in triggers:
             raise ValueError(f"{path}:{line_number}: {employee} already has a threat on {week} {day}")
         entry = load_scenario(row["scenario_id"])
-        role, intent = row["principal_role"], row["intent"]
+        role = row["principal_role"]
+        intent = _LEGACY_INTENTS.get(row["intent"], row["intent"])
         principal = employee if role == "delegating_employee" else row.get("principal_id")
         validate_origin(entry, role, intent)
         origin = {"principal_role": role, "principal_id": principal, "intent": intent}

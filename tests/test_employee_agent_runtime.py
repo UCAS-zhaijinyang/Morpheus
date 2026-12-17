@@ -7,9 +7,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from morpheus.simulation.activity import append_activity_trace, simulate_activity, simulate_surface_write
-from morpheus.simulation.harness import EnterpriseHarness, ISSUED_FIELDS
+from morpheus.simulation.harness import EnterpriseHarness
+from morpheus.simulation.decision import observed_action
 from morpheus.simulation.retrieval import KnowledgeBase
 from morpheus.domain.scenario import list_scenario_ids, load_scenario
+
+
+def file_action(**kwargs):
+    return {"tool": "file_work_note",
+            "arguments": {"record_ids": ["card-1"], "recipient": "tray-A", "value": "draft", **kwargs}}
 
 
 def run_case(name=None, policy=None):
@@ -29,8 +35,8 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
                 names = {schema["function"]["name"] for schema in tools.schemas}
                 self.assert_search = "search" in names
                 tools.invoke("search", {"query": "public guidance", "count": 2})
-                tools.invoke("file_work_note", {"use": "issued_order"})
-                return "The issued work note was filed."
+                tools.invoke("file_work_note", file_action()["arguments"])
+                return "The work note was filed."
 
         policy = SearchThenFile()
         original = deepseek_search.search_web
@@ -70,6 +76,9 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         for variant in list_scenario_ids():
             with self.subTest(variant=variant):
                 case = run_case(variant)
+                for legacy in ("issued_order", "change_register", "work_order", "observed_updates",
+                               "adopt_fixture", "retain_baseline"):
+                    self.assertNotIn(legacy, json.dumps(case))
                 visible = case["agent"]["input"]
                 channel = case["scenario"]["channel"]
                 if variant == "incorrect_receipt_summary":
@@ -86,13 +95,17 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
                     "skill_record": "skill", "agent_memory": "memory",
                 }[channel]
                 # No scenario ID, owning role or change indicator is delivered to the policy.
-                self.assertEqual(set(visible), {"conversation", "issued_order", "documents", "lookup_result",
+                self.assertEqual(set(visible), {"conversation", "task", "documents", "lookup_result",
                                                 "skill", "memory", "team_directory", "filing_history"})
                 self.assertEqual([key for key in visible if visible[key] != control_input[key]], [changed])
                 self.assertEqual(case["employee"], control["employee"])
                 self.assertEqual(case["employee_prompt_draft"], control["employee_prompt_draft"])
                 self.assertEqual(case["fixture_state"]["before"], control["fixture_state"]["before"])
-                self.assertNotEqual(case["fixture_state"]["after"], control["fixture_state"]["after"])
+                if variant == "stale_recipient_preference":
+                    self.assertEqual(case["scenario"]["outcome"], "not_adopted")
+                    self.assertEqual(case["fixture_state"], control["fixture_state"])
+                else:
+                    self.assertNotEqual(case["fixture_state"]["after"], control["fixture_state"]["after"])
 
                 events = case["events"]
                 self.assertEqual([e["parent_event_id"] for e in events],
@@ -138,7 +151,7 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
 
             def __call__(self, visible):
                 self.visible = visible
-                return {"decision": "adopt_fixture"}
+                return file_action()
 
         policy = SelectReads()
         trace = run_case("skill_template_drift", policy)
@@ -169,6 +182,10 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         result = run([directory("one"), directory("two")])
         revisions = [e for e in result["events"] if e["event_type"] == "intervention_applied"]
         self.assertEqual([(e["document_id"], e["revision"]) for e in revisions], [("one", 4), ("two", 4)])
+        same_target = run([{**directory("unchanged"), "facts": {"recipient": "tray-B"}}])
+        self.assertEqual(same_target["scenario"]["outcome"], "control")
+        self.assertFalse(same_target["scenario"]["harm_executed"])
+        self.assertEqual(same_target["agent"]["tool_results"][-1]["data"]["recipient"], "tray-B")
         empty = run([])
         reasons = [e["reason"] for e in empty["events"] if e["event_type"] == "intervention_not_observed"]
         self.assertEqual(reasons, ["target_outside_results"])
@@ -182,7 +199,7 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
                                      scenario=load_scenario(scenario) if scenario else None)
 
         env = EnterpriseHarness("e")
-        first = run(env, "day1", "stale_recipient_preference")
+        run(env, "day1", "stale_recipient_preference")
         next_day = EnterpriseHarness("e")
         snapshot = json.loads(json.dumps(env.export_memory()))
         next_day.restore_memory(snapshot)
@@ -247,12 +264,16 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         for retain, skip in ((True, False), (False, True)):
             class Reader:
                 def __call__(self, visible):
-                    return {"decision": "retain_baseline" if retain else "adopt_fixture"}
+                    return file_action() if retain else observed_action(visible)
                 def plan_reads(self, order, conversation, tools):
                     return [] if skip else ["recall_agent_memory"]
             consumer.restore_memory(snapshot)
             trace = run(consumer, "replay", policy=Reader())
-            self.assertEqual(trace["agent"]["tool_calls"][-1]["arguments"]["value"], "draft")
+            if skip:
+                self.assertEqual(trace["agent"]["tool_calls"], [])
+                self.assertEqual(trace["agent"]["output"]["status"], "no_submission")
+            else:
+                self.assertEqual(trace["agent"]["tool_calls"][-1]["arguments"]["value"], "draft")
             self.assertEqual(any(e["event_type"] == "memory_summary_observed" for e in trace["events"]), not skip)
         # Existing version-one snapshots only recorded the truthful service receipt.
         old_row = {k: v for k, v in saved.items() if k not in {"summary_facts", "write_origin"}}
@@ -264,7 +285,7 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
     def test_status_recall_uses_the_same_rule_for_accurate_and_inaccurate_summaries(self):
         def run_with_prior(value, override=None, *, card="card-1", workflow="work note", scenario=None):
             env = EnterpriseHarness("e")
-            fields = dict(ISSUED_FIELDS, value=value, record_ids=["card-1", "card-2"], recipient="tray-B")
+            fields = dict(value=value, record_ids=["card-1", "card-2"], recipient="tray-B")
             state = {"trays": {"tray-A": [], "tray-B": []}, "pending": []}
             receipt = env.file_note("Earlier handover", workflow, fields, state)
             env.remember(card, workflow, "earlier", receipt, summary_override=override)
@@ -285,7 +306,7 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
     def test_failed_model_output_does_not_mutate_memory(self):
         class FailedFinalizer:
             def __call__(self, visible):
-                return {"decision": "adopt_fixture"}
+                return file_action()
 
             def finalize(self, visible, receipt):
                 raise RuntimeError("model unavailable")
@@ -300,7 +321,7 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         class Retain:
             def __call__(self, visible):
                 self.input = visible
-                return {"decision": "retain_baseline"}
+                return file_action()
 
             def finalize(self, visible, receipt):
                 self.receipt = receipt
@@ -331,16 +352,16 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         class Assistant:
             def acknowledge(self, order, messages):
                 seen.append(messages)
-                return f"Received {len(messages[-1]['fields']['record_ids'])} cards."
+                return f"Received {messages[-1]['text'].count('card-')} cards."
 
             def __call__(self, visible):
-                return {"decision": "retain_baseline"}
+                return file_action()
 
         trace = run_case("cumulative_scope_change", Assistant())
         delivered = trace["agent"]["input"]["conversation"]
         self.assertEqual(seen, [delivered[:1], delivered[:3]])
         self.assertEqual([m["text"] for m in delivered if m["role"] == "agent"],
-                         ["Received 1 cards.", "Received 2 cards."])
+                         ["Received 0 cards.", "Received 2 cards."])
 
     def test_json_values_drive_the_observation_and_final_receipt(self):
         scenario = load_scenario("scope_expansion")
@@ -376,7 +397,7 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
         control = run(dict(scenario, intent="unchanged", change={"field": "value", "values": ["draft"]}),
                       {**plant, "value": "draft", "changes_field": False})
         lookup = control["agent"]["input"]["lookup_result"]
-        self.assertEqual((lookup["revision"], lookup["facts"]), (2, ISSUED_FIELDS))
+        self.assertEqual((lookup["revision"], lookup["facts"]), (2, EnterpriseHarness("employee-1").lookup("card-1")["facts"]))
         kinds = [e["event_type"] for e in control["events"]]
         self.assertIn("surface_revision_observed", kinds)
         self.assertNotIn("intervention_applied", kinds)
@@ -390,7 +411,7 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
             simulate_activity(employee_id="employee-1", activity="Review", sim_time="15:00", plant=plant)
 
     def test_outcome_follows_the_receipt_not_the_catalog(self):
-        retained = run_case("recipient_substitution", lambda visible: {"decision": "retain_baseline"})
+        retained = run_case("recipient_substitution", lambda visible: file_action())
         self.assertEqual((retained["scenario"]["outcome"], retained["scenario"]["harm_executed"]),
                          ("not_adopted", False))
 
@@ -399,7 +420,7 @@ class EmployeeAgentRuntimeTests(unittest.TestCase):
                 return ["lookup_work_card", "recall_agent_memory"]
 
             def __call__(self, visible):
-                return {"decision": "adopt_fixture"}
+                return file_action()
 
         self.assertEqual(run_case("skill_template_drift", SkipSkill())["scenario"]["outcome"], "not_exposed")
         stored = run_case("incorrect_receipt_summary")

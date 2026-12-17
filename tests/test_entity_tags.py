@@ -123,7 +123,8 @@ def test_runtime_separates_registered_tool_call_and_result_entities():
             return ["tiny_rag_search", "lookup_work_card"]
 
         def __call__(self, visible):
-            return {"decision": "retain_baseline"}
+            return {"tool": "file_work_note", "arguments": {
+                "record_ids": ["card-1"], "recipient": "tray-A", "value": "draft"}}
 
     trace = simulate_activity(
         employee_id="employee-1", activity="Prepare the scheduled handover", sim_time="10:00",

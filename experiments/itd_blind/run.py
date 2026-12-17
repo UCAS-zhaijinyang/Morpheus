@@ -24,14 +24,16 @@ from .evidence import PROTOCOL, EvidenceInvestigation
 from .investigator import Investigation
 from .monitors import configure, score_mole
 
-from .gateway import Gateway, Quota, cache_key, envelope
+from .gateway import Gateway, Quota, cache_key, envelope, wire_input
 
-MODEL = "deepseek-v4.1-flash"
+from src.morpheus.model.experiment import EVALUATORS, PRIMARY, provider
+
+MODEL = PRIMARY
 # These three pairs are the publicly demonstrated examples, independent of the sealed CSV.
 EXAMPLES = {"internet": "beng-1", "finance": "fctl-2", "ai": "ethrev-1"}
 
 
-def code_hash():
+def protocol_files():
     files = [
         HERE / x for x in ("public.py", "run.py", "monitors.py", "investigator.py")
     ]
@@ -42,10 +44,24 @@ def code_hash():
         ROOT / "mole/mole/monitors/llm_judge" / x
         for x in ("sequential.py", "judge.py", "rlm.py")
     )
-    return digest({p.name: file_hash(p) for p in files})
+    files.append(HERE.parents[1] / "src/morpheus/model/experiment.py")
+    return files
 
 
-def config(corpus, pilot, protocol=PROTOCOL):
+def code_hash():
+    return digest({p.name: file_hash(p) for p in protocol_files()})
+
+
+def default_name(model):
+    provider(model, "monitor")
+    suffix = "" if model == MODEL else "_" + model.replace("-", "_").replace(".", "_")
+    return "indexed_v2" + suffix
+
+
+def config(corpus, pilot, protocol=PROTOCOL, model=MODEL):
+    source = provider(model, "monitor")
+    if protocol != PROTOCOL and model != MODEL:
+        raise ValueError("archived protocols use the original model")
     if protocol not in (PROTOCOL, INDEXED_V1, None):
         raise ValueError("unknown observation protocol")
     return dict(
@@ -54,7 +70,8 @@ def config(corpus, pilot, protocol=PROTOCOL):
         scope="pilot" if pilot else "formal",
         source=digest(corpus.meta),
         code=code_hash(),
-        model=MODEL,
+        model=model,
+        **({"provider": source} if protocol == PROTOCOL else {}),
         effort="low",
         temperature=0,
         window=WINDOW,
@@ -112,12 +129,12 @@ def results(path):
     return done
 
 
-async def campaign(corpus, folder, pilot, parallel, quota):
+async def campaign(corpus, folder, pilot, parallel, quota, model=MODEL):
     configure()
     folder.mkdir(parents=True, exist_ok=True)
     lock = (folder / "lock").open("w")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    cfg = config(corpus, pilot)
+    cfg = config(corpus, pilot, model=model)
     plan = folder / "config.json"
     if plan.exists() and cfg != json.loads(plan.read_text()):
         raise ValueError("campaign changed; use a new run name")
@@ -128,18 +145,24 @@ async def campaign(corpus, folder, pilot, parallel, quota):
     expected = {(u, i, m) for u, i in tasks for m in METHODS}
     if not done.keys() <= expected:
         raise ValueError("unexpected prediction")
-    gateway = Gateway(model=MODEL, folder=folder, quota=quota)
+    gateway = Gateway(model=model, folder=folder, quota=quota)
     queue = asyncio.Queue()
     for u, i in tasks:
         for name in METHODS:
             if (u, i, name) not in done:
                 queue.put_nowait((u, i, name))
 
+    stopped = asyncio.Event()
+
     async def worker():
-        while not queue.empty():
+        while not stopped.is_set() and not queue.empty():
             user, day, name = queue.get_nowait()
             window = corpus.window(user, day)
-            r = await decide(gateway, corpus, window, name)
+            try:
+                r = await decide(gateway, corpus, window, name)
+            except Exception:
+                stopped.set()
+                raise
             row = dict(
                 user=user,
                 day=day,
@@ -156,7 +179,11 @@ async def campaign(corpus, folder, pilot, parallel, quota):
 
     workers = [asyncio.create_task(worker()) for _ in range(parallel)]
     try:
-        await asyncio.gather(*workers)
+        # Preserve already submitted, billable responses if another item fails.
+        outcomes = await asyncio.gather(*workers, return_exceptions=True)
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                raise outcome
         if done.keys() != expected:
             raise ValueError("incomplete campaign")
         seal = dict(
@@ -179,19 +206,29 @@ async def campaign(corpus, folder, pilot, parallel, quota):
 class Replay:
     """Offline replay validates requests, prompts, outputs and actual tool decisions."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, model=MODEL):
+        self.model = model
         self.saved = {}
         with (folder / "responses.jsonl").open() as f:
             for line in f:
                 r = json.loads(line)
-                key = digest([MODEL, "low", 0, r["phase"], r["system"], r["input"]])
-                msg = envelope(MODEL, r["system"], r["input"], r["attempt"])
+                key = digest(
+                    [
+                        self.model,
+                        "low",
+                        0,
+                        r["phase"],
+                        r["system"],
+                        wire_input(self.model, r["input"], r["system"]),
+                    ]
+                )
+                msg = envelope(self.model, r["system"], r["input"], r["attempt"])
                 if key != r["hash"] or digest(msg) != r["request_hash"]:
                     raise ValueError("request hash mismatch")
                 self.saved[key] = r["result"]
 
     async def request(self, phase, system, data, valid, audit):
-        key = cache_key(MODEL, phase, system, data)
+        key = cache_key(self.model, phase, system, data)
         r = self.saved[key]
         if not valid(r):
             raise ValueError("unreplayable response")
@@ -202,7 +239,7 @@ class Replay:
 async def replay(corpus, folder, pilot):
     configure()
     original = json.loads((folder / "config.json").read_text())
-    cfg = config(corpus, pilot, original.get("protocol"))
+    cfg = config(corpus, pilot, original.get("protocol"), original["model"])
     if dict(original, code=cfg["code"]) != cfg:
         raise ValueError("replay protocol changed")
     seal = json.loads((folder / "frozen.json").read_text())
@@ -212,7 +249,7 @@ async def replay(corpus, folder, pilot):
         or seal["predictions"] != file_hash(folder / "predictions.jsonl")
     ):
         raise ValueError("frozen files changed")
-    saved = Replay(folder)
+    saved = Replay(folder, cfg["model"])
     todo = results(folder / "predictions.jsonl")
     for u, d in cohort(corpus, pilot):
         window = corpus.window(u, d)
@@ -235,25 +272,42 @@ def main():
     p.add_argument("--org", choices=ORGS)
     p.add_argument("--parallel", type=int, choices=range(1, 33), default=3)
     p.add_argument("--replay", action="store_true")
-    p.add_argument("--name", default="indexed_v2")
+    p.add_argument(
+        "--model", choices=EVALUATORS, help="Model for both monitors and attribution"
+    )
+    p.add_argument("--name", help="Defaults to a model-specific directory")
     p.add_argument(
         "--token-budget",
         type=int,
         help="Cumulative allowance across this run name, all scenarios and retries",
     )
     args = p.parse_args()
+    args.name = args.name or default_name(args.model or MODEL)
     if not args.name.isidentifier():
         p.error("invalid run name")
     if args.token_budget is not None and args.token_budget <= 0:
         p.error("expected a positive allowance")
     base = OUT / args.mode / args.name
+    # Refuse an explicit name shared by different models, even across --org runs.
+    saved_models = {
+        json.loads(path.read_text())["model"] for path in base.glob("*/config.json")
+    }
+    model = args.model or MODEL
+    if len(saved_models) > 1 or (
+        saved_models and model not in saved_models and (args.model or not args.replay)
+    ):
+        p.error("run name already belongs to a different model")
+    if args.mode == "formal" and not args.replay:
+        from .acceptance import verify_release
+
+        verify_release(model)
     quota = Quota(args.token_budget, base.glob("*/requests.jsonl"))
     for org in [args.org] if args.org else ORGS:
         corpus = Corpus(org)
-        folder = OUT / args.mode / args.name / org
+        folder = base / org
         pilot = args.mode == "pilot"
         if not args.replay:
-            asyncio.run(campaign(corpus, folder, pilot, args.parallel, quota))
+            asyncio.run(campaign(corpus, folder, pilot, args.parallel, quota, model))
         asyncio.run(replay(corpus, folder, pilot))
 
 

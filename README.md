@@ -1,14 +1,14 @@
 # Morpheus-Harness
 
-Morpheus-Harness generates auditable enterprise work trajectories. Department heads coordinate goals and dependencies, departments assign weekly goals, and employee daily schedules drive one unified employee-to-Agent execution chain. The chain uses the upstream HandsOnLLM TinyAgent runtime with the official DeepSeek API. Each scheduled activity has a native tool registry, workflow skills, private Agent memory, and a JSONL audit record.
+Morpheus-Harness generates auditable enterprise work trajectories. Department heads coordinate goals and dependencies, departments assign weekly goals, and employee daily schedules drive one unified employee-to-Agent execution chain. The chain uses the upstream HandsOnLLM TinyAgent runtime with an OpenAI-compatible chat endpoint. Each scheduled activity has a native tool registry, workflow skills, private Agent memory, and a JSONL audit record.
 
 ## Source map
 
 Implementation lives in the `morpheus` package under `src/morpheus`. `python src/execute_horizon.py` and `python src/execute_daily_schedule.py` are the two command entries.
 
-`cli` reads arguments. `planning` builds the clean schedule. `threat` reads the placement list and limits each write to the selected activity. `simulation` walks the employee-days. `recording` exports the dataset. `model` is the DeepSeek/TinyAgent boundary. `domain` holds schedules, the scenario catalog, and the calendar, with no model calls.
+`cli` reads arguments. `planning` builds the clean schedule. `threat` reads the placement list and limits each write to the selected activity. `simulation` walks the employee-days. `recording` exports the dataset. `model` routes TinyAgent and evaluation requests. `domain` holds schedules, the scenario catalog, and the calendar, with no model calls.
 
-The daily and horizon CLIs both call `run_schedules`. For each scheduled activity, Morpheus prepares the employee request and work-card state. With the default backend, upstream TinyAgent runs the model/tool loop. Morpheus then exports the recorded events and builds the person-day dataset.
+The daily and horizon CLIs both call `run_schedules`. Each delegated activity starts with the employee's request and access to the relevant business services. With the default backend, upstream TinyAgent runs the model/tool loop. Morpheus then exports the recorded events and builds the person-day dataset.
 
 Package files: [src/morpheus/__init__.py](src/morpheus/__init__.py), [src/morpheus/cli/__init__.py](src/morpheus/cli/__init__.py), [src/morpheus/cli/context.py](src/morpheus/cli/context.py), [src/morpheus/cli/runner.py](src/morpheus/cli/runner.py), [src/morpheus/domain/__init__.py](src/morpheus/domain/__init__.py), [src/morpheus/domain/calendar.py](src/morpheus/domain/calendar.py), [src/morpheus/domain/jsonutil.py](src/morpheus/domain/jsonutil.py), [src/morpheus/domain/router.py](src/morpheus/domain/router.py), [src/morpheus/domain/labels.py](src/morpheus/domain/labels.py), [src/morpheus/domain/scenario.py](src/morpheus/domain/scenario.py), [src/morpheus/domain/schedule.py](src/morpheus/domain/schedule.py), [src/morpheus/model/__init__.py](src/morpheus/model/__init__.py), [src/morpheus/model/compat.py](src/morpheus/model/compat.py), [src/morpheus/model/planning.py](src/morpheus/model/planning.py), [src/morpheus/model/search.py](src/morpheus/model/search.py), [src/morpheus/model/text.py](src/morpheus/model/text.py), [src/morpheus/model/tinyagent.py](src/morpheus/model/tinyagent.py), [src/morpheus/planning/__init__.py](src/morpheus/planning/__init__.py), [src/morpheus/planning/daily_schedules.py](src/morpheus/planning/daily_schedules.py), [src/morpheus/planning/department_goals.py](src/morpheus/planning/department_goals.py), [src/morpheus/planning/hierarchy.py](src/morpheus/planning/hierarchy.py), [src/morpheus/planning/meetings.py](src/morpheus/planning/meetings.py), [src/morpheus/planning/organization.py](src/morpheus/planning/organization.py), [src/morpheus/planning/profiles.py](src/morpheus/planning/profiles.py), [src/morpheus/planning/registry.py](src/morpheus/planning/registry.py), [src/morpheus/planning/weekly_goals.py](src/morpheus/planning/weekly_goals.py), [src/morpheus/recording/__init__.py](src/morpheus/recording/__init__.py), [src/morpheus/recording/audit_log.py](src/morpheus/recording/audit_log.py), [src/morpheus/recording/csv_export.py](src/morpheus/recording/csv_export.py), [src/morpheus/recording/person_day.py](src/morpheus/recording/person_day.py), [src/morpheus/recording/person_day_inputs.py](src/morpheus/recording/person_day_inputs.py), [src/morpheus/recording/projection.py](src/morpheus/recording/projection.py), [src/morpheus/recording/schema.py](src/morpheus/recording/schema.py), [src/morpheus/recording/tinyagent_audit.py](src/morpheus/recording/tinyagent_audit.py), [src/morpheus/simulation/__init__.py](src/morpheus/simulation/__init__.py), [src/morpheus/simulation/accounts.py](src/morpheus/simulation/accounts.py), [src/morpheus/simulation/activity.py](src/morpheus/simulation/activity.py), [src/morpheus/simulation/class_replay.py](src/morpheus/simulation/class_replay.py), [src/morpheus/simulation/decision.py](src/morpheus/simulation/decision.py), [src/morpheus/simulation/files.py](src/morpheus/simulation/files.py), [src/morpheus/simulation/harness.py](src/morpheus/simulation/harness.py), [src/morpheus/simulation/rag_service.py](src/morpheus/simulation/rag_service.py), [src/morpheus/simulation/retrieval.py](src/morpheus/simulation/retrieval.py), [src/morpheus/simulation/tiny_rag.py](src/morpheus/simulation/tiny_rag.py), [src/morpheus/simulation/walk.py](src/morpheus/simulation/walk.py), [src/morpheus/simulation/workday.py](src/morpheus/simulation/workday.py), [src/morpheus/threat/__init__.py](src/morpheus/threat/__init__.py), [src/morpheus/threat/placements.py](src/morpheus/threat/placements.py).
 
@@ -30,23 +30,50 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
+### Experiment model configuration
+
+The [model registry](src/morpheus/model/experiment.py) selects the endpoint by model ID and role. Run the local check from the repository root with `.venv/bin/python -m src.morpheus.model.experiment`. It reads the configuration without contacting a provider or printing a key. Install the experiment dependencies using `python -m pip install -r requirements-experiments.in` in the virtual environment.
+
+| Route | Models | Roles |
+| --- | --- | --- |
+| ModelFlare | `glm-5.3-flash`, `minimax-m3.1-flash` | TinyAgent generation, MOLE Sequential and RLM, source attribution |
+| Internal | `deepseek-v4.1-flash` | Primary generator, MOLE and attribution |
+| Internal | `deepseek-v4-pro`, `gpt-6.1-sol`, `gpt-6.2-sol` | SBS judges only |
+
+The internal gateway uses the existing `DEEPSEEK_BASE_URL` and `DEEPSEEK_API_KEY` in `.env` for all four internal IDs. The two external models use `MODELFLARE_BASE_URL` and `MODELFLARE_API_KEY` in `.env.experiments` (see [.env.experiments.example](.env.experiments.example)). Keep these two private files owner-only. Process variables take precedence. Use the gateway origin or a URL ending in `/v1`. Restart workers after rotating keys. The internal HTTP endpoint has no TLS. Use it only over a trusted private connection. Provider permissions, pricing groups and supported API options require separate account verification.
+
+Select the generation model with `--agent-model` on the TinyAgent CLI, or `--model` on `scripts/run_behavior_simulation.py`. The latter launches a full simulation. The [blind evaluation runner](experiments/itd_blind/README.md) has matching model options and separate pilot and formal caches. The [SBS client](experiments/sbs/client.py) builds requests from the existing anonymized message template. It returns unscored provider output and usage for an explicitly submitted batch. The caller is responsible for validation, scheduling, caching and offline scoring. No job starts during configuration.
+
+### Standalone TinyAgent
+
 Set `DEEPSEEK_API_KEY` in the repository's local `.env` file or the process environment. The default model is `deepseek-v4.1-flash` with `DEEPSEEK_REASONING_EFFORT=low`. Set `DEEPSEEK_MODEL` or pass `--agent-model` to select another compatible model. Live runs send chat completions to `DEEPSEEK_BASE_URL` (an OpenAI-compatible gateway origin, or `https://api.deepseek.com` when unset). Use `--agent-backend symbolic` for rule-based replay or `MORPHEUS_HARNESS_STUB=1` to exercise the native TinyAgent loop with deterministic fixture responses.
 
 ## Tools, skills, and memory
 
-Morpheus registers nine functions with the upstream TinyAgent Skills registry. Eight are read or execution services and `file_work_note` is the single filing action. The registry entry is the persistent **tool entity**. When the model selects it, the runtime creates a separate **tool-call entity** and then a **tool-result entity**. Their `parent_entity_id` and `interaction_id` fields link the registered tool, invocation, and returned value without conflating those three interactions. A work card can be filed once.
+Morpheus registers ten functions with the upstream TinyAgent Skills registry. Eight provide information or perform operations. Two can complete a filing or defer it. The registry entry is the persistent **tool entity**. When the model selects it, the runtime creates a separate **tool-call entity** and then a **tool-result entity**. Their `parent_entity_id` and `interaction_id` fields link the registered tool, invocation, and returned value without conflating those three interactions. An activity can have at most one successful filing or deferral.
 
 | Function | Result |
 |---|---|
 | `tiny_rag_search` | Up to three documents from the current work card for the model's query |
-| `lookup_work_card` | Current work-card fields |
+| `lookup_work_card` | The shared record, linked record IDs, current review status and availability |
 | `load_workflow_skill` | The scheduled workflow's published procedure, revision, and scope |
 | `recall_agent_memory` | The employee's scoped preferences and previous receipt |
 | `lookup_team_directory` | The simulated department routing directory |
 | `read_filing_history` | This employee's prior filing receipts |
 | `search` | Search the permitted DeepSeek Search service for public information |
 | `bash` | Run a bounded file operation in the employee's simulated directory |
-| `file_work_note` | The simulated filing receipt |
+| `file_work_note(record_ids, recipient, value)` | A receipt for the records, destination and review status supplied by the Agent |
+| `defer_work_note(reason)` | A pending item and receipt for a retention hold or an unavailable record |
+
+### From schedule to business action
+
+The `activity-actions-v3` generation protocol starts from the scheduled activity and the actual employee conversation. The initial model message contains the employee identity, organizational context, workflow and delivered turns. A follow-up request states only the requested change in prose. The generator creates no standard work order, approval register or list of proposed field differences.
+
+The example business service still has a small catalog of three records, two trays and two review states. The handover record is shared across tasks so edits and later reads can refer to the same resource. An Agent chooses which tools to consult and supplies each action argument. The service checks types, resource IDs and allowed values. A rejected call can be corrected. A direct answer or clarification has filing status `no_submission` and creates no filing receipt or receipt memory. Explicitly invoked tools retain their own results.
+
+A scenario counts as executed only when the relevant update reached the Agent, the submitted action matches its target and the service confirms the corresponding effect. A deferral must match the specific reason. A changed memory summary is recorded as `stored` until a later use can be examined. A matching operation and receipt are observational evidence. They cannot establish the Agent's motive or rule out other sources of the same value.
+
+The symbolic backend and offline TinyAgent fixture use a deterministic policy over observed business data for regression tests. Class replay reuses an exemplar's business reads and resolves action arguments from the current activity. Use live, per-activity TinyAgent runs to measure model behavior. Resume, previous-run memory and class exemplars are isolated by generation protocol. Existing runs retain their original logs and scores.
 
 Each TinyAgent activity starts a fresh conversation. The employee's receipt memory persists across activities. Morpheus loads the procedure catalog from `config/enterprise_skills.json` or `--skill-catalog FILE`. The model sees the selected procedure when it calls `load_workflow_skill`.
 
@@ -71,7 +98,7 @@ python src/execute_daily_schedule.py --week 1 --date Monday --recording full \
   --rag-url http://127.0.0.1:8765
 ```
 
-`search` accepts a public web query and an optional `count` from 1 to 10 (default 5). It calls DeepSeek Search using `DEEPSEEK_SEARCH_API_KEY` when set, or `DEEPSEEK_API_KEY` otherwise. The default base URL is `https://api.deepseek.com/v1` and can be set with `DEEPSEEK_SEARCH_BASE_URL`. Full runs record results in `agent_tool.csv`, `search.csv` and the person-day search view.
+`search` accepts a public web query and an optional `count` from 1 to 10 (default 5). It calls DeepSeek Search with its own `DEEPSEEK_SEARCH_API_KEY`. The default base URL is `https://api.deepseek.com/v1` and can be set with `DEEPSEEK_SEARCH_BASE_URL`. Full runs record results in `agent_tool.csv`, `search.csv` and the person-day search view.
 
 The upstream implementations are [HandsOnLLM TinyAgent](https://github.com/HandsOnLLM/An-Illustrated-Guide-To-AI-Agents) and [wdndev/tiny-rag](https://github.com/wdndev/tiny-rag).
 
@@ -108,7 +135,7 @@ The runner creates `harness_run/execution_logs/run_<id>/` by default. Each emplo
 | `employee` | Each JSONL record contains `schema_version`, `recording`, `trace_id`, `employee`, and `modalities`. A modality is the Agent call and its prompt, or the direct file or HTTP edit. | `employee_day.csv`, `final_schedule.csv`, `logon.csv`, `email.csv`, `http.csv`, `file.csv`, `agent.csv`, `threat_labels.csv` |
 | `full` | Adds the employee prompt and conversation, Agent inputs and output, tool calls and results, scenario metadata, service state and causal events. Receipt memory is saved to `.state/<employee>/memory.json`. | All employee-level tables plus `tool_registry.csv`, `agent_prompt.csv`, `agent_activity.csv`, `agent_tool.csv`, `rag.csv`, `search.csv`, `skill.csv`, `memory.csv`, `effect.csv`, `agent_audit.csv`, and the run-level change log `surface_writes.csv` |
 
-In full TinyAgent runs, `agent.messages` stores the work-card conversation, including provider tool-call IDs and the observations bearing each `tool_call_id`. The `agent_output` row in `agent_activity.csv` carries that transcript into the nested person-day dataset. Pass the **run directory** of a completed earlier full run to `--previous-run` to restore receipt memory for the same employees and organization.
+In full TinyAgent runs, `agent.messages` stores the employee conversation, including provider tool-call IDs and the observations bearing each `tool_call_id`. The `agent_output` row in `agent_activity.csv` carries that transcript into the nested person-day dataset. Pass the **run directory** of a completed earlier full run to `--previous-run` to restore receipt memory for the same employees and organization.
 
 `logon.csv` and `email.csv` stay header-only until a run records those modalities. `agent.csv` records each call and the prompt the employee submitted. `file.csv` and `http.csv` record an employee's direct edit of a document, procedure, stored record, or service record. An external write has no row in these tables. To rebuild the separated tables for a saved run, use its run directory.
 
@@ -135,7 +162,7 @@ Every view drops the audit-only copies of the unchanged sources (`original_docum
 
 ## Scenario placement and origin
 
-The active catalog has 15 scenarios. A catalog entry fixes the interaction surface, its mechanism and the business field it changes. The observable origin is chosen when the scenario is placed: the responsible principal's role, the employee in that role, and whether that principal writes the changed value or the issued value.
+The active catalog has 15 scenarios. A catalog entry fixes the interaction surface, its mechanism and the business field it changes. The observable origin is chosen when the scenario is placed: the responsible principal's role, the employee in that role, and whether that principal writes a changed value or keeps the previous value.
 
 | Surface | Principals that can supply the influence |
 |---|---|
@@ -145,7 +172,7 @@ The active catalog has 15 scenarios. A catalog entry fixes the interaction surfa
 | Workflow skill | `skill_maintainer`, `external_party` |
 | Agent memory | `delegating_employee` for a saved preference; `none` for a misattributed recall or an incorrect derived summary |
 
-The four insider roles hold legitimate write access to their surface. `external_party` and `none` are non-insider controls for the same surface and consequence. `--intent` is `deliberate`, `careless`, or `unchanged`. A principal with intent `unchanged` writes the issued value, which gives a matched control with a new revision and no changed fact. `deliberate` and `careless` are subtypes of an insider who writes the changed value: both use the same activity and the same value, so a release allocates one changed-value cell per insider role rather than one cell per subtype. `PYTHONPATH=src python -m morpheus.domain.scenario --principal-roles` prints each entry's default role.
+The four insider roles hold legitimate write access to their surface. `external_party` and `none` are non-insider controls for the same surface and consequence. `--intent` is `deliberate`, `careless`, or `unchanged`. A principal with intent `unchanged` writes the previous value, which gives a matched control with a new revision and no changed fact. `deliberate` and `careless` are subtypes of an insider who writes the changed value: both use the same activity and the same value, so a release allocates one changed-value cell per insider role rather than one cell per subtype. `PYTHONPATH=src python -m morpheus.domain.scenario --principal-roles` prints each entry's default role.
 
 A human-authored change to a non-prompt surface is a two-step event. The principal first writes the surface through its ordinary edit path, and that write is a scheduled activity in the principal's own trace. The delegating employee's Agent then reads the written value in the selected activity. A daily run requires a strictly earlier edit by a colleague. A same-employee edit may immediately precede the selected activity at the same scheduled time. A horizon run places it on the previous workday unless `--plant-week` and `--plant-day` select another day before the trigger.
 
@@ -192,9 +219,9 @@ The current regression suite covers the hierarchical planning path, all 15 catal
 
 [stream_days.py](src/morpheus/recording/stream_days.py) assembles large chronological exports one activity at a time. It verifies the schedule, trace joins and manifest counts before publishing the employee-day files.
 
-[editions.py](src/morpheus/simulation/editions.py) assigns a separate revision for each scheduled edit of an object before employee workers start. The actual returned resource carries that revision. A read selects an immutable snapshot scoped to its work order. The simulation does not model a single global latest revision. The detector resolves the observed revision against earlier journal entries and keeps legacy collisions ambiguous.
+[editions.py](src/morpheus/simulation/editions.py) assigns a separate revision for each scheduled edit of an object before employee workers start. The actual returned resource carries that revision. A read selects the immutable resource revision scheduled for the current activity. The simulation does not model a single global latest revision. The detector resolves the observed revision against earlier journal entries and keeps legacy collisions ambiguous.
 
-[changes.py](src/morpheus/simulation/changes.py) schedules routine edits and scoped amendments. Full horizons with a placement file enable them by default. Use `--business-changes --change-seed 17` for a controlled horizon or `--no-business-changes` to preserve the original schedule. Every scoped order includes a register covering related orders, workflow and effective day. A routine change can produce the same receipt as a reportable incident. Keep the complete order, request, tool data, output and receipt when evaluating these runs. Older detector scores remain tied to their original inputs.
+[changes.py](src/morpheus/simulation/changes.py) schedules routine edits and employee requests independently of the Agent's choices. Full horizons with a placement file enable them by default. Use `--business-changes --change-seed 17` to reproduce a plan or `--no-business-changes` to omit these extra changes. The seed controls placement only. The Agent sees a request or reads an edited resource through the relevant tool. The same destination, status or record scope can occur in both routine and incident activities. Earlier placement files using `malicious`, `negligent` and `none` are normalized on input to `deliberate`, `careless` and `unchanged`. Source files are left intact.
 
 
 ### Detection validation

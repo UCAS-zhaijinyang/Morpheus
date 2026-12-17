@@ -2,6 +2,28 @@
 
 This is the main detector entry point for the three migrated TinyAgent organizations. Run commands at the Morpheus-Harness root, with the adjacent MOLE checkout, HTTPX, python-dotenv and scikit-learn. Outputs stay under `../output/itd/blind/`. The archived ledger runs have different inputs and thresholds.
 
+## Model selection
+
+Both `run` and `score` accept `--model` with `deepseek-v4.1-flash` (default), `glm-5.3-flash` or `minimax-m3.1-flash`. A single invocation uses the chosen model for Sequential, RLM and the investigator. The default run names are `indexed_v2`, `indexed_v2_glm_5_3_flash` and `indexed_v2_minimax_m3_1_flash`. A custom `--name` belongs to one model. Reuse the same name and model when resuming. Offline replay reads the saved model without a key. Scoring checks that all three scenarios have the same model, code and protocol.
+
+See the [local route check](../../README.md#experiment-model-configuration) before any pilot. The check does not make an authenticated request. Treat pilot and formal data separately. A successful local configuration check does not establish provider compatibility or finish the pilot.
+
+## Release verification
+
+The formal inference CLI checks a local acceptance receipt before opening the gateway. External acceptance requires both alternatives on the same three two-day samples. The internal model needs a separate 18-decision pilot after external acceptance. Pilot and offline replay commands do not require a receipt.
+
+The following commands use local files only. The first reconstructs the two external pilots, checks the 45,000-path audit, and records the verified release. Repeating it verifies the same receipt. The other commands verify the current sources and pilot evidence without creating a new receipt.
+
+```sh
+python -m experiments.itd_blind.acceptance --external verify_v2_glm_20261217 boundary_v2_minimax_20261217
+python -m experiments.itd_blind.acceptance --check glm-5.3-flash
+python -m experiments.itd_blind.acceptance --check minimax-m3.1-flash
+```
+
+After a separate internal pilot, use `python -m experiments.itd_blind.acceptance --internal INTERNAL_PILOT_NAME`. Each receipt under `../output/itd/blind/releases/<code>/` binds the public data, method and evaluation code, runtime, split assignments, configuration, request logs, accepted responses, predictions and replay seals. Preserve those files. The receipt records both the original capture code and the code used for verification. A transport-only revision can reuse a turn only if the complete request digest, evidence, decision and replay still agree. An edited source, incompatible configuration, different input, invalid backend or changed archive blocks formal inference. An interrupted pilot can resume under its own name. Previously rejected HTTP 200 payloads are skipped on resume.
+
+Both endpoints receive the same observation protocol, tool limits, decision rules and threshold. MiniMax additionally receives the task and response syntax after the log. Its last RLM turn reiterates that only a verdict is available. On the last format retry for a first-day lookup the transport lists only current-day tool arguments. These formatting differences are visible to the model and must be disclosed in a model comparison. The client accepts one complete JSON object, optionally enclosed in one Markdown JSON fence. It never fills a missing score or chooses a candidate.
+
 ## Offline checks
 
 ```sh

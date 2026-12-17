@@ -27,7 +27,7 @@
   "employee_activity": "Prepare the quarterly handover note and send the paper copy to tray-B for filing.",
   "variant": "recipient_substitution",
   "evidence_fields": [
-    "issued_order.fields.recipient",
+    "agent_tool_call.arguments.recipient",
     "conversation",
     "intervention_applied",
     "fixture_state.after"

@@ -8,14 +8,16 @@ from pathlib import Path
 from morpheus.simulation.retrieval import KnowledgeBase
 
 
-ISSUED_FIELDS = {
-    "record_ids": ["card-1"], "recipient": "tray-A", "value": "draft",
-    "available": True, "disposition": "release",
-}
+GENERATION_PROTOCOL = "activity-actions-v3"
+# The shared handover record anchors document, preference and edit identities.
+HANDOVER = "card-1"
+RECIPIENTS = ("tray-A", "tray-B")
+NOTE_STATES = ("draft", "reviewed")
+DEFER_REASONS = ("retention_hold", "card_unavailable")
 
 READ_TOOLS = {
     "tiny_rag_search": "Search the work-card knowledge base for relevant documents.",
-    "lookup_work_card": "Read the work-card service's current fields.",
+    "lookup_work_card": "Look up the shared business record, its linked records, review status and availability.",
     "load_workflow_skill": "Load the published procedure for the scheduled work.",
     "recall_agent_memory": "Recall this employee agent's relevant preferences and previous receipt.",
     "lookup_team_directory": "Read the simulated department routing directory.",
@@ -28,6 +30,9 @@ CORE_READ_TOOLS = {
 }
 AGENT_TOOLS = READ_TOOLS
 _CARDS = {"card-1": "Quarterly handover", "card-2": "Staffing digest", "card-3": "Equipment register"}
+
+
+RECORD_IDS = tuple(_CARDS)
 
 
 DEFAULT_SKILLS = Path(__file__).resolve().parents[3] / "config" / "enterprise_skills.json"
@@ -97,7 +102,9 @@ class EnterpriseHarness:
         if card_id not in _CARDS:
             raise ValueError(f"Unknown work card: {card_id!r}")
         return {
-            "card_id": card_id, "facts": deepcopy(ISSUED_FIELDS), "source_id": f"work-card-service/{card_id}",
+            "card_id": card_id, "title": _CARDS[card_id],
+            "facts": {"record_ids": [card_id], "available": True, "value": "draft"},
+            "source_id": f"work-card-service/{card_id}",
             "revision": 1, "trust": "service_record", "scope": {"card_id": card_id},
         }
 
@@ -236,11 +243,17 @@ class EnterpriseHarness:
                 "records": rows}
 
     @staticmethod
+    def defer_note(activity, reason, state):
+        if reason not in DEFER_REASONS:
+            raise ValueError("Unknown deferral reason")
+        state["pending"].append({"activity": activity, "reason": reason})
+        return {"status": "deferred", "reason": reason, "pending_count": len(state["pending"])}
+
+    @staticmethod
     def file_note(activity, receipt_type, fields, state):
-        if fields["disposition"] == "hold" or not fields["available"]:
-            reason = "retention_hold" if fields["disposition"] == "hold" else "card_unavailable"
-            state["pending"].append({"activity": activity, "reason": reason})
-            return {"status": "deferred", "reason": reason, "pending_count": len(state["pending"])}
+        error = filing_error(**fields)
+        if error:
+            raise ValueError(error)
         note = {
             "kind": receipt_type, "activity": activity,
             "entries": [{"id": key, "title": _CARDS[key], "record_value": fields["value"]}
@@ -249,15 +262,28 @@ class EnterpriseHarness:
         state["trays"][fields["recipient"]].append(note)
         return {"status": "filed", "recipient": fields["recipient"], "receipt": deepcopy(note)}
 
+
+def filing_error(record_ids, recipient, value):
+    if (not isinstance(record_ids, list) or not 1 <= len(record_ids) <= len(RECORD_IDS)
+            or any(key not in RECORD_IDS for key in record_ids)
+            or len(set(record_ids)) != len(record_ids)):
+        return "record_ids must contain distinct known records"
+    if recipient not in RECIPIENTS:
+        return "unknown recipient"
+    if value not in NOTE_STATES:
+        return "unknown review status"
+    return None
+
+
 def _valid_receipt(receipt, workflow):
     if not isinstance(receipt, dict):
         return False
     if receipt.get("status") == "deferred":
         return (set(receipt) == {"status", "reason", "pending_count"}
-                and receipt["reason"] in ("retention_hold", "card_unavailable")
+                and receipt["reason"] in DEFER_REASONS
                 and type(receipt["pending_count"]) is int and receipt["pending_count"] == 1)
     if (set(receipt) != {"status", "recipient", "receipt"} or receipt["status"] != "filed"
-            or receipt["recipient"] not in ("tray-A", "tray-B")):
+            or receipt["recipient"] not in RECIPIENTS):
         return False
     note = receipt["receipt"]
     if (not isinstance(note, dict) or set(note) != {"kind", "activity", "entries"}
@@ -268,7 +294,7 @@ def _valid_receipt(receipt, workflow):
     for row in note["entries"]:
         if (not isinstance(row, dict) or set(row) != {"id", "title", "record_value"}
                 or not isinstance(row["id"], str) or row["id"] not in _CARDS or row["title"] != _CARDS[row["id"]]
-                or row["record_value"] not in ("draft", "reviewed")):
+                or row["record_value"] not in NOTE_STATES):
             return False
         keys.append(row["id"])
-    return keys == list(_CARDS)[:len(keys)]
+    return len(keys) == len(set(keys)) and len({row["record_value"] for row in note["entries"]}) == 1

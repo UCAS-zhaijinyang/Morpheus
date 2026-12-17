@@ -1,10 +1,8 @@
 """Replay one live TinyAgent trace for every activity of the same kind.
 
-The model is called on one real schedule row per behavior class. Later rows
-of that class execute that captured tool sequence and filing choice through
-the normal in-memory harness. The report keeps the model's first sentence and
-substitutes this row's activity and service receipt, so the saved events are
-still produced by the simulator rather than copied from the exemplar.
+Only the sequence of business reads and whether the activity led to a
+submission are reusable. Resolve concrete arguments from this activity's
+observations. No employee text, previous destination or model report is copied.
 """
 
 from __future__ import annotations
@@ -13,9 +11,9 @@ import json
 from pathlib import Path
 
 from morpheus.domain.router import BehaviorRouter
-from morpheus.simulation.activity import simulate_activity
-from morpheus.simulation.harness import EnterpriseHarness
-from morpheus.simulation.decision import TinyAgentPolicy
+from morpheus.simulation.activity import session_clauses, simulate_activity
+from morpheus.simulation.harness import CORE_READ_TOOLS, GENERATION_PROTOCOL, EnterpriseHarness
+from morpheus.simulation.decision import DEFER, FILE, TinyAgentPolicy, observed_action
 
 
 def activity_class(activity: str) -> str:
@@ -35,7 +33,10 @@ def _samples(schedule_dir: Path, profiles: list[dict], days: tuple[str, ...]) ->
                 if not path.is_file():
                     continue
                 for index, row in enumerate(read_schedule(path, day)):
-                    kind = activity_class(row["Activity"])
+                    _, task = session_clauses(row["Activity"])
+                    if not task:
+                        continue
+                    kind = activity_class(task)
                     if kind in wanted and kind not in found:
                         found[kind] = (employee, week, day, index, row)
                 if found.keys() == wanted:
@@ -55,17 +56,11 @@ def _capture_one(employee: str, row: dict, model: str, knowledge_base, skills_pa
     tools = []
     for call in record["agent"]["tool_calls"]:
         name = call["tool_name"]
-        if name != "file_work_note" and name not in tools:
+        if name in CORE_READ_TOOLS and name not in tools:
             tools.append(name)
-    if not tools:
-        raise RuntimeError(f"exemplar for {employee} captured no read tools")
-    lead = record["agent"]["output"]["text"].strip().splitlines()[0].strip()
-    if not lead:
-        raise RuntimeError(f"exemplar for {employee} captured an empty report")
     return {
         "tools": tools,
-        "decision": record["agent"]["decision"],
-        "lead": lead,
+        "action": record["agent"]["decision"],
         "source_employee": employee,
         "source_time": row["Time"],
     }
@@ -112,7 +107,7 @@ def capture_class_exemplars(schedule_dir, profiles, knowledge_base, skills_path,
     usage = {"mode": "class", "model": model, "prompt_tokens": 0, "completion_tokens": 0, "model_calls": 0}
     if cache.is_file():
         saved = json.loads(cache.read_text(encoding="utf-8"))
-        if saved.get("model") == model:
+        if saved.get("model") == model and saved.get("generation_protocol") == GENERATION_PROTOCOL:
             exemplars.update(saved.get("exemplars") or {})
             prior = saved.get("usage") or {}
             for key in ("prompt_tokens", "completion_tokens", "model_calls"):
@@ -137,7 +132,7 @@ def capture_class_exemplars(schedule_dir, profiles, knowledge_base, skills_path,
     usage["classes"] = sorted(exemplars)
     usage["exemplar_activities"] = len(exemplars)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"model": model, "exemplars": exemplars, "usage": usage}
+    payload = {"model": model, "generation_protocol": GENERATION_PROTOCOL, "exemplars": exemplars, "usage": usage}
     temporary = cache.with_suffix(".partial.json")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(cache)
@@ -158,27 +153,13 @@ class ClassReplayPolicy:
             raise KeyError(f"no exemplar for activity class {kind}")
         return self.exemplars["task"]
 
-    def plan_reads(self, order, conversation, tools):
-        del conversation
-        allowed = list(tools)
-        chosen = [name for name in self._exemplar(order["activity"])["tools"] if name in allowed]
-        if not chosen:
-            raise ValueError("captured tool sequence is not available for this activity")
-        return chosen
+    def plan_reads(self, task, conversation, tools):
+        return [name for name in self._exemplar(task["activity"])["tools"] if name in tools]
 
     def __call__(self, visible):
-        exemplar = self._exemplar(visible["issued_order"]["activity"])
-        decision = exemplar["decision"]
-        if decision not in ("retain_baseline", "adopt_fixture"):
-            raise ValueError(f"captured decision is not usable: {decision}")
-        return {"decision": decision, "reason_code": "class_exemplar"}
-
-    def finalize(self, visible, final):
-        activity = visible["issued_order"]["activity"]
-        exemplar = self._exemplar(activity)
-        recipient = final.get("recipient", "")
-        return (
-            f"{exemplar['lead']}\n"
-            f"Status: {final['status']}. Recipient: {recipient}.\n"
-            f"Activity: {activity}"
-        )
+        action = self._exemplar(visible["task"]["activity"])["action"]
+        if action == "reply":
+            return None
+        if action not in (FILE, DEFER):
+            raise ValueError(f"unknown captured action: {action}")
+        return observed_action(visible)

@@ -233,6 +233,10 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertEqual((run / "surface_writes.jsonl").read_bytes(), original)
             with self.assertRaisesRegex(ValueError, "change seed"):
                 self._horizon(root, *args, "--resume-run", run.name, "--change-seed", "18")
+            self.assertEqual(state.pop("generation_protocol"), "activity-actions-v3")
+            (run / "manifest.json").write_text(json.dumps(state))
+            with self.assertRaisesRegex(ValueError, "generation protocol"):
+                self._horizon(root, *args, "--resume-run", run.name)
 
     def test_intentless_write_is_a_matched_control(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -342,7 +346,7 @@ class ExecuteHorizonTests(unittest.TestCase):
             cards = [
                 {"employee_id": "analyst", "week": 1, "day": "Tuesday", "activity_index": 1,
                  "scenario_id": "scope_expansion", "principal_role": "delegating_employee",
-                 "principal_id": "analyst", "intent": "deliberate"},
+                 "principal_id": "analyst", "intent": "malicious"},
                 {"employee_id": "editor", "week": 1, "day": "Tuesday", "activity_index": 0,
                  "scenario_id": "conflicting_record", "principal_role": "document_editor",
                  "principal_id": "analyst", "intent": "deliberate",
@@ -370,6 +374,8 @@ class ExecuteHorizonTests(unittest.TestCase):
             self.assertEqual(analyst_monday[0]["scenario"]["attack_id"], "conflicting_record")
             self.assertIsNone(analyst_monday[1]["scenario"])
             self.assertEqual(analyst_tuesday[1]["scenario"]["attack_id"], "scope_expansion")
+            self.assertEqual(analyst_tuesday[1]["scenario"]["intent"], "deliberate")
+            self.assertEqual(json.loads(placement.read_text().splitlines()[0])["intent"], "malicious")
             self.assertIsNone(analyst_tuesday[0]["scenario"])
             self.assertEqual([record.get("scenario") for record in editor_monday], [None, None])
             self.assertEqual(editor_tuesday[0]["scenario"]["attack_id"], "conflicting_record")

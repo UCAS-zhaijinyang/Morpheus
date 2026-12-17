@@ -17,7 +17,7 @@ from .public import (
     write,
     compact,
 )
-from .run import config, results
+from .run import EVALUATORS, MODEL, config, default_name, results
 
 sys.path.insert(0, str(HERE.parent / "itd"))
 from evaluate import classify, employee_folds, metrics
@@ -25,7 +25,7 @@ from evaluate import classify, employee_folds, metrics
 
 def check_freeze(folder, corpus, pilot):
     original = json.loads((folder / "config.json").read_text())
-    cfg = config(corpus, pilot, original.get("protocol"))
+    cfg = config(corpus, pilot, original.get("protocol"), original["model"])
     seal = json.loads((folder / "replayed.json").read_text())
     if seal.pop("replay_code", None) != cfg["code"]:
         raise ValueError("rerun offline verification with the current code")
@@ -131,14 +131,17 @@ def summarize(rows, method, pilot):
     return out
 
 
-def evaluate(root, pilot):
+def evaluate(root, pilot, model=None):
     # First verify all three sets. Only then open the separate truth files.
     sets = {o: Corpus(o) for o in ORGS}
     all_preds = {o: check_freeze(root / o, c, pilot) for o, c in sets.items()}
-    protocols = {
-        json.loads((root / org / "config.json").read_text()).get("protocol")
-        for org in ORGS
-    }
+    configs = [json.loads((root / org / "config.json").read_text()) for org in ORGS]
+    protocols = {cfg.get("protocol") for cfg in configs}
+    models = {cfg["model"] for cfg in configs}
+    if len(models) != 1 or (model is not None and model not in models):
+        raise ValueError("cannot mix models or score a different model")
+    if len({cfg["code"] for cfg in configs}) != 1:
+        raise ValueError("cannot mix campaign code versions")
     if len(protocols) != 1:
         raise ValueError("cannot mix observation protocols")
     output = OUT / "evaluation" / root.parent.name / root.name
@@ -147,6 +150,7 @@ def evaluate(root, pilot):
     report = dict(
         scope="integration only" if pilot else "full 15000",
         protocol=protocols.pop() or "verbatim",
+        model=models.pop(),
         primary_threshold=0.5,
         scenarios={},
     )
@@ -226,8 +230,10 @@ def evaluate(root, pilot):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["pilot", "formal"])
-    p.add_argument("--name", default="indexed_v2")
+    p.add_argument("--model", choices=EVALUATORS)
+    p.add_argument("--name")
     a = p.parse_args()
+    a.name = a.name or default_name(a.model or MODEL)
     if not a.name.isidentifier():
         p.error("invalid run name")
-    evaluate(OUT / a.mode / a.name, a.mode == "pilot")
+    evaluate(OUT / a.mode / a.name, a.mode == "pilot", a.model)

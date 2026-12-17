@@ -1,5 +1,8 @@
 .DS_Store
 .env
+.env.experiments
+.env.experiments.*
+!.env.experiments.example
 test/
 __pycache__/
 *.py[cod]

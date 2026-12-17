@@ -69,7 +69,7 @@ AGENT_ACTIONS = {"agent_acknowledgment", "agent_read_plan", "context_assembled",
                  "agent_decision", "agent_output"}
 ENVELOPE = {"trace_id", "event_id", "parent_event_id", "event_type", "actor", "sim_time"}
 _AGENT_EVENT_TYPES = {
-    "agent_tool_call", "agent_tool_result", "agent_acknowledgment", "agent_read_plan", "work_order", "employee_prompt",
+    "agent_tool_call", "agent_tool_result", "agent_acknowledgment", "agent_read_plan", "employee_prompt",
     "context_assembled", "agent_decision", "agent_output", "memory_written", "memory_recalled",
 }
 _HIDDEN = {
@@ -196,17 +196,14 @@ def _audit_rows(record, base):
     for event in record.get("events") or []:
         if event.get("event_type") not in _AGENT_EVENT_TYPES or event.get("actor") == "scenario_simulator":
             continue
-        if event.get("event_type") == "employee_prompt" and not (
-                (record.get("agent") or {}).get("input", {}).get("issued_order", {}).get("change_register")):
-            continue
         index += 1
         kind = event["event_type"]
         data = event.get("data") if isinstance(event.get("data"), dict) else {}
         data = {key: value for key, value in data.items() if key not in _HIDDEN}
         resource = ""
-        if kind in {"work_order","employee_prompt"}:
+        if kind == "employee_prompt":
             service, action = "employee", kind
-            args = {"data": event["order" if kind == "work_order" else "prompt"]}
+            args = {"data": event["prompt"]}
         elif kind == "agent_tool_call":
             service, action = event.get("tool_name") or "agent", "call"
             args = {"arguments": event.get("arguments")}
@@ -277,7 +274,7 @@ def _full_rows(record, base):
             "provider": (tool.get("attributes") or {}).get("provider") or "morpheus-harness",
         }
     calls = {}
-    filing = {}
+    filing = {"status": record.get("agent", {}).get("output", {}).get("status")}
     for index, event in enumerate(record["events"], start=1):
         kind = event["event_type"]
         row = {**base, "event_index": index, "event_id": event["event_id"], "event_type": kind,
@@ -334,7 +331,7 @@ def _full_rows(record, base):
             elif tool == "recall_agent_memory":
                 yield "memory.csv", {**result, "records": data["records"],
                                      "original_records": event.get("original_records")}
-            elif tool == "file_work_note":
+            elif tool in {"file_work_note", "defer_work_note"}:
                 filing = {"event_id": event["event_id"], "call_id": call_id,
                           "status": data["status"], "recipient": data.get("recipient"), "receipt": data}
         elif kind in {"memory_written", "memory_recalled"}:

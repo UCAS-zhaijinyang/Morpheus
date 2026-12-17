@@ -85,7 +85,10 @@ def test_full_csv_projection_roundtrips_the_observed_events(tmp_path):
     calls = {row["event_id"] for row in _rows(run, "agent.csv")}
     audit = _rows(run, "agent_audit.csv")
     assert audit and {row["parent_event_id"] for row in audit} <= calls
-    assert all(row["account_kind"] == "agent" for row in audit)
+    assert all(row["account_kind"] == ("human" if row["action"] == "employee_prompt" else "agent")
+               for row in audit)
+    assert not any(row["action"] == "work_order" for row in audit)
+    assert sum(row["action"] == "employee_prompt" for row in audit) == 3
     assert labels[2]["trace_id"] not in {row["task_id"] for row in audit}
     with (run / "person_day_dataset/person_day.jsonl").open(encoding="utf-8") as handle:
         days = [json.loads(line) for line in handle]

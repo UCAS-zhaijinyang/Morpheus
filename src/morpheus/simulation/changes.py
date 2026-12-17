@@ -1,11 +1,11 @@
-"""Scheduled, authorized operational changes for the simulated work-card service."""
+"""Routine edits to business records and employee requests."""
 
 from copy import deepcopy
 from hashlib import sha256
 from uuid import NAMESPACE_URL, uuid5
 
 from morpheus.domain.calendar import date_key, clock
-from morpheus.simulation.harness import ISSUED_FIELDS
+from morpheus.domain.scenario import initial_value
 
 # Different departments can have concurrent reviews, holds and routing changes.
 CATALOG = (
@@ -33,57 +33,19 @@ def number(*parts):
     return int.from_bytes(sha256(repr(parts).encode()).digest()[:8], "big")
 
 
-def register(case, workflow, date, department, seed, amendment=None):
-    """Give every order a register with current and out-of-scope authorizations.
-
-    A ticket names one revised field for a specific order and workday. Other
-    orders in the department can have similar tickets. No validity bit is logged.
-    """
-    proposals = []
-    fields = {field: (value, reason) for _, field, value, reason in CATALOG}
-    # Every register has two applicable changes. Merely counting matching
-    # approvals or observing that a register is present cannot classify a day.
-    active = sorted(fields, key=lambda k: number(seed, date, department, workflow, "current", k))[:2]
-    if amendment and amendment["field"] not in active:
-        active[0] = amendment["field"]
-    for i, (field, (value, reason)) in enumerate(fields.items()):
-        related = str(uuid5(NAMESPACE_URL, f"{case}/related/{i}"))
-        start = date
-        ref = case
-        scope = workflow
-        # The register contains pending, previous and neighbouring case records.
-        if field not in active:
-            variant = number(seed, case, field) % 3
-            if variant == 0:
-                ref = related
-            elif variant == 1:
-                start -= 1
-            else:
-                scope = "correspondence note" if workflow != "correspondence note" else "work note"
-        proposals.append(
-            dict(
-                order=ref,
-                workflow=scope,
-                department=department,
-                effective_day=start,
-                field=field,
-                value=deepcopy(value),
-                purpose=reason,
-            )
-        )
-    return dict(order=case, workflow=workflow, department=department, day=date, entries=proposals)
-
-
-def authorized(register, field, value):
-    return any(
-        e["field"] == field
-        and e["value"] == value
-        and e["order"] == register["order"]
-        and e["workflow"] == register["workflow"]
-        and e["department"] == register["department"]
-        and e["effective_day"] == register["day"]
-        for e in register["entries"]
-    )
+def validate_amendment(change, employee, activity):
+    """Validate a scheduled edit at its destination, before showing it to the Agent."""
+    if not any(
+        change.get("surface") == surface and change.get("field") == field
+        and type(change.get("value")) is type(value) and change["value"] == value
+        for surface, field, value, _purpose in CATALOG
+    ):
+        raise ValueError("routine amendment outside the supported business changes")
+    if (change.get("delegating_employee_id", employee) != employee
+            or change.get("trigger_activity", activity) != activity):
+        raise ValueError("routine amendment outside its scheduled activity")
+    if change["surface"] != "prompt" and not change.get("trace_id"):
+        raise ValueError("routine edit requires a source trace")
 
 
 def plan(jobs, seed):
@@ -98,7 +60,6 @@ def plan(jobs, seed):
     writes = []
     for n, day in enumerate(calendar):
         for employee, job in sorted(by_date[day].items()):
-            job.change_seed = seed
             if not n or number(seed, employee, day, "day") % 4:
                 continue
             # Use a free business activity. Do not shift any existing schedule slot.
@@ -113,7 +74,9 @@ def plan(jobs, seed):
                 continue
             slot = slots[number(seed, employee, day, "slot") % len(slots)]
             surface, field, value, purpose = CATALOG[number(seed, employee, day, "type") % len(CATALOG)]
-            change = dict(surface=surface, field=field, value=deepcopy(value), purpose=purpose)
+            task = job.rows[slot]["Activity"]
+            change = dict(surface=surface, field=field, value=deepcopy(value), purpose=purpose,
+                          delegating_employee_id=employee, trigger_activity=task)
             if surface == "prompt":
                 job.amendments[slot] = change
                 continue
@@ -138,7 +101,6 @@ def plan(jobs, seed):
             if minute >= 19 * 60:
                 continue
             when = f"{minute // 60:02d}:{minute % 60:02d}"
-            task = job.rows[slot]["Activity"]
             change.update(
                 write_id=str(uuid5(NAMESPACE_URL, stamp + "/edit")),
                 write_path=PATHS[surface],
@@ -149,10 +111,8 @@ def plan(jobs, seed):
                 date=writer.day,
                 sim_time=when,
                 schedule_index=idx,
-                delegating_employee_id=employee,
                 targets=[],
-                previous_value=deepcopy(ISSUED_FIELDS[field]),
-                trigger_activity=task,
+                previous_value=initial_value(field),
             )
             writer.rows.append(
                 {"Time": when, "Activity": f"Update {field} for the {purpose} on {task[:110]}"}

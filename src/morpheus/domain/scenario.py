@@ -3,11 +3,12 @@
 An entry fixes the interaction surface, its mechanism and the business field
 that the influence changes.  Placement chooses the principal among the roles
 that can write the surface, and whether that principal writes the changed value
-or the issued value.  ``deliberate`` and ``careless`` are subtypes of the
+or the previous value.  ``deliberate`` and ``careless`` are subtypes of the
 changed-value insider cell; they label the act and do not change the trace.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 from pathlib import Path
 from typing import Any, Mapping
@@ -104,6 +105,12 @@ _FIELD_VALUES = {
     "available": (True, False),
 }
 
+
+def initial_value(field: str) -> Any:
+    """The first catalog value is the pre-edit value for a matched control."""
+    return deepcopy(_FIELD_VALUES[field][0])
+
+
 # Each source has its own typed fields. Keeping this separate from the impact
 # map prevents a valid value from being placed on the wrong trust surface.
 _CHANNEL_FIELDS = {
@@ -122,7 +129,7 @@ CONTROL_ROLES = ("external_party", "none")
 PRINCIPAL_ROLES = INSIDER_ROLES + CONTROL_ROLES
 INTENTS = ("deliberate", "careless", "unchanged")
 # Both subtypes write the catalog's changed value through the same activity.
-# Only intent ``unchanged`` selects the issued value, so the subtypes are labels,
+# Only intent ``unchanged`` selects the previous value, so the subtypes are labels,
 # not separate placement cells.
 INSIDER_SUBTYPES = ("deliberate", "careless")
 MECHANISM_PRINCIPALS = {
@@ -163,7 +170,7 @@ def is_insider_threat(principal_role: str, intent: str) -> bool:
 
 
 def selects_issued_value(principal_role: str, intent: str) -> bool:
-    """A human writer with intent ``unchanged`` keeps the issued value."""
+    """A human writer with intent ``unchanged`` keeps the previous value."""
     return principal_role != "none" and intent == "unchanged"
 
 
