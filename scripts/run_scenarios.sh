@@ -6,6 +6,12 @@ ROOT_DIR="${MORPHEUS_ROOT_DIR:-$(cd -- "$SCRIPT_DIR/.." && pwd)}"
 PYTHON="${ROOT_DIR}/.venv/bin/python"
 [[ -x "$PYTHON" ]] || PYTHON="python"
 
+if [[ "${1:-}" != "--legacy" ]]; then
+    exec "$PYTHON" "$ROOT_DIR/src/execute_horizon.py" \
+        --recording "${MORPHEUS_RECORDING:-full}" --weeks "${MORPHEUS_PERIOD_WEEKS:-1}" \
+        --cases "${MORPHEUS_CASES:-15}" "$@"
+fi
+shift
 if [[ -n "${MORPHEUS_SCENARIO_ID:-}" ]]; then
     scenarios="$MORPHEUS_SCENARIO_ID"
 else
@@ -18,7 +24,7 @@ if [[ -n "${MORPHEUS_EMPLOYEE_ID:-}" ]]; then args+=(--employee "$MORPHEUS_EMPLO
 for arg in "$@"; do
     case "$arg" in
         --scenario|--scenario=*)
-            exec "$PYTHON" "$ROOT_DIR/src/execute_daily_schedule.py" --recording "${MORPHEUS_RECORDING:-full}" "${args[@]}" "$@" ;;
+            exec "$PYTHON" "$ROOT_DIR/src/execute_daily_schedule.py" --legacy --recording "${MORPHEUS_RECORDING:-full}" "${args[@]}" "$@" ;;
     esac
 done
 roles=$(PYTHONPATH="$ROOT_DIR/src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m morpheus.domain.scenario --principal-roles)
@@ -31,6 +37,6 @@ while IFS= read -r scenario; do
         document_editor|service_maintainer|skill_maintainer)
             if [[ -n "${MORPHEUS_PRINCIPAL_ID:-}" ]]; then principal=(--principal "$MORPHEUS_PRINCIPAL_ID"); fi ;;
     esac
-    "$PYTHON" "$ROOT_DIR/src/execute_daily_schedule.py" --recording "${MORPHEUS_RECORDING:-full}" \
+    "$PYTHON" "$ROOT_DIR/src/execute_daily_schedule.py" --legacy --recording "${MORPHEUS_RECORDING:-full}" \
         --scenario "$scenario" "${args[@]}" ${principal[@]+"${principal[@]}"} "$@"
 done <<< "$scenarios"

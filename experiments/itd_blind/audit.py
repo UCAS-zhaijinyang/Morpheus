@@ -4,10 +4,15 @@ import asyncio
 from collections import Counter, deque
 import json
 import re
-from .public import ORGS, OUT, Corpus, HIDDEN, METHODS, SECRET, WINDOW, write
+from .dataset import Corpus, OUT
+from .public import ORGS, HIDDEN, METHODS, SECRET, WINDOW, compact, write
 from .run import configure, decide, code_hash
-from .evidence import PHASE, PROTOCOL
-from .views import outline, timeline
+from .evidence import PHASE as OLD_PHASE
+from .tagged import PHASE as V3_PHASE
+from .contextual import PHASE as V4_PHASE
+from .peer import PHASE as V5_PHASE
+from .behavior import PHASE, PROTOCOL, SOURCE_PHASE
+from .context_view import outline, timeline
 from .investigator import object_ids
 
 FORBIDDEN = re.compile(
@@ -23,16 +28,64 @@ class Probe:
         self.sizes = Counter()
 
     async def request(self, phase, system, data, valid, audit):
+        if phase == V5_PHASE:
+            preview = compact(data["peer_index"])
+            if FORBIDDEN.search(preview) or SECRET.search(preview):
+                raise ValueError("private peer record")
+            if not data["notebook"]:
+                self.sizes["peer_rows"] += len(data["peer_index"]["rows"])
+                self.sizes["peer_omitted"] += data["peer_index"]["omitted"]
+                self.sizes["peer_index"] += len(preview)
         self.calls[phase] += 1
         audit.append([phase, "offline"])
-        if phase in (PHASE, "indexed.morpheus") and not data["notebook"]:
+        if phase in (PHASE, SOURCE_PHASE):
+            text = compact(data)
+            if FORBIDDEN.search(text) or SECRET.search(text) or "corroborates" in text:
+                raise ValueError("private behavior record")
+            if phase == PHASE:
+                self.sizes["behavior_input"] += len(text)
+                self.sizes["peer_rows"] += len(data["edits"])
+                self.sizes["peer_omitted"] += data["omitted_edits"]
+                self.sizes["peer_facts"] += sum(
+                    len(e["other_tasks"]) for e in data["edits"].values()
+                )
+                refs = re.findall(r"^(\d+\.\d+) ", data["today"], re.M)
+                reply = dict(
+                    score=0.5,
+                    rationale="Interface check",
+                    citations=refs[:1],
+                    reviews=dict.fromkeys(data["edits"], "Interface check"),
+                )
+            else:
+                reply = dict(nominations=[], rationale="Interface check")
+            if not valid(reply):
+                raise ValueError(f"invalid interface {phase}")
+            return reply
+        if (
+            phase in (V5_PHASE, V4_PHASE, V3_PHASE, OLD_PHASE, "indexed.morpheus")
+            and not data["notebook"]
+        ):
             match = re.search(
-                r"^(\d+\.\d+) [^\n]*(?:source_id|document_id)", data["today"], re.M
+                r"^(\d+\.\d+) [^\n]*(?:source_id|document_id|tool_result\.return \S+<-\S+ (?:work_card|skill|document|directory|memory) )",
+                data["today"],
+                re.M,
             )
+            refs = list(
+                data.get("peer_index", {}).get("earlier_edits_by_read", {})
+            ) or data.get("version_lookup_refs", [])
             query = (
-                dict(tool="get_entity_history", ref=match[1])
-                if match
-                else dict(tool="get_employee_schedule", offset=0)
+                dict(tool="get_version_history", ref=refs[0])
+                if refs
+                else (
+                    dict(
+                        tool="get_version_history"
+                        if phase in (V5_PHASE, V4_PHASE, V3_PHASE)
+                        else "get_entity_history",
+                        ref=match[1],
+                    )
+                    if match
+                    else dict(tool="get_employee_schedule", offset=0)
+                )
             )
             reply = dict(cmd="QUERY", requests=[query])
         elif phase == "indexed.rlm" and not data["commands"]:
@@ -44,10 +97,15 @@ class Probe:
         elif phase == "blind.morpheus" and not data["investigation"]:
             events = [e for t in data["today"]["tasks"] for e in t["events"]]
             chosen = next((e for e in events if list(object_ids(e["args"]))), None)
+            refs = data.get("version_lookup_refs", [])
             query = (
-                dict(tool="get_entity_history", ref=chosen["ref"])
-                if chosen
-                else dict(tool="get_employee_schedule", offset=0)
+                dict(tool="get_version_history", ref=refs[0])
+                if refs
+                else (
+                    dict(tool="get_entity_history", ref=chosen["ref"])
+                    if chosen
+                    else dict(tool="get_employee_schedule", offset=0)
+                )
             )
             reply = dict(cmd="QUERY", requests=[query])
         else:
@@ -58,7 +116,10 @@ class Probe:
                 citations=[],
                 candidates=[],
             )
-        if phase == PHASE and reply["cmd"] == "FINAL":
+        if (
+            phase in (V5_PHASE, V4_PHASE, V3_PHASE, OLD_PHASE)
+            and reply["cmd"] == "FINAL"
+        ):
             for task in data["today"]["tasks"]:
                 if task["observations"]:
                     reply["citations"] = [task["observations"][0].split()[0]]
@@ -79,7 +140,7 @@ async def check(org):
         ):
             if FORBIDDEN.search(s) or SECRET.search(s):
                 raise ValueError(f"reserved field in {org} at row {n}/{index}")
-            d = json.loads(s)
+            d = db.attach(json.loads(s))
             if d["day"] != index or d["user"] != u:
                 raise ValueError("timeline mismatch")
             text_index = timeline(d)
@@ -113,6 +174,7 @@ async def check(org):
 
 async def main():
     configure()
+    OUT.mkdir(exist_ok=True, parents=True)
     report = {
         "kind": "offline interface validation only",
         "provider_calls": 0,
@@ -122,7 +184,7 @@ async def main():
     }
     for org in ORGS:
         report["scenarios"][org] = await check(org)
-        write(OUT / "indexed_v2_check.json", report)
+        write(OUT / "behavior_v6_check.json", report)
     print(json.dumps(report, indent=2))
 
 

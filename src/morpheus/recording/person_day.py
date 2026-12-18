@@ -22,6 +22,7 @@ import argparse
 import csv
 from collections import defaultdict
 from contextlib import ExitStack
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -90,7 +91,7 @@ VIEW_TIERS = ("employee", "agent", "provenance")
 _TIER_VIEWS = {
     "employee": ("logon", "email", "http", "file", "agent"),
     "agent": ("tool_registry", "agent_audit"),
-    "provenance": ("tool_registry", "agent_audit"),
+    "provenance": ("tool_registry", "agent_audit", "email", "logon"),
 }
 # The generator keeps these beside what the Agent saw; they reveal the
 # unchanged source and never enter an observation.
@@ -379,6 +380,93 @@ def _surface_write_index(
     return indexed
 
 
+def _native_edits(manifest, views, tier):
+    """Export direct edits on the writer's own activity, independent of all reads.
+
+    Only the scheduled native run issues immutable editions. Never reinterpret
+    inferred historical revisions as editions issued by the operational service.
+    """
+    if (manifest.get("generation_protocol") != "activity-actions-v3"
+            or manifest.get("revision_model") != "scheduled-v2"
+            or manifest.get("recording") != "full" or tier == "employee"):
+        return None
+    if tier == "agent":
+        return {}
+    edits = {}
+    activities = {_trace_key(row): row for row in views["employee_day.csv"]}
+    writes = views.get("surface_writes.csv", [])
+    if (manifest.get("csv_exports") or {}).get("surface_writes.csv", len(writes)) != len(writes):
+        raise ValueError("surface write count differs from run manifest")
+    observed = {
+        (table, _trace_key(row), row["employee_id"], row["object_id"], _revision(row["revision"])): row
+        for table in ("file.csv", "http.csv") for row in views.get(table, [])
+        if row.get("object_id") and row.get("revision") not in (None, "")
+    }
+    issued = set()
+    for row in writes:
+        if row.get("author_kind") != "employee":
+            continue
+        trace = _trace_key(row)
+        activity = activities.get(trace)
+        if (not trace or trace in edits or not activity
+                or row["author_id"] != activity["employee_id"]
+                or any(row[k] != activity[k] for k in ("date", "week", "sim_time"))):
+            raise ValueError("scheduled edit does not match a unique employee activity")
+        targets = []
+        table = "http.csv" if row["surface"] == "tool_result" else "file.csv"
+        for target in row["targets"]:
+            obj, rev = target["id"], target["revision"]
+            action = observed.get((table, trace, row["author_id"], obj, rev))
+            if ("legacy_revision" in target or type(rev) is not int or rev < 1
+                    or (obj, rev) in issued or not action
+                    or type(action["value"]) is not type(row["value"])
+                    or action["value"] != row["value"]):
+                raise ValueError("missing or conflicting observed edit revision")
+            issued.add((obj, rev))
+            targets.append({"id": obj, "revision": rev})
+        if not targets:
+            raise ValueError("scheduled edit has no targets")
+        value = row["value"]
+        if row["field"] == "available" and value in ("False", "True"):
+            value = value == "True"  # Existing native CSVs used Python's spelling.
+        edits[trace] = dict(surface=row["surface"], field=row["field"], value=value, targets=targets)
+    return edits
+
+
+def _public_events(events):
+    """One chronological observation per action. Keep the full transcript in views."""
+    for row in events:
+        action = row.get("action")
+        if action in {"read_plan", "context_assembled", "memory_recalled"}:
+            # Internal planning and repeated summaries of results already present.
+            continue
+        key = {"memory_written": "record", "acknowledgment": "output", "output": "output"}.get(action)
+        if key:
+            data = row["args"]["data"]
+            row = {**row, "args": {"data": {key: data[key]}}}
+        elif action == "result" and row.get("service") == "load_workflow_skill":
+            # The compact public index displays instructions. Keep the actual
+            # returned steps there too, even when the published facts are equal.
+            # Never consult the unmodified procedure or a scenario description.
+            args = row["args"]
+            data = args.get("data")
+            if isinstance(data, dict) and "steps" in data and "instruction" not in data:
+                steps = data["steps"]
+                if not isinstance(steps, list) or not all(isinstance(s, str) for s in steps):
+                    raise ValueError("invalid observed skill procedure")
+                row = {**row, "args": {**args, "data": {**data, "instruction": steps}}}
+        yield row
+
+
+def _finish_manifest(result, manifest, jsonl):
+    """Bind the published observations to their generation and version scheme."""
+    with jsonl.open("rb") as handle:
+        result["sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
+    for key in ("generation_protocol", "revision_model", "clock_model", "operations", "editor_actions_sha256"):
+        if key in manifest:
+            result[key] = manifest[key]
+
+
 def _precedes(edit, read):
     """Same-minute writes by another employee have no reliable causal order."""
     from morpheus.domain.calendar import clock, date_key
@@ -472,6 +560,8 @@ def _activity_record(
     tier: str = "provenance",
     modality_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
     write_index: dict[tuple[str, Any], list[dict[str, Any]]] | None = None,
+    native_edits: dict[str, dict[str, Any]] | None = None,
+    editor_sessions=None,
 ) -> dict[str, Any]:
     trace_id = _trace_key(activity)
     event_views, events = _event_views(indexed_views, trace_id, tier)
@@ -484,6 +574,12 @@ def _activity_record(
         "events": events,
         "views": event_views,
     }
+    if native_edits is not None:
+        observations["events"] = list(_public_events(events))
+        if trace_id in native_edits:
+            observations["edit"] = native_edits[trace_id]
+            if editor_sessions:
+                observations["editor_actions"] = editor_sessions[trace_id]
     if tier == "provenance":
         observations["provenance"] = _provenance_rows(
             event_views.get("agent_audit", []), modality_index or {}, write_index,
@@ -594,6 +690,9 @@ def build_person_day_dataset(
     }
     modality_index = _modality_index(views) if view == "provenance" else {}
     write_index = _surface_write_index(views) if view == "provenance" else {}
+    native_edits = _native_edits(manifest, views, view)
+    from .editor_log import read_sessions
+    sessions = read_sessions(root, manifest, native_edits, views["employee_day.csv"]) if view == "provenance" else {}
     expected = _expected_days(manifest)
     if not expected:
         # Older manifests may omit the calendar even though the separated
@@ -612,7 +711,7 @@ def build_person_day_dataset(
             _activity_record(
                 row, schedule_rows.get(_trace_key(row), {}), labels.get(_trace_key(row)),
                 indexed_views, recording, view, modality_index,
-                write_index,
+                write_index, native_edits, sessions,
             )
             for row in rows
         ]
@@ -691,6 +790,7 @@ def build_person_day_dataset(
                 json_handle.write(
                     json.dumps(public, ensure_ascii=False, separators=(",", ":")) + "\n"
                 )
+        _finish_manifest(result, manifest, jsonl)
         stage_manifest = stage / "person_day_manifest.json"
         stage_manifest.write_text(
             json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

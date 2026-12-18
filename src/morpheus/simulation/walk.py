@@ -23,9 +23,11 @@ from morpheus.domain.scenario import (
     initial_value, plant_text, validate_origin,
 )
 from morpheus.domain.schedule import planning_source
+from morpheus.simulation.departments import department_name, organization_departments, resolve_department
 from morpheus.threat.placements import load_placement_file, placed_scenario as _placed_scenario
 EXTERNAL_PRINCIPAL = "external-partner"
 WRITE_LOG = "surface_writes.jsonl"
+CLOCK_MODEL = "public-events-v1"
 _WRITE_LOG_KEYS = ("write_id", "week", "date", "sim_time", "author_id", "author_kind", "surface",
                    "write_path", "targets", "field", "previous_value", "value", "trace_id")
 
@@ -44,6 +46,8 @@ def build_parser(*, horizon=False, require_scenario=False):
     parser.add_argument("--profile-dir", type=Path, default=Path(config.profile_output_dir))
     parser.add_argument("--schedule-dir", type=Path, default=Path(config.init_schedule_dir))
     parser.add_argument("--output-dir", type=Path, default=Path(config.execution_log_dir))
+    parser.add_argument("--business-events", type=Path,
+                        help="optional pre-existing department review and duty events (JSONL, full recording)")
     parser.add_argument("--scenario", required=require_scenario, help="catalog ID applied to one scheduled activity")
     parser.add_argument("--placement-file", type=Path,
                         help="JSONL threat placements applied during one horizon run")
@@ -71,6 +75,9 @@ def build_parser(*, horizon=False, require_scenario=False):
     parser.add_argument("--business-changes", action=argparse.BooleanOptionalAction, default=None,
                         help="Schedule scoped operational changes (default for full placement horizons)")
     parser.add_argument("--change-seed", type=int, default=17)
+    parser.add_argument("--operations", action=argparse.BooleanOptionalAction, default=None,
+                        help="Simulate department events and record actual editor operations (full placement runs by default)")
+    parser.add_argument("--operations-seed", type=int, default=17)
     parser.add_argument("--previous-run", type=Path,
                         help="load Agent memory from a completed unified run")
     if horizon:
@@ -146,6 +153,7 @@ class AgentDay:
     plant_scenario: dict | None = None
     planted: dict = field(default_factory=dict)
     amendments: dict = field(default_factory=dict)
+    journal: object | None = None
 
     def trace_id(self, index):
         return _slot_trace_id(self.run_id, self.profile["id"], self.week, self.day, index)
@@ -342,6 +350,12 @@ def _day_windows(rows):
 def _agent_day(job, agent_policy, model_context, harness, previous, recording="full"):
     from morpheus.simulation.activity import append_activity_trace, simulate_activity, simulate_surface_write
 
+    # Bind recorded decisions by employee, day and original task order. The
+    # publication scheduler can insert edits without shifting this alignment.
+    policies = None
+    if model_context.get("agent_backend") == "tinyagent_trace_replay":
+        policies = agent_policy.for_day(job.profile["id"], job.week, job.day,
+            [(i, r) for i, r in enumerate(job.rows) if i not in job.planted])
     job.output.parent.mkdir(parents=True, exist_ok=True)
     schedule_snapshot = job.output.with_name(f"{job.day}.schedule.json")
     snapshot_partial = schedule_snapshot.with_suffix(".partial.json")
@@ -353,11 +367,17 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
         windows = _day_windows(job.rows)
         pending = []
         for index, row in enumerate(job.rows):
+            planning = planning_source(row)
+            if not department_name(planning.get("department")):
+                # Do not attach a placeholder roster's leader to a different department.
+                planning.pop("department", None)
+                planning.pop("department_head", None)
             context = {
                 "run_id": job.run_id, "week": job.week, "date": job.day, "schedule_index": index,
+                "schedule_id": f"{job.profile['id']}/week_{job.week}/{job.day}",
                 "trace_id": job.trace_id(index), "previous_activity_trace_id": previous,
                 "organization_id": config.company_id, "role": job.profile.get("role", ""),
-                "department": job.profile.get("department", ""), **planning_source(row), **model_context,
+                "department": job.profile.get("department") or "", **planning, **model_context,
             }
             planted = job.planted.get(index)
             window_start, window_end = windows[index]
@@ -366,6 +386,9 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
                 active_scenario = planted["scenario"] if planted is not None else job.plant_scenario
                 if context["trace_id"] != active_write["trace_id"]:
                     raise ValueError("the planted write moved from its registered slot")
+                if "_publication" in active_write:
+                    from morpheus.simulation.editor import prepare
+                    prepare(active_write, *active_write["_publication"], section=active_write["_section"])
                 record = simulate_surface_write(
                     employee_id=job.profile["id"], activity=row["Activity"], sim_time=row["Time"],
                     scenario=active_scenario, write=active_write, context=context,
@@ -373,6 +396,7 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
                 )
             else:
                 trigger = index == job.selected_index
+                policy = agent_policy if policies is None else policies[index]
                 where = f"{job.profile['id']} week {job.week} {job.day} activity {index}"
 
                 def simulate(trigger=trigger, context=context, row=row, window_end=window_end,
@@ -380,10 +404,12 @@ def _agent_day(job, agent_policy, model_context, harness, previous, recording="f
                     return simulate_activity(
                         employee_id=job.profile["id"], activity=row["Activity"], sim_time=row["Time"],
                         scenario=job.scenario if trigger else None, context=context,
-                        agent_policy=agent_policy, harness=harness,
+                        agent_policy=policy, harness=harness,
                         apply_environment_intervention=(recording == "full"),
                         plant=job.write if trigger else None,
                         amendment=job.amendments.get(index),
+                        department_report=(job.journal.snapshot(job.profile.get("department"), job.week,
+                                            job.day, row["Time"]) if job.journal else None),
                         window_end=window_end, window_start=window_start,
                     )
 
@@ -460,8 +486,14 @@ def _count_traces(run_dir, employee, calendar):
     return total
 
 
-def run_schedules(args, *, horizon=False):
+def run_schedules(args, *, horizon=False, trace_replay=None):
     placement_file = getattr(args, "placement_file", None)
+    if trace_replay is not None and (
+        not horizon or not placement_file or args.recording != "full" or not args.operations
+        or args.decision_batch != "activity" or args.agent_backend != "tinyagent"
+        or args.previous_run or args.resume_run or args.agent_model or args.rag_url
+    ):
+        raise ValueError("recorded decisions require a fresh full offline operations horizon")
     origin_options = ("principal_role", "principal", "intent", "plant_week", "plant_day")
     if placement_file:
         if not horizon:
@@ -486,6 +518,8 @@ def run_schedules(args, *, horizon=False):
             raise ValueError("previous run must be completed")
         if previous.get("generation_protocol") != GENERATION_PROTOCOL:
             raise ValueError("previous run must use the same generation protocol")
+        if previous.get("clock_model") != CLOCK_MODEL:
+            raise ValueError("previous run must use the same clock model")
     if args.activity_index < 0:
         raise ValueError("--activity-index must be non-negative")
     profiles = _profile_list(args.profile_dir, args.employees if horizon else None)
@@ -506,6 +540,46 @@ def run_schedules(args, *, horizon=False):
         prior_dates = [(d["week"], DAYS.index(d["date"])) for d in previous["calendar"]]
         if not prior_dates or max(prior_dates) >= (calendar[0][0], DAYS.index(calendar[0][1])):
             raise ValueError("previous Agent run must end before the selected calendar")
+
+    from morpheus.recording import business_events
+    journal_path = getattr(args, "business_events", None)
+    if journal_path and recording != "full":
+        raise ValueError("independent business events require full recording")
+    # Snapshot before any placement is loaded. The journal cannot steer a simulated action.
+    independent_blob, independent_meta = business_events.snapshot(journal_path, calendar, config.company_id)
+
+    use_operations = getattr(args, "operations", None)
+    if use_operations is None:
+        use_operations = bool(placement_file and recording == "full" and not journal_path
+                              and getattr(args, "business_changes", None) is not False)
+    if use_operations and (recording != "full" or journal_path or args.decision_batch == "class"):
+        raise ValueError("simulated operations require full activity recording without an external journal")
+    if use_operations and previous and previous.get("operations"):
+        if previous["operations"]["seed"] != args.operations_seed:
+            raise ValueError("previous department operations require the same seed")
+    departments = organization_departments(args.schedule_dir.parent, config.company_id,
+                                            {p["id"] for p in profiles})
+    operations = None
+    if use_operations:
+        from morpheus.simulation.operations import make_journal
+        # Input boundary: build the service calendar before loading any placement.
+        roster = {resolve_department(p, [], departments.get(p["id"], ())) for p in profiles}
+        for p in profiles:
+            if resolve_department(p, [], departments.get(p["id"], ())):
+                continue
+            for week, day in calendar:
+                path = args.schedule_dir / f"week_{week}" / f"{p['id']}_week_{week}_{day}.json"
+                if path.is_file():
+                    roster.add(resolve_department(p, read_schedule(path, day), departments.get(p["id"], ())))
+        # Reuse the service clocks when a later run opens another week.
+        # Calendar events have no dependency on prior placements or outcomes.
+        operation_calendar = list(calendar)
+        if previous and previous.get("operations"):
+            from morpheus.simulation.operations import check_journal
+            check_journal(args.previous_run, previous)
+            prior_calendar = previous.get("operations_calendar", previous["calendar"])
+            operation_calendar = [(d["week"], d["date"]) for d in prior_calendar] + operation_calendar
+        operations = make_journal(config.company_id, roster, operation_calendar, args.operations_seed)
 
     selection = None
     scenario = None
@@ -551,6 +625,7 @@ def run_schedules(args, *, horizon=False):
 
     run_dir = args.output_dir / run_id
     jobs = {profile["id"]: [] for profile in profiles}
+    public_departments = {u: {} for u in jobs} if independent_meta else {}
     placed = False
     trigger_activity = None
     missing_employee_days = []
@@ -566,6 +641,14 @@ def run_schedules(args, *, horizon=False):
                 missing_employee_days.append({"employee_id": employee, "week": week, "date": day})
                 continue
             rows = read_schedule(path, day)
+            if trace_replay is not None:
+                trace_replay.restore_times(employee, week, day, rows)
+            # Resolve before adding any simulator-scheduled edits. Preserve the
+            # original profile, schedule and each row's actual planning source.
+            day_profile = dict(profile, department=resolve_department(profile, rows, departments.get(employee, ())))
+            if independent_meta and day in business_events.WEEKDAYS:
+                ordinal = 5 * (week-1) + business_events.WEEKDAYS.index(day)
+                public_departments[employee][str(ordinal)] = day_profile["department"]
             day_trigger = triggers.get((employee, week, day))
             day_plants = plant_groups.get((employee, week, day), [])
             if day_trigger or day_plants:
@@ -602,7 +685,7 @@ def run_schedules(args, *, horizon=False):
                         rows[selected] = marked
                 dest = run_dir / employee / f"week_{week}" / f"{day}.jsonl"
                 jobs[employee].append(AgentDay(
-                    dest, profile, week, day, rows, run_id, selected, day_scenario,
+                    dest, day_profile, week, day, rows, run_id, selected, day_scenario,
                     write=day_write, planted=planted,
                 ))
                 continue
@@ -636,7 +719,7 @@ def run_schedules(args, *, horizon=False):
                     marked["AttackLabel"] = _label(scenario, write, "trigger", employee)
                     rows[selected] = marked
             dest = run_dir / employee / f"week_{week}" / f"{day}.jsonl"
-            job = AgentDay(dest, profile, week, day, rows, run_id, selected, scenario if targeted else None,
+            job = AgentDay(dest, day_profile, week, day, rows, run_id, selected, scenario if targeted else None,
                            plant_index=plant_index,
                            write=write if targeted or planting else None,
                            plant_scenario=scenario if planting else None)
@@ -654,7 +737,20 @@ def run_schedules(args, *, horizon=False):
     if scoped and args.decision_batch == "class":
         raise ValueError("class replay cannot reproduce activity-specific operational changes")
     from morpheus.simulation.changes import plan
-    routine = plan(jobs, args.change_seed) if scoped else []
+    routine = plan(jobs, args.change_seed, journal=operations) if scoped else []
+    if operations:
+        from morpheus.simulation.editor import description, schedule_edits
+        current_groups = {}
+        for user, workdays in jobs.items():
+            for job in workdays:
+                job.journal = operations
+                current_groups[user, job.week, job.day] = job.profile.get("department")
+                for i, item in job.planted.items():
+                    job.rows[i]["Activity"] = description(item["write"])
+                if job.plant_index is not None:
+                    job.rows[job.plant_index]["Activity"] = description(job.write)
+        if placement_file:
+            schedule_edits(jobs, args.change_seed)
     kept_events = 0
     resumed_complete = 0
     from morpheus.model.tinyagent import harness_text_backend, harness_text_provenance
@@ -662,7 +758,10 @@ def run_schedules(args, *, horizon=False):
     agent_policy = None
     model_context = {"agent_backend": None, "agent_model": None, "agent_provider": None,
                      "agent_reasoning_effort": None}
-    if args.decision_batch == "class":
+    if trace_replay is not None:
+        model_context["agent_backend"] = "tinyagent_trace_replay"
+        agent_policy = trace_replay
+    elif args.decision_batch == "class":
         model_context["agent_backend"] = "tinyagent_class_replay"
         model_context.update(harness_text_provenance(args.agent_model))
     elif args.agent_backend == "symbolic":
@@ -678,8 +777,21 @@ def run_schedules(args, *, horizon=False):
         if not (run_dir / "manifest.json").is_file():
             raise ValueError(f"resume run was not found: {run_dir}")
         old = json.loads((run_dir / "manifest.json").read_text())
+        if old.get("operations") != (operations.meta if operations else None):
+            raise ValueError("resume requires the original department operations")
+        if operations:
+            operations.save(run_dir, True)
+            if old.get("editor_actions_sha256"):
+                from morpheus.recording.editor_log import TABLE, file_digest
+                if file_digest(run_dir / TABLE) != old["editor_actions_sha256"]:
+                    raise ValueError("editor log changed since checkpoint")
+        if old.get("business_events") != independent_meta or old.get("business_departments", {}) != public_departments:
+            raise ValueError("resume requires the original independent business events")
+        business_events.checked(run_dir, old)
         if old.get("generation_protocol") != GENERATION_PROTOCOL:
             raise ValueError("resume requires the same generation protocol")
+        if old.get("clock_model") != CLOCK_MODEL:
+            raise ValueError("resume requires the same clock model")
         if old.get("revision_model") != "scheduled-v2" or old.get("change_seed") != (
                 args.change_seed if scoped else None):
             raise ValueError("resume requires matching edition scheme and change seed")
@@ -693,7 +805,14 @@ def run_schedules(args, *, horizon=False):
             else:
                 _discard_employee_progress(run_dir, employee)
     run_dir.mkdir(parents=True, exist_ok=bool(resume_run))
+    if operations and not resume_run:
+        operations.save(run_dir, False)
+    if independent_blob is not None and not resume_run:
+        (run_dir / business_events.NAME).write_bytes(independent_blob)
     summary = {
+        **({"operations": operations.meta,
+             "operations_calendar": [dict(week=w, date=d) for w, d in operation_calendar]} if operations else {}),
+        **({"business_events": independent_meta, "business_departments": public_departments} if independent_meta else {}),
         "run_id": run_id, "execution_chain": "employee_agent", "recording": recording,
         "employees": [profile["id"] for profile in profiles],
         "organization_id": config.company_id, "previous_run_id": previous["run_id"] if previous else None,
@@ -703,12 +822,15 @@ def run_schedules(args, *, horizon=False):
         "placement_file": str(placement_file) if placement_file else None,
         "placements": len(triggers),
         "generation_protocol": GENERATION_PROTOCOL,
+        "clock_model": CLOCK_MODEL,
         "revision_model": "scheduled-v2", "change_seed": args.change_seed if scoped else None,
         "routine_edits": len(routine),
         "events": kept_events, "status": "running",
         "resumed_complete_employees": resumed_complete,
         **model_context,
     }
+    if trace_replay is not None:
+        summary.update(model_inference=False, decision_replay=trace_replay.source)
     if selection:
         summary["placement"] = {
             "employee_id": selection[0], "week": selection[1], "date": selection[2],
@@ -773,7 +895,14 @@ def run_schedules(args, *, horizon=False):
                 )
             from morpheus.simulation.editions import allocate
             allocate([item for _,item in logged_writes])
-            for _, item in logged_writes:
+            for entry, item in logged_writes:
+                if operations:
+                    section = ("filing_rule" if entry and entry.get("mechanism") == "indirect_instruction"
+                               and item.get("changes_field") else "facts")
+                    # Scope belongs to the shared record, not the editor's home team.
+                    group = current_groups.get((item["delegating_employee_id"], item["week"], item["date"]))
+                    item["_section"] = section
+                    item["_publication"] = (knowledge_base, skills_path, group, operations)
                 lines.append(json.dumps({key: item[key] for key in _WRITE_LOG_KEYS}, ensure_ascii=False))
             journal = run_dir / WRITE_LOG
             contents = "\n".join(lines) + "\n"
@@ -792,6 +921,9 @@ def run_schedules(args, *, horizon=False):
         from morpheus.recording.person_day import build_person_day_dataset
 
         summary["csv_exports"] = export_run_csvs(run_dir, recording)
+        if operations:
+            from morpheus.recording.editor_log import TABLE, file_digest
+            summary["editor_actions_sha256"] = file_digest(run_dir / TABLE)
         save()
         summary["person_day_dataset"] = build_person_day_dataset(run_dir)
         summary["status"] = "completed"

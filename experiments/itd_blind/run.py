@@ -6,13 +6,12 @@ from collections import Counter
 import fcntl
 import json
 
+from .dataset import Corpus, OUT
 from .public import (
-    Corpus,
     ORGS,
     METHODS,
     WINDOW,
     ROOT,
-    OUT,
     HERE,
     compact,
     digest,
@@ -20,7 +19,11 @@ from .public import (
     write,
 )
 from .indexed import PROTOCOL as INDEXED_V1, indexed_decision
-from .evidence import PROTOCOL, EvidenceInvestigation
+from .evidence import PROTOCOL as INDEXED_V2, EvidenceInvestigation
+from .tagged import PROTOCOL as TAGGED_V3, TaggedInvestigation
+from .contextual import PROTOCOL as CONTEXT_V4, ContextInvestigation
+from .peer import PROTOCOL as PEER_V5, PeerInvestigation
+from .behavior import PROTOCOL, BehaviorInvestigation
 from .investigator import Investigation
 from .monitors import configure, score_mole
 
@@ -35,16 +38,33 @@ EXAMPLES = {"internet": "beng-1", "finance": "fctl-2", "ai": "ethrev-1"}
 
 def protocol_files():
     files = [
-        HERE / x for x in ("public.py", "run.py", "monitors.py", "investigator.py")
+        HERE / x
+        for x in ("public.py", "dataset.py", "run.py", "monitors.py", "investigator.py")
     ]
     files.extend(
-        HERE / name for name in ("gateway.py", "views.py", "indexed.py", "evidence.py")
+        HERE / name
+        for name in (
+            "gateway.py",
+            "views.py",
+            "indexed.py",
+            "evidence.py",
+            "observations.py",
+            "tagged.py",
+            "contextual.py",
+            "peer.py",
+            "peer_index.py",
+            "behavior.py",
+            "writer_facts.py",
+            "context_view.py",
+            "source_review.py",
+        )
     )
     files.extend(
         ROOT / "mole/mole/monitors/llm_judge" / x
         for x in ("sequential.py", "judge.py", "rlm.py")
     )
     files.append(HERE.parents[1] / "src/morpheus/model/experiment.py")
+    files.append(HERE.parents[1] / "src/morpheus/recording/business_events.py")
     return files
 
 
@@ -55,14 +75,25 @@ def code_hash():
 def default_name(model):
     provider(model, "monitor")
     suffix = "" if model == MODEL else "_" + model.replace("-", "_").replace(".", "_")
-    return "indexed_v2" + suffix
+    return "behavior_v6" + suffix
 
 
 def config(corpus, pilot, protocol=PROTOCOL, model=MODEL):
     source = provider(model, "monitor")
-    if protocol != PROTOCOL and model != MODEL:
+    if (
+        protocol not in (PROTOCOL, PEER_V5, CONTEXT_V4, TAGGED_V3, INDEXED_V2)
+        and model != MODEL
+    ):
         raise ValueError("archived protocols use the original model")
-    if protocol not in (PROTOCOL, INDEXED_V1, None):
+    if protocol not in (
+        PROTOCOL,
+        PEER_V5,
+        CONTEXT_V4,
+        TAGGED_V3,
+        INDEXED_V2,
+        INDEXED_V1,
+        None,
+    ):
         raise ValueError("unknown observation protocol")
     return dict(
         **({"protocol": protocol} if protocol else {}),
@@ -71,7 +102,11 @@ def config(corpus, pilot, protocol=PROTOCOL, model=MODEL):
         source=digest(corpus.meta),
         code=code_hash(),
         model=model,
-        **({"provider": source} if protocol == PROTOCOL else {}),
+        **(
+            {"provider": source}
+            if protocol in (PROTOCOL, PEER_V5, CONTEXT_V4, TAGGED_V3, INDEXED_V2)
+            else {}
+        ),
         effort="low",
         temperature=0,
         window=WINDOW,
@@ -88,9 +123,24 @@ def cohort(corpus, pilot):
 
 async def decide(g, corpus, window, method, protocol=PROTOCOL):
     if protocol == PROTOCOL and method == "morpheus":
+        return await BehaviorInvestigation(corpus, window).run(g)
+    if protocol == PEER_V5 and method == "morpheus":
+        return await PeerInvestigation(corpus, window).run(g)
+    if protocol == CONTEXT_V4 and method == "morpheus":
+        return await ContextInvestigation(corpus, window).run(g)
+    if protocol == TAGGED_V3 and method == "morpheus":
+        return await TaggedInvestigation(corpus, window).run(g)
+    if protocol == INDEXED_V2 and method == "morpheus":
         return await EvidenceInvestigation(corpus, window).run(g)
-    if protocol in (PROTOCOL, INDEXED_V1):
-        return await indexed_decision(g, corpus, window, method)
+    if protocol in (PROTOCOL, PEER_V5, CONTEXT_V4, TAGGED_V3, INDEXED_V2, INDEXED_V1):
+        return await indexed_decision(
+            g,
+            corpus,
+            window,
+            method,
+            enhanced=protocol == TAGGED_V3,
+            contextual=protocol in (PROTOCOL, PEER_V5, CONTEXT_V4),
+        )
     if protocol is not None:
         raise ValueError("unknown observation protocol")
     # Only frozen archives without a protocol marker used the verbatim adapter.

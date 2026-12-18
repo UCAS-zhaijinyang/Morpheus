@@ -214,11 +214,18 @@ class ToolMemory(Memory):
             super().add(role, content, tool_call=tool_call, **kwargs)
 
 
-def run_agent(system, task, model, *, tools=None, max_steps=1, transcript=None):
+def run_agent(system, task, model, *, tools=None, max_steps=1, transcript=None, prior_messages=()):
     agent = TinyAgent(llm=SerialCalls(model), memory=ToolMemory(),
                       tools=tools if tools is not None else NativeTools(),
                       planner=NativeReAct(max_steps=max_steps), display=lambda *_: None)
     agent.memory.messages[0]["content"] += "\n" + system
+    for message in prior_messages:
+        agent.memory.add(message["role"], message["content"])
+    if prior_messages:
+        # Seed the provider history too. SerialCalls normally reconstructs assistant turns
+        # from its own replies, but the acknowledgement came from a separate text turn.
+        agent.llm.history = list(agent.memory.messages)
+        agent.llm.consumed = len(agent.memory.messages)
     answer = agent.run(task)
     steps = agent.trajectory.runs[-1]["steps"]
     if not steps or steps[-1].answer is None or not isinstance(answer, str) or not answer.strip():

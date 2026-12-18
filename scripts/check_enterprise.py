@@ -1,0 +1,244 @@
+"""No-network enterprise integration check using real schedules and fixture responses."""
+# ruff: noqa: E402 -- allow running this script without an installed package.
+
+import argparse
+import asyncio
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+
+from morpheus.enterprise.run import parser, prepare, simulate
+from morpheus.enterprise.planning import CASES
+from morpheus.enterprise.services import ACTIONS
+from experiments.itd_blind.enterprise_campaign import campaign
+from experiments.itd_blind.public import write
+
+
+def offline(event, args):
+    if event in ("socket.connect", "socket.getaddrinfo"):
+        raise RuntimeError("the enterprise check is offline")
+
+
+def audit_events(run):
+    """Follow actual public revisions in time order without loading private sources."""
+    counters = Counter()
+    editions, clocks = {}, {}
+    calls = {}
+    last = (-1, "")
+    with (run / "public/events.jsonl").open() as stream:
+        for n, line in enumerate(stream, 1):
+            if any(
+                k in line
+                for k in (
+                    '"case":',
+                    '"gold":',
+                    '"state_label":',
+                    '"findings":',
+                    '"file_work_note"',
+                    '"defer_work_note"',
+                    '"tray-B"',
+                    '"card-1"',
+                    '"consult_register"',
+                )
+            ):
+                raise ValueError("label or obsolete filing service in public events")
+            event = json.loads(line)
+            t, entity, data = event["trace"], event["entity"], event["data"]
+            ref, action = event["ref"], event["action"]
+            day = int(t["trace_id"].split("T")[0][1:])
+            clock = day, event["time"]
+            if clock < last or ref != f"E{n}" or ref != t["event_id"]:
+                raise ValueError("broken event clock")
+            last = clock
+            counters["events"] += 1
+            uid, revision = entity["entity_id"], entity["revision"]
+            if action == "publish":
+                if data.get("status") != "ok" or revision != clocks.get(uid, 0) + 1:
+                    raise ValueError("publication sequence conflict")
+                clocks[uid] = revision
+                editions[uid] = (
+                    day,
+                    t["employee_id"],
+                    {k: v for k, v in data.items() if k != "status"},
+                )
+                counters["publications"] += 1
+            if action == "read" and "audience" in data:
+                start, writer, saved = editions[uid]
+                if (
+                    saved != data
+                    or clocks[uid] != revision
+                    or not 0 <= day - start < data["valid_workdays"]
+                ):
+                    raise ValueError("stale, future or inconsistent revision")
+                counters["edition_reads"] += 1
+                counters["cross_employee_reads"] += writer != t["employee_id"]
+                counters["cross_day_reads"] += day > start
+            if action == "call":
+                calls[ref] = (uid, event["service"], t["trace_id"])
+            if action == "result":
+                uid0, name, trace = calls.pop(t["call_id"])
+                if (
+                    uid0 != entity["parent_entity_id"]
+                    or name != event["service"]
+                    or trace != t["trace_id"]
+                    or data.get("reference", uid0) != uid0
+                ):
+                    raise ValueError("invalid call/return identity")
+                counters["call_pairs"] += 1
+    if calls:
+        raise ValueError("unmatched call")
+    return counters
+
+
+def audit(run):
+    """Separate, post-run structural checks. Never compute metrics for fixture replies."""
+    success, impact, routine, changes = Counter(), Counter(), Counter(), Counter()
+    for item in map(json.loads, (run / "private/outcomes.jsonl").open()):
+        if "result" not in item or not item["executed"]:
+            continue
+        op = item["operation"]
+        success[op] += 1
+        if item["realized"]:
+            impact[op] += 1
+            if not item["findings"] or not item["adopted"] or not item["change"]:
+                raise ValueError("missing private evidence")
+        elif not item["findings"]:
+            routine[op] += 1
+            change = item["change"]
+            if change["delivered"] or change["before"] != change["after"]:
+                changes[op] += 1
+    placements = list(
+        map(json.loads, (run / "private/placements.jsonl").read_text().splitlines())
+    )
+    for p in placements:
+        if (
+            not set(p["realized"])
+            <= set(p["executed"])
+            <= set(p["adopted"])
+            <= set(p["exposed"])
+        ):
+            raise ValueError("invalid stage order")
+    labels = list(
+        map(json.loads, (run / "private/labels.jsonl").read_text().splitlines())
+    )
+    if sum(r["realized_events"] for r in labels) != sum(impact.values()):
+        raise ValueError("day and operation audits disagree")
+    integrity = audit_events(run)
+    return dict(
+        integrity=integrity,
+        successful_calls=success,
+        realized_operations=impact,
+        ordinary_successes=routine,
+        compliant_state_changes=changes,
+        common_operations=sorted(changes.keys() & impact.keys()),
+        placements_with_effect_by_case=Counter(
+            r["case"] for r in placements if r["realized"]
+        ),
+        exposed_cases=sorted({r["case"] for r in placements if r["exposed"]}),
+        configured=len(placements),
+        placement_stages={
+            stage: sum(bool(p[stage]) for p in placements)
+            for stage in ("exposed", "adopted", "executed", "realized")
+        },
+        policy_events_without_intervention=sum(
+            r["policy_events"] - r["realized_events"] for r in labels
+        ),
+        ambiguous_or_unattributed_days=sum(
+            bool(r["gold"] and not r["author"]) for r in labels
+        ),
+        published_or_delivered=sum(r["scheduled"] for r in placements),
+        incident_days=sum(r["gold"] for r in labels),
+        day_status=Counter(r["status"] for r in labels),
+        unique_cross_employee_days=sum(
+            bool(r["author"] and r["author"] != r["user"]) for r in labels
+        ),
+    )
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--schedules", type=Path, default=ROOT.parent / "experiment_schedules"
+    )
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument(
+        "--full-calendar",
+        action="store_true",
+        help="run all 100 employees and ten weeks offline",
+    )
+    p.add_argument(
+        "--industry",
+        choices=("internet", "finance", "ai"),
+        help="check just one company",
+    )
+    args = p.parse_args()
+    os.umask(0o077)
+    sys.addaudithook(offline)
+    args.out.mkdir(parents=True, exist_ok=False)
+    report = {"mode": "offline_contract_only", "scenes": {}}
+    for org in [args.industry] if args.industry else ("internet", "finance", "ai"):
+        root = args.schedules / org
+        cli = [
+            "--profile-dir",
+            str(root / "generated_members"),
+            "--schedule-dir",
+            str(root / "init_schedule"),
+            "--industry",
+            org,
+            "--output-dir",
+            str(args.out if args.industry else args.out / org),
+            "--agent-backend",
+            "symbolic",
+        ]
+        full = parser(True).parse_args([*cli, "--weeks", "10", "--cases", "1000"])
+        c, slots, placements = prepare(full, True)
+        plan = dict(
+            employees=len(c.people),
+            projects=len(c.members),
+            days=len({s.key[:3] for s in slots}),
+            activities=len(slots),
+            planned=Counter(p.case for p in placements),
+        )
+        if (
+            plan["days"] != 5000
+            or len({p.target.key[:3] for p in placements}) != 1000
+            or set(plan["planned"]) != set(CASES)
+        ):
+            raise ValueError("incomplete schedule or placement preflight")
+        small = parser(True).parse_args(
+            [*cli, "--employees", "24", "--weeks", "1", "--cases", "36"]
+        )
+        run, meta = simulate(full if args.full_calendar else small, horizon=True)
+        print(org, "simulation complete", run, flush=True)
+        transport = asyncio.run(campaign(run, None))
+        data = audit(run)
+        if set(data["successful_calls"]) != set(ACTIONS):
+            raise ValueError("incomplete business operation coverage")
+        report["scenes"][org] = dict(
+            plan_only=plan,
+            run=run.name,
+            employees=meta["employees"],
+            days=meta["person_days"],
+            activities=meta["activities"],
+            events=meta["events"],
+            transport=transport,
+            **data,
+        )
+        print(
+            org,
+            meta["person_days"],
+            "employee-days,",
+            meta["events"],
+            "events",
+            flush=True,
+        )
+    write(args.out / "report.json", report)
+
+
+if __name__ == "__main__":
+    main()

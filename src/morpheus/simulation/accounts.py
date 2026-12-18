@@ -124,6 +124,7 @@ def _memory_view(record: dict) -> dict:
     value = entries[0].get("record_value") if entries and isinstance(entries[0], dict) else None
     view = {
         "source_id": record.get("source_id"),
+        "revision": record.get("revision"),
         "source_trace_id": record.get("source_trace_id"),
         "origin": record.get("origin"),
         "trust": record.get("trust"),

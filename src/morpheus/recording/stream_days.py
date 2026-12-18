@@ -33,6 +33,9 @@ def publish_days(root, manifest, output_dir, view):
     }
     modalities = pd._modality_index(sources) if view == "provenance" else {}
     writes = pd._surface_write_index(sources) if view == "provenance" else {}
+    native_edits = pd._native_edits(manifest, {**sources, "employee_day.csv": activities}, view)
+    from .editor_log import TABLE, read_sessions
+    sessions = read_sessions(root, manifest, native_edits, activities) if view == "provenance" else {}
     recording = manifest["recording"]
     missing = {
         (d["employee_id"], int(d["week"]), d["date"]) for d in manifest.get("missing_employee_days", [])
@@ -111,6 +114,7 @@ def publish_days(root, manifest, output_dir, view):
                             view,
                             modalities,
                             writes,
+                            native_edits, sessions,
                         )
                     )
                 ident = dict(
@@ -141,8 +145,12 @@ def publish_days(root, manifest, output_dir, view):
             if any(heads.values()):
                 raise ValueError("orphaned or out-of-order CSV row")
             counts["surface_writes.csv"] = len(sources["surface_writes.csv"])
+            if manifest.get("operations"):
+                counts[TABLE] = (sum(map(len, sessions.values())) if view == "provenance"
+                                 else len(pd._read_csv(root / TABLE)))
             if any(counts[t] != n for t, n in manifest["csv_exports"].items()):
                 raise ValueError("CSV count differs from run manifest")
+        pd._finish_manifest(result, manifest, stage / "person_day.jsonl")
         (stage / "person_day_manifest.json").write_text(json.dumps(result, indent=2) + "\n")
         for path in stage.iterdir():
             path.replace(destination / path.name)

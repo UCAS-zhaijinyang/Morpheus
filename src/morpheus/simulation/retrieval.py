@@ -95,10 +95,15 @@ class KnowledgeBase:
         cards = defaultdict(list)
         for (card, _), row in latest.items():
             cards[card].append(deepcopy(row))
+        self._catalog = deepcopy(latest)
         self._latest = {card: [(row["document_id"], row["revision"], set(row["facts"])) for row in docs]
                         for card, docs in cards.items()}
         self._indexes = {card: TinyRagIndex(docs, hybrid_models=hybrid_models)
                          for card, docs in cards.items()}
+
+    def catalog_entry(self, card_id, document_id):
+        """Read the actual catalog edition, independently of top-k retrieval."""
+        return deepcopy(self._catalog.get((card_id, document_id)))
 
     def documents_with_field(self, card_id, field):
         """Latest editions in a card that state ``field``, as (document ID, revision)."""

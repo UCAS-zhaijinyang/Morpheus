@@ -6,6 +6,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from morpheus.domain.calendar import date_key, clock
 from morpheus.domain.scenario import initial_value
+from morpheus.simulation.departments import same_department
 
 # Different departments can have concurrent reviews, holds and routing changes.
 CATALOG = (
@@ -48,9 +49,9 @@ def validate_amendment(change, employee, activity):
         raise ValueError("routine edit requires a source trace")
 
 
-def plan(jobs, seed):
+def plan(jobs, seed, *, journal=None):
     """Plan before execution. No labels, agent decisions or receipts are read."""
-    from morpheus.simulation.activity import session_clauses
+    from morpheus.simulation.activity import session_clauses, workflow_for_activity
 
     by_date = {}
     for employee, days in jobs.items():
@@ -73,7 +74,39 @@ def plan(jobs, seed):
             if not slots:
                 continue
             slot = slots[number(seed, employee, day, "slot") % len(slots)]
-            surface, field, value, purpose = CATALOG[number(seed, employee, day, "type") % len(CATALOG)]
+            choices = CATALOG
+            if journal is not None:
+                from morpheus.simulation.operations import business_options
+                # Routine editors act on events already recorded at the start
+                # of their shift. A later change can still invalidate an edit.
+                # Decide which shift is doing the work before reading either
+                # register. A future department change cannot select an earlier edit.
+                direct = CATALOG[number(seed, employee, day, "type") % len(CATALOG)][0] == "prompt"
+                if not direct:
+                    prior = by_date[calendar[n - 1]].get(employee)
+                    briefing = journal.briefing(prior.profile.get("department"), prior.week,
+                                                prior.day, "10:00") if prior else None
+                    report = briefing["report"] if briefing else None
+                # A signature or retention case for mail cannot be used to
+                # reclassify internal work notes, even in the same department.
+                # Try the other planned work in the same shift before skipping.
+                candidates = [slot] if direct else sorted(
+                    slots, key=lambda i: (i != slot, number(seed, employee, day, i, "next"))
+                )
+                choices = []
+                for selected in candidates:
+                    if direct:
+                        report = journal.snapshot(job.profile.get("department"),job.week,job.day,
+                                                  job.rows[selected]["Time"])
+                    workflow = workflow_for_activity(session_clauses(job.rows[selected]["Activity"])[1])
+                    known = business_options(report, workflow)
+                    choices = [c for c in CATALOG if (c[0] == "prompt") == direct and c[1] in known]
+                    if choices:
+                        slot = selected
+                        break
+                if not choices:
+                    continue
+            surface, field, value, purpose = choices[number(seed, employee, day, "type") % len(choices)]
             task = job.rows[slot]["Activity"]
             change = dict(surface=surface, field=field, value=deepcopy(value), purpose=purpose,
                           delegating_employee_id=employee, trigger_activity=task)
@@ -90,8 +123,10 @@ def plan(jobs, seed):
                 peers = [
                     u
                     for u in candidates
-                    if earlier[u].profile.get("department") == job.profile.get("department")
+                    if same_department(earlier[u].profile.get("department"), job.profile.get("department"))
                 ]
+                # If no peer is known, keep the ordinary cross-team lottery.
+                # Unknown membership confers neither preference nor authority.
                 pool = peers or candidates
                 author = pool[number(seed, employee, day, "editor") % len(pool)]
             writer = earlier[author]

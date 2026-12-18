@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one scenario's real behavior simulation, applying its threat placement list."""
+"""Run one scenario's real behavior simulation, using native enterprise placements."""
 
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ def main() -> int:
     from morpheus.model.experiment import EVALUATORS, PRIMARY, resolve
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scenario")
+    parser.add_argument("scenario", choices=("internet", "finance", "ai"))
+    parser.add_argument("--resume-run", type=Path, help="Reuse completed activities from a previous run")
     parser.add_argument("--model", choices=EVALUATORS)
     args = parser.parse_args()
     name = args.scenario
@@ -48,14 +49,16 @@ def main() -> int:
     command = [
         str(PYTHON), "-u", str(ROOT / "src" / "execute_horizon.py"),
         "--weeks", "10",
-        "--workers", os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
+        "--industry", name,
         "--recording", "full",
         "--agent-model", model,
-        "--placement-file", str(scenario / "threat_placements.jsonl"),
+        "--cases", "1000",
         "--profile-dir", str(scenario / "generated_members"),
         "--schedule-dir", str(scenario / "init_schedule"),
         "--output-dir", str(scenario / "execution_logs"),
     ]
+    if args.resume_run:
+        command.extend(["--resume-run", str(args.resume_run.resolve())])
     return subprocess.call(command, cwd=ROOT, env=env)
 
 

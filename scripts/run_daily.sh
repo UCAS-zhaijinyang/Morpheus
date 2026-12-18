@@ -16,12 +16,4 @@ done
 if [[ -n "${MORPHEUS_DATE:-}" ]]; then
     exec "${daily[@]}" --date "$MORPHEUS_DATE" "$@"
 fi
-run_log=$(mktemp)
-trap 'rm -f "$run_log"' EXIT
-prior_run=""
-for day in Friday Saturday Sunday; do
-    day_args=(--date "$day" "$@")
-    if [[ -n "$prior_run" ]]; then day_args+=(--previous-run "$prior_run"); fi
-    "${daily[@]}" "${day_args[@]}" | tee "$run_log"
-    prior_run=$(tail -n 1 "$run_log" | "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin)["output"])')
-done
+exec "${daily[@]}" --date Monday "$@"

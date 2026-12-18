@@ -49,7 +49,11 @@ def test_default_protocol_has_its_own_cache_and_keeps_archives():
 
     c, w = fixture()
     c.org = "test"
-    assert config(c, True)["protocol"] == PROTOCOL == "indexed-v2"
+    assert config(c, True)["protocol"] == "behavior-v6"
+    assert config(c, True, "peer-v5")["protocol"] == "peer-v5"
+    assert config(c, True, "context-v4")["protocol"] == "context-v4"
+    assert config(c, True, "tagged-v3")["protocol"] == "tagged-v3"
+    assert config(c, True, PROTOCOL)["protocol"] == PROTOCOL == "indexed-v2"
     assert config(c, True, INDEXED_V1)["protocol"] == "indexed-v1"
     assert "protocol" not in config(c, True, None)
     assert PHASE != "indexed.morpheus"

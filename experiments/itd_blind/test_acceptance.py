@@ -109,7 +109,7 @@ def test_release_binds_sources_pilots_and_internal_endpoint(monkeypatch, tmp_pat
     monkeypatch.setattr(ac, "code_hash", lambda: "fixture")
     monkeypatch.setattr(ac, "check_audit", lambda report, corpora: None)
     monkeypatch.setattr(ac, "spec", lambda corpora: dict(code="fixture", threshold=0.5))
-    write(tmp_path / "indexed_v2_check.json", {})
+    write(tmp_path / "behavior_v6_check.json", {})
     src = tmp_path / "pilot" / "test" / "evidence.json"
     src.parent.mkdir(parents=True)
     write(src, {"observations": 1})

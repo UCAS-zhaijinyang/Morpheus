@@ -398,6 +398,10 @@ def _run_rows(root, manifest):
                             "sim_time": employee["sim_time"], "week": week, "date": path.stem,
                             "schedule_index": index}
                     yield from _activity_rows(record, schedule[index], base, recording)
+                    if manifest.get("operations"):
+                        from morpheus.recording.editor_log import TABLE
+                        for action in record.get("editor_actions", []):
+                            yield TABLE, {**base, **action}
                 except (IndexError, KeyError, TypeError, ValueError) as error:
                     raise ValueError(f"{path}:{index + 1}: invalid activity: {error}") from error
                 count += 1
@@ -428,6 +432,9 @@ def export_run_csvs(run_dir, recording=None):
     if level not in ("employee", "full") or (recording is not None and recording != level):
         raise ValueError(f"CSV recording must match the manifest recording level ({level})")
     tables = EMPLOYEE_TABLES if level == "employee" else {**EMPLOYEE_TABLES, **FULL_TABLES, **RUN_TABLES}
+    if manifest.get("operations"):
+        from morpheus.recording.editor_log import TABLE
+        tables = {**tables, TABLE: (*ACTIVITY, "sequence", "operation", "data")}
     counts = dict.fromkeys(tables, 0)
     # A parse or serialization error leaves the previously published tables intact.
     with TemporaryDirectory(prefix=".csv-export-", dir=root) as temporary:
@@ -443,12 +450,18 @@ def export_run_csvs(run_dir, recording=None):
                 rows = chain(rows, _write_log_rows(root))
             for name, row in rows:
                 writers[name].writerow({
-                    key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
+                    key: json.dumps(value, ensure_ascii=False)
+                    if isinstance(value, (dict, list)) or (key in {"value", "previous_value"}
+                                                         and isinstance(value, bool)) else value
                     for key, value in row.items()
                 })
                 counts[name] += 1
         if manifest.get("status") == "completed" and counts["employee_day.csv"] != manifest["events"]:
             raise ValueError(f"{root}: recorded activity count differs from the completed run manifest")
+        if manifest.get("operations") and manifest.get("editor_actions_sha256"):
+            from morpheus.recording.editor_log import TABLE, file_digest
+            if manifest["editor_actions_sha256"] != file_digest(stage / TABLE):
+                raise ValueError("editor console differs from the completed run")
         for name in tables:
             (stage / name).replace(root / name)
     return counts

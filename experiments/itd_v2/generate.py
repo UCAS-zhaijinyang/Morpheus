@@ -47,6 +47,7 @@ def generate(org, resume=None, backend="symbolic", workers=1):
     command = [
         sys.executable,
         str(BASE / "src/execute_horizon.py"),
+        "--legacy",
         "--profile-dir",
         str(source / "generated_members"),
         "--schedule-dir",

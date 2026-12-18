@@ -4,14 +4,12 @@ import argparse
 import csv
 import json
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
+from .dataset import Corpus, OUT, BUNDLE
 from .public import (
-    BUNDLE,
     HERE,
     METHODS,
     ORGS,
-    OUT,
-    Corpus,
     digest,
     file_hash,
     write,
@@ -83,6 +81,21 @@ def source_metrics(rows):
         authorless=len(unknown),
         authorless_abstained=sum(not r["ranked"] for r in unknown),
     )
+    if any("source_basis" in row for row in rows):
+        # A behavior-based ranking is a hypothesis. Keep it distinguishable
+        # from explicit requests and uniquely matched journal entries.
+        top = Counter()
+        hit = Counter()
+        for row in rows:
+            if not row["pred"] or not row["ranked"]:
+                continue
+            kind = row.get("source_basis", {}).get(row["ranked"][0], "unclassified")
+            top[kind] += 1
+            if row["author"] == row["ranked"][0]:
+                hit[kind] += 1
+        out["first_nomination_by_evidence"] = {
+            kind: dict(proposed=top[kind], correct=hit[kind]) for kind in sorted(top)
+        }
     return out
 
 
@@ -129,6 +142,41 @@ def summarize(rows, method, pilot):
     if method == "morpheus":
         out["attribution"] = source_metrics(rows)
     return out
+
+
+def scored_observation(method, decision, reference):
+    """Attach the binary target to all methods and the source only to Morpheus."""
+    row = dict(
+        method=method,
+        gold=reference["gold"],
+        score=decision["score"],
+        pred=int(decision["score"] >= 0.5),
+    )
+    if method == "morpheus":
+        row.update(
+            status=reference["status"],
+            author=reference["author"],
+            ranked=[c["employee"] for c in decision["candidates"]],
+        )
+        if "behavior" in decision.get("review", {}):
+            basis = {}
+            for check in decision["source_checks"]:
+                reason, p = check["disposition"], check["proposal"]
+                if reason not in {"supported", "behavior_supported"}:
+                    continue
+                if p not in decision["candidates"] or p["employee"] in basis:
+                    raise ValueError("inconsistent source decision")
+                basis[p["employee"]] = (
+                    "behavioral_hypothesis"
+                    if reason == "behavior_supported"
+                    else "direct_request"
+                    if p["edit"] is None
+                    else "unique_matching_editor"
+                )
+            if list(basis) != row["ranked"]:
+                raise ValueError("missing or reordered nomination evidence")
+            row["source_basis"] = basis
+    return row
 
 
 def evaluate(root, pilot, model=None):
@@ -188,11 +236,7 @@ def evaluate(root, pilot, model=None):
                         user=u,
                         day=d,
                         fold=folds[u],
-                        method=m,
-                        **truth(by_id[key]),
-                        score=r["score"],
-                        pred=int(r["score"] >= 0.5),
-                        ranked=[c["employee"] for c in r.get("candidates", [])],
+                        **scored_observation(m, r, truth(by_id[key])),
                     )
                 )
             scores[name] = dict(fixed=summarize(rows, name, pilot))

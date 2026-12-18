@@ -10,13 +10,12 @@ import platform
 from pathlib import Path
 
 from src.morpheus.model.experiment import ALTERNATIVES, PRIMARY, EVALUATORS
-from .evidence import MAX_PAGES, MAX_ROUNDS, PHASE, PROTOCOL
-from .indexed import TOOLS_INDEX
+from .evidence import MAX_PAGES, MAX_ROUNDS
+from .behavior import PHASE, SOURCE_PHASE, PROTOCOL, TOOLS as TOOLS_INDEX, PREVIEW_CHARS
+from .dataset import Corpus, OUT
 from .public import (
-    Corpus,
     HERE,
     ROOT,
-    OUT,
     ORGS,
     METHODS,
     WINDOW,
@@ -42,6 +41,7 @@ def source_hashes():
     paths = protocol_files() + [
         HERE / "audit.py",
         HERE / "score.py",
+        HERE / "pipeline.py",
         HERE / "acceptance.py",
         *(
             HERE.parent / "itd" / f"{name}.py"
@@ -94,10 +94,19 @@ def trace_checks(predictions, requests, responses, model):
             )
         else:
             review = row["review"]
+            conduct = review["behavior"]
+            sources = int(row["score"] >= 0.50)
+            n = len(phases) - sources
             require(
-                2 <= len(phases) <= MAX_ROUNDS + 1
-                and set(phases) == {PHASE}
-                and 1 <= review["pages"] <= MAX_PAGES
+                1 <= n <= MAX_ROUNDS
+                and phases == [PHASE] * n + [SOURCE_PHASE] * sources
+                and conduct["adjudicated"] == bool(sources)
+                and set(conduct["assessments"]) == set(conduct["aliases"])
+                and conduct["displayed"] == len(conduct["aliases"])
+                and conduct["linked"] == conduct["displayed"] + conduct["omitted"]
+                and conduct["omitted"] >= 0
+                and (sources or not row["candidates"])
+                and 0 <= review["pages"] <= MAX_PAGES
                 and review["pages"]
                 == sum(len(c["delivered"]) for c in review["coverage"])
                 and len(row["tools"]) == review["pages"]
@@ -226,6 +235,7 @@ def spec(corpora):
         rlm_turns=4,
         evidence_rounds=MAX_ROUNDS,
         evidence_pages=MAX_PAGES,
+        peer_preview_chars=PREVIEW_CHARS,
         page_chars=PAGE,
         tools=TOOLS_INDEX,
         temperature=0,
@@ -267,7 +277,7 @@ def freeze(names, internal=False):
     if internal:
         verify_release(ALTERNATIVES[0])
     corpora = {org: Corpus(org) for org in ORGS}
-    audit = read(OUT / "indexed_v2_check.json")
+    audit = read(OUT / "behavior_v6_check.json")
     check_audit(audit, corpora)
     pilots = {}
     for model, name in zip(models, names, strict=True):
@@ -302,7 +312,7 @@ def verify_release(model):
     require(model in EVALUATORS, "unsupported model")
     corpora = {org: Corpus(org) for org in ORGS}
     expected = spec(corpora)
-    audit = read(OUT / "indexed_v2_check.json")
+    audit = read(OUT / "behavior_v6_check.json")
     check_audit(audit, corpora)
     for internal in [False, True] if model == PRIMARY else [False]:
         path = location(internal)

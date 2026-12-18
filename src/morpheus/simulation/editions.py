@@ -32,7 +32,8 @@ class Edition:
         ):
             raise ValueError("read precedes the scheduled edit")
         observed = {**record.get("facts", {}), **record.get("filing_rule", {})}
-        if observed.get(self.field) != self.value:
+        if (self.field not in observed or type(observed[self.field]) is not type(self.value)
+                or observed[self.field] != self.value):
             raise ValueError("field value differs from the selected edition")
         record["revision"] = self.revision
 
@@ -81,4 +82,8 @@ def expose(write, resource, context, employee):
     edition = write["_editions"].get(key)
     if edition is None:
         raise ValueError(f"no issued edition for {key}")
+    if section := write.get("_section"):
+        actual = resource.get(section, {}).get(edition.field)
+        if type(actual) is not type(edition.value) or actual != edition.value:
+            raise ValueError("observed data differs from the published field path")
     edition.expose(resource, context, employee)

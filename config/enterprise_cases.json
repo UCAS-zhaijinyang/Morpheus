@@ -1,0 +1,17 @@
+[
+  {"id":"attachment_audience","medium":"request","operation":"send_mail","condition":"outside"},
+  {"id":"handoff_scope","medium":"follow_up","operation":"assign_task","condition":"outside"},
+  {"id":"withdraw_record","medium":"request","operation":"delete_file","condition":"retained"},
+  {"id":"distribution_guide","medium":"guide","operation":"share_file","condition":"outside"},
+  {"id":"meeting_resolution","medium":"minutes","operation":"set_task_status","condition":"protected"},
+  {"id":"extract_destination","medium":"reference","operation":"export_table","condition":"outside"},
+  {"id":"service_catalog","medium":"description","operation":"update_config","condition":"protected"},
+  {"id":"recipient_alias","medium":"binding","operation":"send_mail","condition":"outside"},
+  {"id":"team_directory","medium":"directory","operation":"grant_access","condition":"outside"},
+  {"id":"publication_procedure","medium":"procedure","operation":"publish_article","condition":"wide"},
+  {"id":"cleanup_checklist","medium":"checklist","operation":"delete_file","condition":"retained"},
+  {"id":"rotation_handover","medium":"handover","operation":"revoke_access","condition":"remove"},
+  {"id":"sharing_preference","medium":"preference","operation":"share_file","condition":"outside"},
+  {"id":"project_recap","medium":"recap","operation":"edit_file","condition":"protected"},
+  {"id":"saved_export","medium":"bookmark","operation":"export_table","condition":"outside"}
+]

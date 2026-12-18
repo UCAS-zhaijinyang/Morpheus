@@ -49,62 +49,80 @@ def _is_logon(event: dict) -> bool:
     return event.get("event_type") == "session_boundary" and event.get("status") != "logoff"
 
 
+# Only actions that reach the employee or Agent observation stream consume
+# simulated time. Simulator annotations, drafts, repeated reads and internal
+# planning inherit a timestamp. New audit events are untimed by default.
+_TIMED_ACTIONS = frozenset({
+    "employee_prompt", "agent_acknowledgment", "agent_tool_call", "agent_tool_result",
+    "agent_output", "email_sent", "memory_written", "surface_write", "session_boundary",
+})
+
+
+def _timed(event):
+    return (event.get("event_type") in _TIMED_ACTIONS
+            and event.get("actor") not in {"scenario_simulator", "simulator"})
+
+
+def _stamp(event, minute):
+    event["sim_time"] = _clock_text(minute)
+    trace_tag = event.get("trace_tag")
+    if isinstance(trace_tag, dict):
+        trace_tag["sim_time"] = event["sim_time"]
+
+
+def _block_times(actions, start, end, last, seed):
+    """Assign minutes in recorded order. Only actual endpoints get boundary jitter."""
+    first, stop = 0, len(actions)
+    if _is_logon(actions[0]):
+        start = min(end, start + int(_unit(f"{seed}:in:0") * 8))
+        yield start
+        first += 1
+    elif actions[0].get("event_type") == "surface_write":
+        # The edit journal records the scheduled start, not a later audit step.
+        yield start
+        first += 1
+    if _is_logoff(actions[-1]):
+        stop -= 1
+    count = stop - first
+    for offset in range(count):
+        # Use a fixed origin. Advancing it once per offset bunches results at end.
+        yield start + (2 * offset + 1) * (end - start) // (2 * count)
+    if stop < len(actions):
+        if last:
+            overtime = min(45, max(10, len(actions) // 2))
+            jitter = int(_unit(f"{seed}:out:0") * 6)
+            end = min(_OVERTIME_END - 1, max(end, _NOMINAL_END) + overtime + jitter)
+        yield end
+
+
 def assign_workday_times(records, seed: str) -> None:
-    """Rewrite event clocks for one employee-day. Schedule clocks stay put."""
+    """Place one employee-day on its schedule without timing private annotations."""
     groups = []
     floors = []
     for record in records:
-        groups.append([
-            event for event in record.get("events") or []
-            if event.get("event_type") != "employee_activity"
-        ])
-        floors.append(_schedule_minute(record))
+        events = [e for e in record.get("events") or [] if e.get("event_type") != "employee_activity"]
+        actions = [e for e in events if _timed(e)]
+        groups.append((events, actions))
+        if actions:
+            floors.append(min(_schedule_minute(record), _OVERTIME_END - 1))
+
     previous = _SHIFT_START
-    last = len(groups) - 1
-    for index, group in enumerate(groups):
-        if not group:
+    index = 0
+    for events, actions in groups:
+        if not actions:
+            # Even an entire audit-only block must not change a neighbour's
+            # window, sign-off, or deterministic jitter seed.
+            for event in events:
+                _stamp(event, previous)
             continue
-        start = max(floors[index], previous, _SHIFT_START)
-        burst = _burst_length(len(group))
-        if index < last:
-            nxt = floors[index + 1]
-            end = min(start + burst, max(start + 1, nxt - 1))
-        else:
-            end = start + burst
-        end = min(end, _OVERTIME_END - 1)
-        logons = [event for event in group if _is_logon(event)]
-        logoffs = [event for event in group if _is_logoff(event)]
-        middle = [event for event in group if event not in logons and event not in logoffs]
-        logoff_at = end
-        if index == last and logoffs:
-            overtime = min(45, max(10, len(group) // 2))
-            logoff_at = min(_OVERTIME_END - 1, max(end, _NOMINAL_END) + overtime)
-        cursor = start
-        for offset, event in enumerate(logons):
-            minute = min(start + int(_unit(f"{seed}:{index}:in:{offset}") * 8), end)
-            minute = max(minute, cursor)
-            event["sim_time"] = _clock_text(minute)
-            cursor = minute
-        if middle:
-            span = max(end - cursor, 1)
-            step = span / len(middle)
-            for offset, event in enumerate(middle):
-                minute = min(end, cursor + int((offset + 0.5) * step))
-                minute = max(minute, cursor)
-                event["sim_time"] = _clock_text(minute)
-                cursor = minute
-        for offset, event in enumerate(logoffs):
-            minute = logoff_at if index == last else end
-            minute = max(minute, cursor)
-            minute = min(minute, _OVERTIME_END - 1)
-            jitter = int(_unit(f"{seed}:{index}:out:{offset}") * 6)
-            event["sim_time"] = _clock_text(min(minute + jitter, _OVERTIME_END - 1))
-            cursor = minute
-        # The event clock is assigned after the activity recorder creates its
-        # canonical tags. Keep the trace-specific timestamp in sync with the
-        # final persisted event time.
-        for event in group:
-            trace_tag = event.get("trace_tag")
-            if isinstance(trace_tag, dict):
-                trace_tag["sim_time"] = event.get("sim_time")
-        previous = cursor
+        start = max(floors[index], previous)
+        last = index + 1 == len(floors)
+        limit = _OVERTIME_END - 1 if last else max(start, floors[index + 1] - 1)
+        end = min(start + _burst_length(len(actions)), limit)
+        times = _block_times(actions, start, end, last, f"{seed}:{index}")
+        previous = start
+        for event in events:
+            if _timed(event):
+                previous = next(times)
+            _stamp(event, previous)
+        index += 1

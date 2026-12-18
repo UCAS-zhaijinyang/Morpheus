@@ -126,6 +126,9 @@ def task_context(today, focus):
 class EvidenceInvestigation(IndexedInvestigation):
     """One investigation owns its cache, exposure ledger and bounded page budget."""
 
+    phase = PHASE
+    history_tools = HISTORY
+
     def __init__(self, corpus, window):
         window_check(window)
         super().__init__(corpus, window)
@@ -173,8 +176,8 @@ class EvidenceInvestigation(IndexedInvestigation):
         if key not in self.cache:
             # The old public reader validates the window and performs no disclosure here.
             raw = self._raw(q)
-            if tool in HISTORY:
-                columns, groups = edit_pages(raw, tool == "get_entity_history")
+            if tool in self.history_tools:
+                columns, groups = edit_pages(raw, tool != "get_entity_editors")
                 lookup = Lookup(q, columns=columns, groups=groups)
             else:
                 lookup = Lookup(q, content=compact(raw))
@@ -377,7 +380,7 @@ class EvidenceInvestigation(IndexedInvestigation):
         audit = []
         for _ in range(MAX_ROUNDS + 1):
             system, data = self.messages()
-            reply = await client.request(PHASE, system, data, self.accept, audit)
+            reply = await client.request(self.phase, system, data, self.accept, audit)
             if not self.accept(reply):
                 raise ValueError("invalid investigation response")
             result = explicit_verdict(reply, attribution=True)

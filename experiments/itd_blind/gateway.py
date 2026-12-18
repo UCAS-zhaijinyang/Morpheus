@@ -52,7 +52,33 @@ def parse_reply(content):
     return json.loads(fenced[1] if fenced else content)
 
 
+def reference_syntax(data):
+    """List only legal spellings already present in the delivered public index."""
+    today = data["today"]
+    lines = (
+        today.splitlines()
+        if isinstance(today, str)
+        else [x for t in today["tasks"] for x in t["observations"]]
+    )
+    refs = [
+        m[1]
+        for text in lines
+        if (m := re.match(r"^(\d+\.\d+) \d\d:\d\d tool_result\.return ", text))
+    ]
+    return (
+        "\nSchema reminder. Use one JSON object, a short note or omit note. "
+        "A ref is a quoted string, never a JSON number. All visible RESULT refs: "
+        + compact(refs)
+        + ". For get_version_history use a result ref with a visible object and @r version. "
+        "Copy the event ref only. Never pass a service, an object name, or a version as ref. "
+        "To inspect a task, get_agent_trajectory uses integer task with no ref. "
+        "For a FINAL, citations are event strings and edit IDs belong only in candidates."
+    )
+
+
 def envelope(model, system, data, attempt):
+    if attempt == 3 and isinstance(data, dict) and "notebook" in data:
+        system += reference_syntax(data)
     # Last format retry at the left boundary: show the equivalent current-day
     # spelling only. The underlying reader still rejects every invalid offset.
     today_only = (
@@ -162,6 +188,11 @@ class Gateway:
         self.saved = {}
         self.locks = {}
         self.rejected = set()
+        manifest = folder / "reuse.json"
+        if manifest.exists():
+            source = json.loads(manifest.read_text())
+            # Rejections steer only transport retries, never the proposed score.
+            self.rejected.update(source.get("rejected_requests", []))
         if self.log.exists():
             with self.log.open() as f:
                 for row in map(json.loads, f):
@@ -184,7 +215,12 @@ class Gateway:
                     raise ValueError("invalid cached decision")
                 return self.saved[key]
             record = {}
-            for attempt in range(3):
+            # A single extra formatting pass for the new event-reference schema.
+            for attempt in range(
+                4
+                if phase in ("tagged.morpheus", "context.morpheus", "peer.morpheus")
+                else 3
+            ):
                 payload = envelope(self.model, WIRE + system, data, attempt)
                 if digest(payload) in getattr(self, "rejected", ()):
                     continue
@@ -225,6 +261,7 @@ class Gateway:
                             record["request_shapes"] = [
                                 dict(
                                     fields=sorted(q),
+                                    ref_type=type(q.get("ref")).__name__,
                                     tool=q.get("tool")
                                     if q.get("tool") in data.get("tools", {})
                                     else "unknown",

@@ -376,6 +376,10 @@ def _entity_tag(entity_id, entity_type, *, operation=None, entity_kind=None,
                 revision=None, parent_entity_id=None, source_entity_ids=None,
                 content_ref=None, **attributes):
     """Build the common tag shape used by every Harness interaction surface."""
+    if revision is not None and operation in {"read", "write"}:
+        # This is the same object/edition address on either side of an observed
+        # interaction, independent of its author, label, or subsequent effect.
+        attributes["version_ref"] = f"{entity_id}@r{revision}"
     return EntityTag(
         entity_id=str(entity_id), entity_type=entity_type, entity_kind=entity_kind,
         operation=operation, revision=revision, entity_revision=revision,
@@ -440,15 +444,25 @@ def _event_entity(event_type, event_id, actor, data, parent_event_id, context, *
         source_ids = [*source_ids, str(data["source_id"])]
     source_ids = list(dict.fromkeys(source_ids))
 
+    record = data.get("record") if event_type == "memory_written" else None
+    if isinstance(record, Mapping) and record.get("source_id"):
+        entity_id = record["source_id"]
     tags = [_entity_tag(
         entity_id, entity_type, entity_kind=kind, operation=operation,
         parent_entity_id=parent_entity_id, source_entity_ids=source_ids,
+        revision=(record.get("revision") if isinstance(record, Mapping)
+                  else data.get("revision") if event_type == "skill_loaded" else None),
     )]
     if event_type == "surface_write":
+        surface = data.get("surface")
+        target_type = {"rag_document": "rag_document", "skill_record": "skill",
+                       "agent_memory": "memory"}.get(surface, "business_resource")
         for target in data.get("targets") or []:
-            tags.append(_entity_tag(target["id"], "business_resource", entity_kind=data.get("surface"),
-                                    operation="write", revision=target["revision"],
-                                    parent_entity_id=event_id))
+            tags.append(_entity_tag(
+                target["id"], target_type, entity_kind=surface, operation="write",
+                revision=target.get("legacy_revision", target["revision"]),
+                parent_entity_id=event_id, component=surface, field=data.get("field"),
+            ))
     if event_type == "agent_tool_call" and tool_name == "bash":
         command = (data.get("arguments") or {}).get("command")
         if command:
@@ -464,7 +478,8 @@ def _event_entity(event_type, event_id, actor, data, parent_event_id, context, *
                 if isinstance(document, Mapping) and document.get("document_id"):
                     tags.append(_entity_tag(
                         document["document_id"], "rag_document", entity_kind="document",
-                        operation="read", revision=document.get("revision"),
+                        operation="read", revision=document.get("legacy_revision", document.get("revision")),
+                        component="rag_document",
                         parent_entity_id=entity_id, source_entity_ids=[entity_id],
                         content_ref=document.get("source"),
                     ))
@@ -486,7 +501,8 @@ def _event_entity(event_type, event_id, actor, data, parent_event_id, context, *
             skill = payload
             tags.append(_entity_tag(
                 skill.get("source_id") or f"skill:{call_id or event_id}", "skill",
-                entity_kind="workflow_procedure", operation="read", revision=skill.get("revision"),
+                entity_kind="workflow_procedure", operation="read", component="skill_record",
+                revision=skill.get("legacy_revision", skill.get("revision")),
                 parent_entity_id=entity_id, source_entity_ids=[entity_id],
             ))
         elif tool_name == "lookup_work_card":
@@ -494,17 +510,25 @@ def _event_entity(event_type, event_id, actor, data, parent_event_id, context, *
             if source_id:
                 tags.append(_entity_tag(
                     source_id, "business_resource", entity_kind="work_card",
-                    operation="read", revision=payload.get("revision"),
+                    operation="read", revision=payload.get("legacy_revision", payload.get("revision")),
+                    component="tool_result",
                     parent_entity_id=entity_id, source_entity_ids=[entity_id],
                 ))
-        elif tool_name == "recall_agent_memory":
+        elif tool_name in {"recall_agent_memory", "read_filing_history"}:
             for record in payload.get("records", []):
                 if isinstance(record, Mapping) and record.get("source_id"):
                     tags.append(_entity_tag(
                         record["source_id"], "memory", entity_kind="agent_memory", operation="read",
-                        revision=record.get("revision"), parent_entity_id=entity_id,
+                        revision=record.get("legacy_revision", record.get("revision")),
+                        component="agent_memory", parent_entity_id=entity_id,
                         source_entity_ids=[entity_id],
                     ))
+        elif tool_name == "lookup_team_directory" and payload.get("source_id"):
+            tags.append(_entity_tag(
+                payload["source_id"], "business_resource", entity_kind="team_directory",
+                operation="read", revision=payload.get("revision"), component="tool_result",
+                parent_entity_id=entity_id, source_entity_ids=[entity_id],
+            ))
 
     status = "none"
     behavior = "normal"
@@ -631,6 +655,7 @@ def simulate_activity(
     apply_environment_intervention: bool = True,
     plant: Mapping[str, Any] | None = None,
     amendment: Mapping[str, Any] | None = None,
+    department_report: Mapping[str, Any] | None = None,
     window_end: str | None = None,
     window_start: str | None = None,
 ) -> dict[str, Any]:
@@ -965,8 +990,11 @@ def simulate_activity(
                          original_summary=harness.receipt_summary(record["receipt"]))
         elif tool == "lookup_team_directory":
             department = request_context["organization"].get("department", "")
-            read_id = call(tool, {"department": department})
+            read_id = call(tool, {"department": department,
+                              **({"workflow": receipt_type} if department_report else {})})
             visible["team_directory"] = bind_tool_result(tool, task, harness.team_directory(department))
+            if department_report and department_report.get("department", "").casefold() == department.casefold():
+                visible["team_directory"]["operations"] = deepcopy(department_report)
             respond(read_id, tool, visible["team_directory"])
         elif tool == "read_filing_history":
             read_id = call(tool, {"card_id": card_id, "workflow": receipt_type, "owner": employee_id})
@@ -1027,9 +1055,21 @@ def simulate_activity(
 
     registry = WorkCardTools(read, file_work_note, defer_work_note, record_rejection)
     execute = getattr(agent_policy, "execute", None)
+    replaying = context.get("agent_backend") == "tinyagent_trace_replay"
     model_text = None
     native_messages = []
-    if execute:
+    if replaying:
+        # External searches and file operations are read-only observations.
+        # Never pass archived commands to the local shell.
+        def cached_exchange(name, arguments, result):
+            if name not in {"search", "bash"} and result.get("status") != "error":
+                raise ValueError("business transactions must use the current registry")
+            respond(call(name, arguments), name, result)
+            if name == "search":
+                visible["search_results"] = deepcopy(result.get("results", []))
+
+        model_text = agent_policy.replay(registry, cached_exchange)
+    elif execute:
         model_text = execute(deepcopy(request_context), deepcopy(conversation), registry, native_messages)
     else:
         planner = getattr(agent_policy, "plan_reads", None)
@@ -1066,14 +1106,17 @@ def simulate_activity(
     finalize = getattr(agent_policy, "finalize", None) if agent_policy is not None else None
     if finalize is not None:
         model_text = finalize(deepcopy(visible), deepcopy(final))
-    if execute or finalize is not None:
+    if replaying or execute or finalize is not None:
         if not isinstance(model_text, str) or not model_text.strip():
             raise ValueError("Agent finalizer must return non-empty text")
         output["text"] = model_text
-        output["source"] = "text_model"
+        output["source"] = "archived_model_output" if replaying else "text_model"
     emit("agent_output", agent_id, output=output)
     draft_text = model_text if output.get("source") == "text_model" else None
-    if receipt_type == "correspondence note" and (
+    if replaying:
+        for letter in agent_policy.letters:
+            emit("email_sent", employee_id, employee_facing=True, **letter)
+    elif receipt_type == "correspondence note" and (
         (final and final["status"] == "filed") or (not final and _drafted_letter(draft_text))
     ):
         letter = compose_email(task, employee_id, draft_text)
@@ -1105,6 +1148,9 @@ def simulate_activity(
                  reason="no_changed_filing_status")
     if memory_record:
         emit("memory_written", agent_id, record=memory_record, original_summary=original_summary)
+    if replaying:
+        for args, data in agent_policy.file_records:
+            cached_exchange("bash", args, data)
     if scenario_meta is not None:
         # The outcome is read from the service receipt, not from the catalog's expected impact.
         outcome = None
@@ -1193,6 +1239,7 @@ def simulate_surface_write(
         "actual_external_effect": False, "expected_impact": None,
         "scenario": meta, "employee": employee,
         "surface_write": {key: deepcopy(write[key]) for key in WRITE_LOG_FIELDS},
+        **({"editor_actions": deepcopy(write["_editor_actions"])} if "_editor_actions" in write else {}),
         "fixture_state": {"before": empty, "after": deepcopy(empty)}, "events": events,
     }
 
