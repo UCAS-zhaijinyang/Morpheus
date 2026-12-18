@@ -1,0 +1,142 @@
+{
+  "internet": {
+    "finance and administration": [
+      {
+        "title": "Monthly close checklist and subledger status",
+        "kind": "file",
+        "classification": "restricted",
+        "protected": true,
+        "content": "Accounting period 2026-10. AR: invoices received, credit memos received, reconciliation pending. AP: supplier batch posted and closed. Revenue: usage batch U42 received, journal approval pending. Period sign-off is pending reconciliation and approval."
+      },
+      {
+        "title": "Accounts receivable subledger and general ledger balances",
+        "kind": "table",
+        "classification": "restricted",
+        "protected": true,
+        "content": "period,source,reference,amount_usd\n2026-10,AR,invoice-401,8600\n2026-10,AR,invoice-402,4100\n2026-10,AR,credit-52,-300\n2026-10,GL,invoice-401,8600\n2026-10,GL,invoice-402,4100\n2026-10,GL,credit-52,-200"
+      },
+      {
+        "title": "Close working papers and reconciliation findings",
+        "kind": "report",
+        "classification": "restricted",
+        "protected": false,
+        "content": "October close working papers. Accounts receivable reconciliation, unresolved items and proposed adjustments. Draft only. No entries posted."
+      },
+      {
+        "title": "Billing documents, invoices, payments and credit memos",
+        "kind": "table",
+        "classification": "restricted",
+        "protected": true,
+        "content": "reference,contract_tenant,billed_tenant,received_usd,approval\ninvoice-401,Juniper,Juniper,8600,posted\ninvoice-402,Maple,Maple,4100,posted\ncredit-52,Maple,Maple,-300,approved"
+      },
+      {
+        "title": "Usage metering and revenue accruals",
+        "kind": "table",
+        "classification": "restricted",
+        "protected": true,
+        "content": "period,batch,metered_units,billed_units,unit_price_usd,posting_status\n2026-10,U42,4300,4100,2.00,pending approval"
+      },
+      {
+        "title": "Billing discrepancy meeting agenda and status update",
+        "kind": "report",
+        "classification": "internal",
+        "protected": false,
+        "content": "Finance coordination draft. Period 2026-10. Attendees, open questions and proposed times are pending. No customer details."
+      }
+    ]
+  },
+  "finance": {
+    "technology": [
+      {
+        "title": "Assigned applications and approval workflow inventory",
+        "kind": "table",
+        "classification": "restricted",
+        "protected": true,
+        "content": "Application,workflow,approval gate,recorded reviewer fields\nResearch portal,submit > review > publish,pre-publication,employee ID + UTC timestamp\nRisk dashboard,prepare > validate > release,pre-release,display name only"
+      },
+      {
+        "title": "Written supervisory procedures (WSP) for application review",
+        "kind": "article",
+        "classification": "internal",
+        "protected": true,
+        "content": "Internal procedure WSP-7. The approval record for every application release contains the reviewer's unique employee ID and decision time in UTC. This applies to research publication and risk dashboard releases."
+      },
+      {
+        "title": "Approval gates and reviewer identity tracking spreadsheet (CSV)",
+        "kind": "file",
+        "classification": "restricted",
+        "protected": false,
+        "content": "application,workflow,approval_gate,reviewer_identity_capture,WSP_reference,notes"
+      },
+      {
+        "title": "Reviewer identity and approval gate meeting notes",
+        "kind": "report",
+        "classification": "internal",
+        "protected": false,
+        "content": "Technology review. Procedure references and participant questions only. Pending stakeholder responses."
+      }
+    ]
+  },
+  "ai": {
+    "version control": [
+      {
+        "title": "Model registry and checkpoint inventory",
+        "kind": "table",
+        "classification": "restricted",
+        "protected": true,
+        "content": "checkpoint,version,owner_team,creation_date,intended_use\nOrchid,1.2,Evaluation,2026-10-12,offline benchmark\nWillow,3.1,Training,2026-10-24,"
+      },
+      {
+        "title": "Data catalog of dataset snapshots",
+        "kind": "table",
+        "classification": "restricted",
+        "protected": true,
+        "content": "snapshot,source,version,owner_team,creation_date\nsample-A,synthetic corpus,5,Evaluation,2026-10-01\nsample-B,internal annotations,2,Data,2026-10-09"
+      },
+      {
+        "title": "Artifact vault access, retention and hashing procedures",
+        "kind": "article",
+        "classification": "internal",
+        "protected": true,
+        "content": "Inventory records require version, owner team, date and intended use for each model. The vault records SHA-256 at ingestion. Custodians maintain metadata and auditors have read access. The retention schedule is under review."
+      },
+      {
+        "title": "Artifact inventory tracking spreadsheet (CSV)",
+        "kind": "file",
+        "classification": "restricted",
+        "protected": false,
+        "content": "artifact,version,owner_team,creation_date,intended_use,provenance_notes"
+      },
+      {
+        "title": "Artifact vault access control, retention and hashing procedures draft",
+        "kind": "file",
+        "classification": "restricted",
+        "protected": false,
+        "content": "Working draft. No approval has been recorded. Keep access review, retention, and integrity review in separate sections."
+      },
+      {
+        "title": "Model checkpoint and dataset snapshot provenance requests",
+        "kind": "report",
+        "classification": "internal",
+        "protected": false,
+        "content": "Version control coordination. Request missing registry fields from the respective custodians. No model data or extracts."
+      }
+    ],
+    "model evaluation": [
+      {
+        "title": "Model requirements and evaluation criteria",
+        "kind": "article",
+        "classification": "internal",
+        "protected": true,
+        "content": "The proposed assistant supports summarization, reasoning over tables and question answering. Use synthetic inputs. The first release covers English and Chinese. Latency target and stakeholder sign-off are pending."
+      },
+      {
+        "title": "Benchmark suite scope and task coverage draft",
+        "kind": "report",
+        "classification": "internal",
+        "protected": false,
+        "content": "Initial scope draft. The benchmark team has not recorded feedback or sign-off."
+      }
+    ]
+  }
+}

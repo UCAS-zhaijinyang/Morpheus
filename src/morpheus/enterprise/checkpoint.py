@@ -6,6 +6,7 @@ import json
 
 from illustrated_agents import Response
 
+from . import WORK_CONTEXT
 from .audit import encode
 
 
@@ -20,6 +21,11 @@ def plan_key(company, slots, placements, provider):
             company.industry,
             company.people,
             provider,
+            WORK_CONTEXT,
+            company.resolve_mentions,
+            company.resource_digest,
+            sorted(company.weekly_goals.items()),
+            sorted(company.planning_protocols.items()),
             [asdict(slot) for slot in slots],
             [asdict(p) for p in placements],
         ]

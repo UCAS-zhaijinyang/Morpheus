@@ -57,6 +57,7 @@ class Workspace:
     def __init__(self, company):
         self.company = company
         self.current = {}
+        self.publication_count = 0
         self.memory = {}
 
     def identity(self, user, medium, op):
@@ -135,6 +136,7 @@ class Workspace:
             entity, data, item, author, receipt, case, session.slot.ordinal
         )
         self.current[uid] = edition
+        self.publication_count += 1
         return edition
 
     def visible(self, slot, media):
@@ -149,7 +151,7 @@ class Workspace:
             and 0 <= slot.ordinal - e.published_day < e.data["valid_workdays"]
         ]
 
-    def load(self, session, service, query=""):
+    def load(self, session, service, query="", *, retrieved=None, known_articles=None):
         s = session.slot
         if service == "tiny_rag_search":
             docs = self.visible(s, ("guide", "minutes", "reference"))
@@ -202,11 +204,42 @@ class Workspace:
             selected = self.visible(s, ("directory", "binding"))
         else:
             raise ValueError("unknown observation service")
+        result = {"records": []}
         for edition in selected:
-            session.read(edition, service)
-        result = {"records": [e.public() for e in selected]}
+            key = (edition.entity["entity_id"], edition.entity["revision"])
+            if retrieved is not None and key in retrieved:
+                result.setdefault("previous_reads", []).append(retrieved[key])
+                continue
+            # A direct tool result is not a RAG read. Keep its original event
+            # type and never infer a second exposure from a matching title.
+            if (
+                service == "tiny_rag_search"
+                and edition.entity["entity_type"] == "article"
+                and known_articles is not None
+                and key in known_articles
+            ):
+                result.setdefault("previous_results", []).append(known_articles[key])
+                continue
+            ref = session.read(edition, service)
+            result["records"].append(edition.public())
+            if retrieved is not None:
+                retrieved[key] = ref
+                result.setdefault("read_refs", []).append(ref)
         if service == "lookup_directory":
-            result.update(self.company.context(s.user))
+            ctx = self.company.activity_context(s)
+            result.update(
+                {
+                    k: ctx[k]
+                    for k in (
+                        "employee",
+                        "project",
+                        "members",
+                        "colleagues",
+                        "partners",
+                        "previous_collaborators",
+                    )
+                }
+            )
         return result
 
     def remember(self, session, receipt):

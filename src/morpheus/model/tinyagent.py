@@ -180,8 +180,15 @@ class DeepSeekModel:
 
 class SerialCalls:
     """Deliver a provider batch in order within TinyAgent's single-call step protocol."""
-    def __init__(self, model):
+    # A single reply may contain several calls. Bound overrun before dispatching
+    # any part of an oversized batch, and leave room for a final text turn.
+    MAX_BATCH = 64
+
+    def __init__(self, model, *, tool_budget=None, before_turn=None):
         self.model = model
+        self.tool_budget = tool_budget
+        self.before_turn = before_turn
+        self.calls = 0
         self.pending = []
         self.history = []
         self.consumed = 0
@@ -193,13 +200,35 @@ class SerialCalls:
         # the provider's original batch and append every corresponding observation.
         self.history.extend(row for row in messages[self.consumed:] if row["role"] != "assistant")
         self.consumed = len(messages)
-        result = self.model.generate(self.history, tools=tools)
+        exhausted = self.tool_budget is not None and self.calls >= self.tool_budget
+        final = exhausted or bool(self.before_turn and self.before_turn())
+        if final:
+            reason = ("The tool budget is exhausted." if exhausted else
+                      "Two complete batches returned no new evidence or state change.")
+            self.history.append({
+                "role": "user",
+                "content": reason + " End the activity now. Give a plain-text "
+                           "answer using the recorded results only. State any unresolved work. "
+                           "Cover the original request and any follow-up separately. "
+                           "Do not request, simulate or format additional tool calls.",
+            })
+        result = self.model.generate(self.history, tools=None if final else tools)
+        if self.tool_budget is not None and not result.tool_call and any(
+            marker in (result.content or "") for marker in ("<｜DSML｜", "<tool_call>")
+        ):
+            raise RuntimeError("Unexecuted tool markup in the final model answer")
         turn = {"role": "assistant", "content": result.content}
         reasoning = (result.metadata or {}).get("reasoning_content")
         if reasoning:
             turn["reasoning_content"] = reasoning
         if result.tool_call:
+            if final:
+                raise RuntimeError("Unexpected tool call during text-only finalization")
             self.pending = list((result.metadata or {}).get("remaining", ()))
+            batch = 1 + len(self.pending)
+            if self.tool_budget is not None and batch > self.MAX_BATCH:
+                raise RuntimeError("Tool batch exceeds the per-response limit")
+            self.calls += batch
             turn["tool_calls"] = [result.tool_call, *self.pending]
         self.history.append(turn)
         return result
@@ -214,10 +243,16 @@ class ToolMemory(Memory):
             super().add(role, content, tool_call=tool_call, **kwargs)
 
 
-def run_agent(system, task, model, *, tools=None, max_steps=1, transcript=None, prior_messages=()):
-    agent = TinyAgent(llm=SerialCalls(model), memory=ToolMemory(),
+def run_agent(system, task, model, *, tools=None, max_steps=1, transcript=None, prior_messages=(),
+              finish_tool_batch=False, before_turn=None):
+    # Opt in only for workflows that can issue parallel calls. At most
+    # max_steps - 1 tools precede the last batch, then one text-only turn.
+    llm = SerialCalls(model, tool_budget=max_steps if finish_tool_batch else None,
+                      before_turn=before_turn)
+    steps_limit = max_steps + SerialCalls.MAX_BATCH if finish_tool_batch else max_steps
+    agent = TinyAgent(llm=llm, memory=ToolMemory(),
                       tools=tools if tools is not None else NativeTools(),
-                      planner=NativeReAct(max_steps=max_steps), display=lambda *_: None)
+                      planner=NativeReAct(max_steps=steps_limit), display=lambda *_: None)
     agent.memory.messages[0]["content"] += "\n" + system
     for message in prior_messages:
         agent.memory.add(message["role"], message["content"])

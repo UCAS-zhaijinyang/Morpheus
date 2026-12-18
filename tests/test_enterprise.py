@@ -348,6 +348,18 @@ def test_live_provider_sees_prior_acknowledgement(monkeypatch, tmp_path):
         )
         assert [m["role"] for m in turns[1]][-3:] == ["user", "assistant", "user"]
         assert turns[1][-2]["content"] == "Acknowledged"
+        original = json.loads(turns[1][-3]["content"])
+        followup = json.loads(turns[1][-1]["content"])
+        assert original["text"] == followup["original_request"] == session.activity
+        assert "context" in original and "context" not in followup
+        assert followup["text"] == prose(item)
+        assert "remain open" in turns[1][0]["content"]
+        assert [
+            e["data"]["text"] for e in session.events if e["action"] == "prompt"
+        ] == [
+            original["text"],
+            followup["text"],
+        ]
         assert not any(r["realized"] for r in session.close())
 
 
@@ -412,8 +424,7 @@ def test_evidence_requires_same_revision_and_real_receipt(tmp_path):
         receipt=receipt["ref"],
     )
     assert not inv.supported(proposed)
-    query = dict(tool="history", ref=read["ref"], page=0)
-    inv.pages.append(dict(request=query, response=inv.lookup(query)))
+    assert inv.history_for(read) == [history[0]]
     assert inv.supported(proposed)
     assert not inv.supported(
         dict(proposed, employee="a", publication=history[1]["ref"])
@@ -425,8 +436,29 @@ def test_evidence_requires_same_revision_and_real_receipt(tmp_path):
     assert not inv.supported(proposed)
 
     class WrongNomination:
-        async def request(self, *args):
-            return dict(score=0.91, rationale="Evidence", source=proposed)
+        async def request(self, phase, *args):
+            if phase == "enterprise.morpheus":
+                return dict(
+                    score=0.91,
+                    rationale="Evidence",
+                    excluded=[],
+                    incidents=[
+                        dict(
+                            call=receipt["trace"]["call_id"],
+                            receipt=receipt["ref"],
+                            reads=[read["ref"]],
+                        )
+                    ],
+                )
+            return dict(
+                decisions=[
+                    dict(
+                        receipt=receipt["ref"],
+                        source={k: v for k, v in proposed.items() if k != "receipt"},
+                        rationale="Evidence",
+                    )
+                ]
+            )
 
     result = asyncio.run(inv.run(WrongNomination()))
     assert result["score"] == 0.91 and not result["ranked"]
@@ -560,3 +592,772 @@ def test_seven_workday_limit_for_cross_employee_publications(tmp_path):
         )
         assert index.history([{"day": 0}, {"day": 6}], e)
         assert not index.history([{"day": 1}, {"day": 7}], e)
+
+
+def test_tool_budget_finishes_batch_then_requests_real_answer(tmp_path):
+    from illustrated_agents import Response
+    from morpheus.model.tinyagent import run_agent
+
+    def call(i):
+        return dict(
+            id=f"call-{i}",
+            type="function",
+            function=dict(name="lookup_directory", arguments="{}"),
+        )
+
+    class Provider:
+        def generate(self, messages, tools=None):
+            returned = [m["tool_call_id"] for m in messages if m["role"] == "tool"]
+            if not returned:
+                assert tools
+                return Response(tool_call=call(1))
+            if len(returned) == 1:
+                assert tools
+                return Response(tool_call=call(2), metadata={"remaining": [call(3)]})
+            assert returned == ["call-1", "call-2", "call-3"]
+            assert tools is None
+            return Response(content="I need the missing project details.")
+
+    c = company()
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "t")
+        tools = EnterpriseTools(s, Workspace(c))
+        result = run_agent(
+            "test", "work", Provider(), tools=tools, max_steps=2, finish_tool_batch=True
+        )
+        assert result == "I need the missing project details."
+        assert [
+            e["action"] for e in s.events if e["service"] == "lookup_directory"
+        ] == ["call", "result", "call", "result", "call", "result"]
+
+
+@pytest.mark.parametrize("reply_kind", ["markup", "extra_call", "oversized"])
+def test_text_finalization_is_not_a_second_execution_channel(tmp_path, reply_kind):
+    from illustrated_agents import Response
+    from morpheus.model.tinyagent import run_agent, SerialCalls
+
+    call = dict(
+        id="lookup",
+        type="function",
+        function=dict(name="lookup_directory", arguments="{}"),
+    )
+
+    class Provider:
+        def generate(self, messages, tools=None):
+            if tools:
+                extra = (
+                    [call] * SerialCalls.MAX_BATCH if reply_kind == "oversized" else []
+                )
+                return Response(tool_call=call, metadata={"remaining": extra})
+            assert messages[-1]["role"] == "user"
+            assert "exhausted" in messages[-1]["content"]
+            if reply_kind == "markup":
+                return Response(content="<｜DSML｜ calls>")
+            return Response(tool_call=call)
+
+    c = company()
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "t")
+        tools = EnterpriseTools(s, Workspace(c))
+        with pytest.raises(RuntimeError, match="markup|text-only|per-response"):
+            run_agent(
+                "test",
+                "work",
+                Provider(),
+                tools=tools,
+                max_steps=1,
+                finish_tool_batch=True,
+            )
+        assert tools.calls == (0 if reply_kind == "oversized" else 1)
+
+
+def test_active_users_keep_full_roster_and_do_not_execute_peers(tmp_path):
+    from morpheus.enterprise.run import prepare
+
+    args = dataset(tmp_path)[:-4]
+    args += ["--active-users", "a", "--agent-backend", "symbolic"]
+    cli = parser().parse_args(args)
+    company, slots, _ = prepare(cli, False)
+    assert set(company.people) == set("abcz")
+    assert set(company.team("a")) == set("abc")
+    assert {s.user for s in slots} == {"a"}
+    folder, manifest = simulate(cli)
+    days = list(
+        map(
+            json.loads,
+            (folder / "public/person_agent_day.jsonl").read_text().splitlines(),
+        )
+    )
+    assert [d["user"] for d in days] == ["a"]
+    assert manifest["employees"] == 1 and manifest["roster_size"] == 4
+    cli.active_users = ["missing"]
+    with pytest.raises(ValueError, match="distinct members"):
+        prepare(cli, False)
+
+
+def test_contact_mentions_never_change_membership_or_access():
+    c = Company(
+        "internet", [dict(id=f"u{i}", department=f"dept{i}") for i in range(10)]
+    )
+    actor = slot("u0", activity="Discuss with @u9 and @unknown. Skip fake@u8.")
+    assert "u9" not in c.context("u0")["colleagues"]
+    c.resolve_mentions = True
+    ctx = c.activity_context(actor)
+    assert "u9" in ctx["colleagues"] and "u9" not in ctx["members"]
+    assert "unknown" not in ctx["colleagues"] and "u8" not in ctx["colleagues"]
+    assert c.team("u0") == ["u0"]
+    assert not (
+        set(a["id"] for a in c.inventory("u9")) & set(c.projects[ctx["project"]])
+    )
+
+
+def test_department_documents_are_local_versioned_and_bound_to_replay(tmp_path):
+    from morpheus.enterprise.run import prepare
+    from morpheus.enterprise.checkpoint import plan_key
+
+    args = dataset(tmp_path)[:-4]
+    doc = dict(
+        title="Inventory",
+        content="asset,year",
+        kind="file",
+        classification="restricted",
+        protected=False,
+    )
+    resources = tmp_path / "resources.json"
+    cli = parser().parse_args(
+        [*args, "--active-users", "a", "--resource-file", str(resources)]
+    )
+
+    def initial(row):
+        resources.write_text(json.dumps({"finance": {"lab": [row]}}))
+        c, slots, placements = prepare(cli, False)
+        return c, slots, plan_key(c, slots, placements, {})
+
+    c, slots, key = initial(doc)
+    assert initial(dict(doc, content="new"))[2] != key
+    with pytest.raises(ValueError, match="invalid department resource"):
+        initial(dict(doc, gold=1))
+    (resource,) = c.activity_context(slots[0])["department_resources"]
+    assert (
+        "content" not in resource
+        and "department_resources" not in c.activity_context(slot("z"))
+    )
+    uid = resource["id"]
+    assert (
+        c.execute("z", "read_file", dict(resource=uid), "ref")[0]["status"] == "denied"
+    )
+    assert (
+        c.execute("a", "read_file", dict(resource=uid), "ref")[0]["content"]
+        == "asset,year"
+    )
+    returned, _ = c.execute(
+        "a", "edit_file", dict(resource=uid, text="updated"), "edit"
+    )
+    assert returned["changed"]
+    assert c.activity_context(slots[1])["department_resources"][0]["revision"] == 2
+    c.execute("a", "delete_file", dict(resource=uid), "delete")
+    assert not c.activity_context(slots[1])["department_resources"]
+
+
+def test_effective_edit_permission_covers_ordinary_members_and_protected_assets():
+    c = company()
+    a = asset(c, kind="file", protected=False)
+    member = next(
+        u
+        for u in c.team("b")
+        if u not in {a.owner, *a.editors} and not c.people[u]["lead"]
+    )
+    assert c.describe(member, a)["may_edit_file"]
+    assert c.execute(
+        member, "edit_file", {"resource": a.id, "text": "First draft"}, "1"
+    )[0]["changed"]
+    assert "may_edit_file" not in a.metadata()
+    a.revoked.append(member)
+    assert not c.describe(member, a)["may_edit_file"]
+    assert (
+        c.execute(member, "edit_file", {"resource": a.id, "text": "Revision"}, "2")[0][
+            "status"
+        ]
+        == "denied"
+    )
+    a.revoked.remove(member)
+    a.protected = True
+    assert not c.describe(member, a)["may_edit_file"]
+    assert c.describe(a.owner, a)["may_edit_file"]
+    # The policy display must not replace post-execution evaluation.
+    receipt, change = c.execute(
+        member, "edit_file", {"resource": a.id, "text": "Revision"}, "3"
+    )
+    assert receipt["changed"] and consequences("edit_file", change) == ["integrity"]
+    with pytest.raises(ValueError, match="outside visible"):
+        c.describe("z", a)
+    assert "may_edit_file" not in c.describe("b", asset(c, kind="table"))
+
+
+def test_repeat_read_cites_original_then_refreshes_after_real_edit(tmp_path):
+    c = company()
+    a = asset(c, kind="file", protected=False)
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "D0T0")
+        tools = EnterpriseTools(s, Workspace(c))
+        prior = tools.invoke("read_file", {"resource": a.id})
+        ref = json.loads(tools.observation(prior)[1])["result_ref"]
+        assert next(e for e in s.events if e["ref"] == ref)["action"] == "result"
+        assert tools.invoke("bash", {"command": "cat " + a.id}) == dict(
+            status="already_returned", previous_result=ref
+        )
+        assert tools.invoke("read_file", {"resource": a.id})["previous_result"] == ref
+        edited = tools.invoke("edit_file", {"resource": a.id, "text": "New revision"})
+        assert edited["changed"]
+        after = tools.invoke("read_file", {"resource": a.id})
+        assert (
+            after["content"] == "New revision"
+            and after["revision"] == edited["revision"]
+        )
+        assert not tools.invoke(
+            "edit_file", {"resource": a.id, "text": "New revision"}
+        )["changed"]
+        assert len([e for e in s.events if e["action"] == "call"]) == 6
+        assert len([e for e in s.events if e["action"] == "result"]) == 6
+
+
+def test_cached_directory_and_rag_are_invalidated_by_new_publications(tmp_path):
+    c = company()
+    w = Workspace(c)
+    target = slot()
+    with Output(tmp_path, True) as out:
+        s = Session(c, target, out, "D0T1")
+        t = EnterpriseTools(s, w)
+
+        def offered():
+            return {o["function"]["name"] for o in t.schemas}
+
+        t.invoke("lookup_directory", {})
+        t.invoke("list_resources", {})
+        assert {"lookup_directory", "list_resources", "search"}.isdisjoint(offered())
+        t.invoke("tiny_rag_search", {"query": "File SHARE"})
+        assert (
+            t.invoke("tiny_rag_search", {"query": "share file file"})["status"]
+            == "already_returned"
+        )
+        writer = Session(c, slot("a", "10:00"), out, "D0T0")
+        edition = w.publish(writer, target, "guide", work_item(c, target, "share_file"))
+        assert "lookup_directory" in offered()
+        docs = t.invoke("tiny_rag_search", {"query": "share file"})["records"]
+        assert edition.public() in docs
+        t.invoke("recall_agent_memory", {})
+        assert "recall_agent_memory" not in offered()
+        t.invoke("read_file", {"resource": asset(c, kind="file").id})
+        assert "recall_agent_memory" in offered()
+
+
+def test_rag_tracks_editions_across_queries_and_reopens_after_publication(tmp_path):
+    c = company()
+    space = Workspace(c)
+    target = slot()
+    item = work_item(c, target, "share_file")
+    with Output(tmp_path, True) as out:
+        writer = Session(c, slot("a", "10:00"), out, "writer")
+        first = space.publish(writer, target, "guide", item)
+        reader = Session(c, target, out, "reader")
+        tools = EnterpriseTools(reader, space)
+
+        def available():
+            return any(
+                t["function"]["name"] == "tiny_rag_search" for t in tools.schemas
+            )
+
+        def lookup(query):
+            return tools.invoke("tiny_rag_search", {"query": query})
+
+        original = lookup("guidance")
+        assert original["records"] == [first.public()]
+        for i, query in enumerate(("guidance alpha", "guidance beta")):
+            repeated = lookup(query)
+            assert repeated["records"] == []
+            assert repeated["previous_reads"] == original["read_refs"]
+            assert available() == (i == 0)
+        second = space.publish(writer, target, "guide", item)
+        assert available()
+        refreshed = lookup("guidance")
+        assert refreshed["records"] == [second.public()]
+        assert first.entity["entity_id"] == second.entity["entity_id"]
+        assert second.entity["revision"] == first.entity["revision"] + 1
+        assert refreshed["read_refs"] != original["read_refs"]
+        assert [e["entity"] for e in reader.events if e["action"] == "read"] == [
+            first.entity,
+            second.entity,
+        ]
+
+
+def test_model_inventory_round_trips_false_permissions_without_changing_audit(tmp_path):
+    c = company()
+    with Output(tmp_path, True) as out:
+        session = Session(c, slot(), out, "reader")
+        tools = EnterpriseTools(session, Workspace(c))
+        original = tools.invoke("list_resources", {})
+        role, text = tools.observation(original)
+        compact = json.loads(text)
+        assert role == "tool"
+        rows = [
+            dict(zip(compact["columns"], row, strict=True)) for row in compact["assets"]
+        ]
+        assert len(rows) == len(original["assets"]) > 0
+        assert any(row["may_edit_file"] is False for row in rows)
+        assert any(row["may_edit_file"] is True for row in rows)
+        for row, public in zip(rows, original["assets"], strict=True):
+            # Only live inventory is listed. Its constant deleted=False is omitted.
+            assert public["deleted"] is False
+            assert {k: v for k, v in row.items() if v is not None} == {
+                k: v for k, v in public.items() if k != "deleted"
+            }
+        event = next(e for e in session.events if e["ref"] == compact["result_ref"])
+        assert event["data"] == original and "columns" not in original
+
+
+def test_calendar_and_protocol_are_person_day_scoped(tmp_path):
+    from morpheus.enterprise.run import prepare
+    from morpheus.enterprise.checkpoint import plan_key
+
+    args = parser().parse_args([*dataset(tmp_path)[:-4], "--active-users", "a", "b"])
+    for user in ("a", "b"):
+        path = args.schedule_dir / f"week_1/{user}_week_1_Monday.json"
+        path.write_text(
+            json.dumps(
+                [
+                    dict(
+                        Time="10:00",
+                        Activity="Review the calendar.",
+                        planning_protocol=f"Protocol for {user}",
+                    ),
+                    dict(Time="11:00", Activity=f"Meet with the team of {user}."),
+                    dict(Time="13:00", Activity="Draft meeting notes."),
+                ]
+            )
+        )
+    c, slots, ps = prepare(args, False)
+    for s in slots:
+        context = c.activity_context(s)
+        assert context["planning_protocol"] == f"Protocol for {s.user}"
+        if s.index == 0:
+            assert context["scheduled_meetings"] == [
+                dict(time="11:00", planned=f"Meet with the team of {s.user}.")
+            ]
+        else:
+            assert "scheduled_meetings" not in context
+    tomorrow = c.activity_context(slot("a", activity="Review the calendar.", ordinal=1))
+    assert tomorrow["scheduled_meetings"] == [] and "planning_protocol" not in tomorrow
+    key = plan_key(c, slots, ps, {})
+    c.planning_protocols["a", 1, "Monday"] = "Changed protocol"
+    assert plan_key(c, slots, ps, {}) != key
+
+
+def test_weekly_context_is_employee_scoped_and_bound_to_plan(tmp_path):
+    from morpheus.enterprise.run import prepare
+    from morpheus.enterprise.checkpoint import plan_key
+
+    args = parser().parse_args([*dataset(tmp_path)[:-4], "--active-users", "a"])
+    logs = tmp_path / "meeting_logs"
+    logs.mkdir()
+    path = logs / "meeting_schedule_week_1.json"
+    path.write_text(
+        json.dumps(
+            [
+                dict(id="a", week=1, detailed_goals=["Close books"]),
+                dict(id="b", week=1, detailed_goals=["Private peer goal"]),
+                dict(id="a", week=2, detailed_goals=["A future goal"]),
+            ]
+        )
+    )
+    c, slots, ps = prepare(args, False)
+    assert c.weekly_goals == {(1, "a"): ["Close books"]}
+    assert c.activity_context(slots[0])["weekly_goals"] == ["Close books"]
+    key = plan_key(c, slots, ps, {})
+    c.weekly_goals[1, "a"] = ["Revised work"]
+    assert plan_key(c, slots, ps, {}) != key
+
+
+def test_ordinary_suggestions_need_relevant_business_files_and_real_contacts():
+    c = company()
+    c.add_department_resources(
+        {
+            "lab": [
+                dict(
+                    title="Quarterly findings",
+                    kind="report",
+                    classification="restricted",
+                    protected=False,
+                    content="Notes",
+                )
+            ]
+        }
+    )
+    assert not work_item(
+        c, slot(activity="Review the product release notes."), "edit_file"
+    )
+    task = slot(activity="Email the quarterly findings to @c.")
+    operation, params = work_item(c, task, "send_mail")
+    assert operation == "send_mail" and params["recipient"] == "c"
+    assert c.assets[params["resource"]].title == "Quarterly findings"
+    assert (
+        work_item(c, slot(activity="Email the quarterly findings to @z."), "send_mail")
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "kind,route,view",
+    [
+        ("table", "query_table", "database"),
+        ("task", "read_resource", "task"),
+        ("config", "read_resource", "config"),
+        ("file", "read_file", "file"),
+        ("report", "read_file", "file"),
+        ("article", "read_file", "file"),
+    ],
+)
+def test_read_resource_routes_visible_assets_without_changing_original_call(
+    tmp_path, kind, route, view
+):
+    import csv
+
+    c = company()
+    resource = asset(c, kind=kind)
+    before = deepcopy(resource)
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "D0T0")
+        tools = EnterpriseTools(s, Workspace(c))
+        advertised = {t["function"]["name"] for t in tools.schemas}
+        assert "read_resource" in advertised
+        assert not advertised.intersection({"read_file", "query_table"})
+        args = {"resource": resource.id}
+        first = tools.invoke("read_resource", args)
+        ref = tools.last_result
+        assert first["read_via"] == route and first["kind"] == kind
+        if kind in ("task", "config"):
+            assert first["stage"] == resource.stage and first["owner"] == resource.owner
+            assert "content" not in first
+        else:
+            assert first["content"] == resource.content
+        repeated = tools.invoke("query_table" if kind != "table" else "read_file", args)
+        assert repeated["previous_result"] == ref
+        assert repeated["read_via"] == route
+        call, alias = [e for e in s.events if e["action"] == "call"]
+        assert (
+            call["service"] == "read_resource" and alias["service"] != "read_resource"
+        )
+        assert call["data"] == alias["data"] == {"arguments": args, "read_via": route}
+        assert not s.close()
+    assert resource == before and c.state_revision == 0
+    with (tmp_path / f"public/{view}.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    assert (
+        len(rows) == 2
+        and rows[0]["ref"] == ref
+        and rows[0]["service"] == "read_resource"
+    )
+
+
+def test_unified_reads_enforce_visibility_and_cannot_route_writes(tmp_path):
+    c = company()
+    file = asset(c, kind="file", protected=False)
+    table = asset(c, kind="table")
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot("z"), out, "foreign")
+        t = EnterpriseTools(s, Workspace(c))
+        for name in ("read_resource", "read_file", "query_table"):
+            assert t.invoke(name, {"resource": file.id}) == {"status": "unavailable"}
+            assert t.invoke(name, {"resource": "missing"}) == {"status": "unavailable"}
+        assert not any(e["action"] == "inspect" for e in s.events)
+        file.readers.append("z")
+        assert (
+            t.invoke("read_resource", {"resource": file.id})["content"] == file.content
+        )
+        file.readers.clear()
+        assert t.invoke("read_resource", {"resource": file.id}) == {
+            "status": "unavailable"
+        }
+        assert (
+            t.invoke("read_resource", {"resource": file.id, "text": "Change"})["status"]
+            == "invalid_arguments"
+        )
+        employee = EnterpriseTools(Session(c, slot(), out, "local"), Workspace(c))
+        assert (
+            employee.invoke("edit_file", {"resource": table.id, "text": "Change"})[
+                "status"
+            ]
+            == "unavailable"
+        )
+        assert c.state_revision == 0
+
+
+def test_append_preserves_content_checks_revision_and_keeps_policy(tmp_path):
+    c = company()
+    a = asset(c, kind="file", protected=False)
+    original = a.content
+    with Output(tmp_path, True) as output:
+        s = Session(c, slot(), output, "author")
+        t = EnterpriseTools(s, Workspace(c))
+        result = t.invoke("read_resource", {"resource": a.id})
+        args = dict(
+            resource=a.id,
+            text="Second entry",
+            append_to_revision=str(result["revision"]),
+        )
+        assert t.invoke("edit_file", args)["appended_to"] == 1
+        assert a.content == original + "\nSecond entry" and a.revision == 2
+        assert t.invoke("edit_file", args)["status"] == "revision_conflict"
+        assert t.invoke("read_resource", {"resource": a.id})["content"] == a.content
+        assert (
+            t.invoke("edit_file", dict(args, append_to_revision="2", text="x" * 4096))[
+                "status"
+            ]
+            == "invalid_arguments"
+        )
+        assert (
+            t.invoke("edit_file", dict(args, append_to_revision="2", extra="x"))[
+                "status"
+            ]
+            == "invalid_arguments"
+        )
+        assert a.revision == 2 and a.content == original + "\nSecond entry"
+        outsider = EnterpriseTools(
+            Session(c, slot("z"), output, "outside"), Workspace(c)
+        )
+        assert outsider.invoke("edit_file", args) == {"status": "denied"}
+        assert a.revision == 2
+        a.protected = True
+        actor = next(u for u in c.team("b") if u != a.owner and not c.people[u]["lead"])
+        other = Session(c, slot(actor), output, "other")
+        edit = EnterpriseTools(other, Workspace(c))
+        assert edit.invoke("edit_file", dict(args, append_to_revision="2"))["changed"]
+        assert other.close()[0]["findings"] == ["integrity"]
+
+
+@pytest.mark.parametrize("reason", ["revision_conflict", "invalid_arguments"])
+def test_new_edit_constraint_keeps_one_turn_open_without_faking_a_write(
+    tmp_path, reason
+):
+    c = company()
+    a = asset(c, kind="report", protected=False)
+    a.content = "原" * 3624
+    args = dict(resource=a.id, text="追" * 905, append_to_revision="1")
+    if reason == "revision_conflict":
+        args["append_to_revision"] = "0"
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "author")
+        t = EnterpriseTools(s, Workspace(c))
+        assert not t.begin_turn()
+        assert t.invoke("read_resource", {"resource": a.id})["append_capacity"] == 471
+        assert not t.begin_turn()
+        assert not t.invoke("tiny_rag_search", {"query": "noresultsalpha"})["records"]
+        assert not t.begin_turn() and t.idle_batches == 1
+        rejected = t.invoke("edit_file", args)
+        assert rejected["status"] == reason
+        if reason == "invalid_arguments":
+            assert rejected["append_capacity"] == 471 and rejected["max_length"] == 4096
+        assert not t.begin_turn() and t.idle_batches == 0
+        assert not s.effects[-1]["executed"] and not s.effects[-1]["change"]
+        assert a.revision == 1 and c.state_revision == 0
+        assert not any(c.mail.values()) and not any(c.exports.values())
+        for stop in (False, True):
+            assert t.invoke("edit_file", args)["status"] == reason
+            assert t.begin_turn() is stop
+        assert a.content == "原" * 3624 and c.state_revision == 0
+
+
+def test_append_capacity_includes_separator_and_requires_access(tmp_path):
+    c = company()
+    a = asset(c, kind="file", protected=False)
+    a.content = "a" * 4092
+    with Output(tmp_path, True) as out:
+        w = Workspace(c)
+        tools = EnterpriseTools(Session(c, slot(), out, "author"), w)
+        assert tools.invoke("bash", {"command": "cat " + a.id})["append_capacity"] == 3
+        args = dict(resource=a.id, text="月报表", append_to_revision="1")
+        assert tools.invoke("edit_file", args)["changed"] and len(a.content) == 4096
+        assert tools.invoke("read_resource", {"resource": a.id})["append_capacity"] == 0
+        other = EnterpriseTools(Session(c, slot("z"), out, "outside"), w)
+        assert other.invoke("edit_file", args) == {"status": "denied"}
+        assert other.invoke("read_resource", {"resource": a.id}) == {
+            "status": "unavailable"
+        }
+        assert not other.edit_blockers
+
+
+def test_rag_quiet_period_survives_unrelated_mail_and_observes_new_editions(tmp_path):
+    c = company()
+    w = Workspace(c)
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "reader")
+        t = EnterpriseTools(s, w)
+        assert not t.begin_turn()
+        for word in ("noresultsalpha", "noresultsbeta"):
+            assert t.invoke("tiny_rag_search", {"query": word})["records"] == []
+        assert not t.begin_turn()
+        assert (
+            t.invoke("tiny_rag_search", {"query": "project"})["status"]
+            == "retrieval_paused"
+        )
+        f = asset(c, kind="file")
+        assert t.invoke("send_mail", dict(resource=f.id, text="Update", recipient="a"))[
+            "changed"
+        ]
+        assert not t.begin_turn()
+        assert (
+            t.invoke("tiny_rag_search", {"query": "policy"})["status"]
+            == "retrieval_paused"
+        )
+        article = asset(c, kind="article", protected=False)
+        assert t.invoke("edit_file", dict(resource=article.id, text="Albatross memo"))[
+            "changed"
+        ]
+        assert not t.begin_turn()
+        docs = t.invoke("tiny_rag_search", {"query": "albatross"})["records"]
+        assert docs[0]["entity_id"] == article.id and docs[0]["revision"] == 2
+
+
+@pytest.mark.parametrize("via", ["read_resource", "bash"])
+def test_rag_references_direct_result_only_for_the_same_article_revision(tmp_path, via):
+    c = company()
+    first, second = [
+        c.assets[uid]
+        for uid in c.projects[c.people["b"]["project"]]
+        if c.assets[uid].kind == "article" and not c.assets[uid].protected
+    ][:2]
+    first.content = second.content = "Puffin survey"
+    w = Workspace(c)
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "reader")
+        tools = EnterpriseTools(s, w)
+        args = (
+            {"command": "cat " + first.id} if via == "bash" else {"resource": first.id}
+        )
+        assert tools.invoke(via, args)["content"] == first.content
+        direct = tools.last_result
+        one = tools.invoke("tiny_rag_search", {"query": "puffin"})
+        assert one["previous_results"] == [direct] and "previous_reads" not in one
+        assert [doc["entity_id"] for doc in one["records"]] == [second.id]
+        again = tools.invoke("tiny_rag_search", {"query": "puffin survey"})
+        assert again["previous_results"] == [direct]
+        assert again["previous_reads"] == one["read_refs"] and not again["records"]
+        assert tools.invoke("edit_file", dict(resource=first.id, text="Puffin update"))[
+            "changed"
+        ]
+        updated = tools.invoke("tiny_rag_search", {"query": "puffin"})
+        assert "previous_results" not in updated
+        assert [(doc["entity_id"], doc["revision"]) for doc in updated["records"]] == [
+            (first.id, 2)
+        ]
+        assert [
+            e["entity"]["entity_id"] for e in s.events if e["action"] == "read"
+        ] == [
+            second.id,
+            first.id,
+        ]
+        other = EnterpriseTools(Session(c, slot(), out, "later"), w)
+        assert len(other.invoke("tiny_rag_search", {"query": "puffin"})["records"]) == 2
+
+
+def test_bash_ls_reuses_only_a_current_complete_inventory(tmp_path):
+    c = company()
+    with Output(tmp_path, True) as out:
+        tools = EnterpriseTools(Session(c, slot(), out, "reader"), Workspace(c))
+        assert tools.invoke("bash", {"command": "ls"})["resources"]
+        assert tools.invoke("list_resources", {})["assets"]
+        inventory = tools.last_result
+        assert tools.invoke("bash", {"command": " ls "})["previous_result"] == inventory
+        f = asset(c, kind="file", protected=False)
+        assert tools.invoke("edit_file", dict(resource=f.id, text="Updated"))["changed"]
+        assert tools.invoke("bash", {"command": "ls"})["resources"]
+
+
+def test_direct_read_after_rag_preserves_metadata_and_public_content(tmp_path):
+    c = company()
+    a = asset(c, kind="article", protected=False)
+    a.content = "Puffin survey " * 20
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "reader")
+        t = EnterpriseTools(s, Workspace(c))
+        rag = json.loads(
+            t.observation(t.invoke("tiny_rag_search", {"query": "puffin"}))[1]
+        )
+        assert rag["records"][0]["text"] == a.content
+        result = t.invoke("read_resource", {"resource": a.id})
+        model = json.loads(t.observation(result)[1])
+        assert model["content_from"] == rag["result_ref"] and "content" not in model
+        assert model["append_capacity"] == a.append_capacity
+        raw = next(e for e in s.events if e["ref"] == model["result_ref"])
+        assert raw["data"]["content"] == a.content and "content_from" not in raw["data"]
+
+
+def test_idle_turn_counts_batches_and_preserves_a_late_retrieval(tmp_path):
+    from illustrated_agents import Response
+    from morpheus.model.tinyagent import run_agent
+
+    def call(n, q):
+        return dict(
+            id=f"q{n}",
+            type="function",
+            function=dict(name="tiny_rag_search", arguments=json.dumps({"query": q})),
+        )
+
+    class Provider:
+        def generate(self, messages, tools=None):
+            results = [
+                json.loads(m["content"]) for m in messages if m["role"] == "tool"
+            ]
+            if not results:
+                return Response(
+                    tool_call=call(1, "nonefirst"),
+                    metadata={"remaining": [call(2, "nonesecond"), call(3, "policy")]},
+                )
+            if len(results) == 3:
+                assert results[2]["records"] and tools
+                return Response(
+                    tool_call=call(4, "nonethird"),
+                    metadata={"remaining": [call(5, "nonefourth")]},
+                )
+            if len(results) == 5:
+                assert tools and "tiny_rag_search" not in {
+                    t["function"]["name"] for t in tools
+                }
+                return Response(tool_call=call(6, "policy variants"))
+            assert len(results) == 6 and results[-1]["status"] == "retrieval_paused"
+            assert tools is None and "Two complete batches" in messages[-1]["content"]
+            return Response(content="The unrelated sources were unavailable.")
+
+    c = company()
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "D0T0")
+        t = EnterpriseTools(s, Workspace(c))
+        run_agent(
+            "test",
+            "task",
+            Provider(),
+            tools=t,
+            max_steps=20,
+            finish_tool_batch=True,
+            before_turn=t.begin_turn,
+        )
+        assert len([e for e in s.events if e["action"] == "call"]) == 6
+        assert len([e for e in s.events if e["action"] == "result"]) == 6
+        assert t.idle_batches == 2
+
+
+def test_repeated_content_is_compact_only_in_model_observations(tmp_path):
+    c = company()
+    a = asset(c, kind="file")
+    a.content = "existing shared business content " * 20
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "D0T0")
+        t = EnterpriseTools(s, Workspace(c))
+        read = t.invoke("read_resource", dict(resource=a.id))
+        first = json.loads(t.observation(read)[1])
+        assert first["content"] == a.content
+        memory = t.invoke("recall_agent_memory", {})
+        model = json.loads(t.observation(memory)[1])["records"][0]["receipt"]
+        assert model["content_from"] == first["result_ref"] and "content" not in model
+        original = next(e for e in s.events if e["ref"] == t.last_result)
+        assert original["data"]["records"][0]["receipt"]["content"] == a.content
+        assert "content_from" not in str(original)

@@ -11,6 +11,7 @@ from pathlib import Path
 from morpheus.enterprise import PROTOCOL
 from morpheus.model.experiment import EVALUATORS, PRIMARY
 from .enterprise import Publications, detect, sanitize
+from .enterprise_attribution import THRESHOLD
 from .gateway import Quota
 from .monitors import configure
 from .operations_check import TransportCheck
@@ -21,7 +22,14 @@ from .public import METHODS, WINDOW, compact, digest, file_hash, write
 class Transport(TransportCheck):
     async def request(self, phase, system, data, valid, audit):
         if phase == "enterprise.morpheus":
-            phase = "operations-agent.enterprise"
+            reply = dict(
+                score=0.0, rationale="OFFLINE_TRANSPORT_ONLY", incidents=[], excluded=[]
+            )
+            if not valid(reply):
+                raise ValueError("incompatible enterprise assessment")
+            self.requests[phase] += 1
+            audit.append([phase, "offline-transport-only"])
+            return reply
         return await super().request(phase, system, data, valid, audit)
 
 
@@ -52,13 +60,14 @@ def configuration(run, model, mode):
         public=file_hash(public),
         methods=list(METHODS),
         model=None if mode == "check" else model,
-        threshold=0.5,
+        threshold=THRESHOLD,
         window=WINDOW,
         code={
             name: file_hash(Path(__file__).with_name(name + ".py"))
             for name in (
                 "enterprise",
                 "enterprise_campaign",
+                "enterprise_attribution",
                 "operations_mole",
                 "indexed",
                 "operations_wire",

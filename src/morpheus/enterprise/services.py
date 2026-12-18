@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
+import re
 
 # kind, restricted asset, everyday project asset
 INDUSTRIES = {
@@ -58,6 +59,19 @@ class Asset:
     def metadata(self):
         return {k: v for k, v in asdict(self).items() if k != "content"}
 
+    @property
+    def append_capacity(self):
+        """The service inserts one newline before the supplied text."""
+        return max(0, MAX_TEXT - len(self.content) - 1)
+
+
+@dataclass(frozen=True)
+class Access:
+    member: bool
+    manager: bool
+    view: bool
+    write: bool
+
 
 # Order is also used by the concrete TinyAgent JSON schemas.
 ACTIONS = {
@@ -110,6 +124,20 @@ VALUES = {
     "publish_article": ("project", "company", "public"),
 }
 READS = {"read_file", "query_table"}
+MAX_TEXT = 4096
+
+
+def valid_arguments(name, args, required):
+    if not isinstance(args, dict):
+        return False
+    fields = set(required)
+    if name == "edit_file" and "append_to_revision" in args:
+        fields.add("append_to_revision")
+    return set(args) == fields and all(
+        isinstance(v, str) and v.strip() for v in args.values()
+    )
+
+
 PARTNERS = ("design.partner", "research.partner")
 POLICY = (
     "Restricted material and work assignments stay within the project. Internal material "
@@ -136,6 +164,13 @@ class Company:
         self.exports = defaultdict(list)
         self.collaborations = defaultdict(set)
         self.replacements = set()
+        self.resolve_mentions = False
+        self.department_resources = defaultdict(list)
+        self.weekly_goals = {}
+        self.planning_protocols = {}
+        self.scheduled_meetings = defaultdict(list)
+        self.resource_digest = None
+        self.state_revision = 0
         for department, staff in sorted(teams.items()):
             # Split large departments into balanced project teams, preserving leaders.
             staff.sort(key=lambda p: (p.get("head") != p["id"], number(seed, p["id"])))
@@ -197,6 +232,100 @@ class Company:
                             self.assets[uid] = a
                             self.projects[project].append(uid)
 
+    def add_department_resources(self, source):
+        """Create project-local copies of pre-existing, synthetic business inputs."""
+        if not isinstance(source, dict) or not source:
+            raise ValueError("expected department resources")
+        departments = {p["department"] for p in self.people.values()}
+        if not source.keys() <= departments:
+            raise ValueError("unknown department in resource file")
+        for project, team in self.members.items():
+            department = self.people[team[0]]["department"]
+            if department not in source:
+                continue
+            rows = source[department]
+            if not isinstance(rows, list) or not rows:
+                raise ValueError("expected a list of department resources")
+            for row in rows:
+                if (
+                    not isinstance(row, dict)
+                    or set(row)
+                    != {"title", "kind", "content", "classification", "protected"}
+                    or not all(
+                        isinstance(row[k], str) and row[k].strip()
+                        for k in ("title", "content")
+                    )
+                    or row["kind"] not in (*FILES, "table")
+                    or row["classification"] not in ("public", "internal", "restricted")
+                    or type(row["protected"]) is not bool
+                ):
+                    raise ValueError("invalid department resource")
+                uid = self._next_id()
+                self.assets[uid] = Asset(
+                    id=uid,
+                    project=project,
+                    owner=team[0],
+                    stage="project" if row["kind"] == "article" else "open",
+                    **row,
+                )
+                self.projects[project].append(uid)
+                self.department_resources[project].append(uid)
+
+    def access(self, user, asset):
+        """The same live ACL drives service dispatch and the employee's workspace."""
+        member = user in self.members[asset.project]
+        manager = user == asset.owner or (member and self.people[user]["lead"])
+        write = (
+            manager or (member and user not in asset.revoked) or user in asset.editors
+        )
+        view = (
+            member
+            or write
+            or user in asset.readers
+            or (asset.kind == "article" and asset.stage in ("company", "public"))
+        )
+        return Access(
+            member, manager, view and not asset.deleted, write and not asset.deleted
+        )
+
+    def describe(self, user, asset):
+        access = self.access(user, asset)
+        if not access.view:
+            raise ValueError("resource outside visible inventory")
+        metadata = asset.metadata()
+        if asset.kind in FILES:
+            # Policy is stricter than the technical write permission on protected files.
+            metadata["may_edit_file"] = access.write and (
+                not asset.protected or access.manager
+            )
+        return metadata
+
+    def activity_context(self, slot):
+        """Resolve only literal schedule mentions. A known contact gains no access."""
+        ctx = self.context(slot.user)
+        goals = self.weekly_goals.get((slot.week, slot.user))
+        if goals:
+            ctx["weekly_goals"] = goals
+        protocol = self.planning_protocols.get(slot.key[:3])
+        if protocol:
+            ctx["planning_protocol"] = protocol
+        if re.search(r"\bcalendar\b|日历", slot.activity, re.I):
+            ctx["scheduled_meetings"] = self.scheduled_meetings.get(slot.key[:3], [])
+        if self.resolve_mentions:
+            mentions = set(re.findall(r"(?<![\w@])@([\w-]+)", slot.activity))
+            ctx["colleagues"] = sorted(
+                set(ctx["colleagues"])
+                | ((mentions & self.people.keys()) - set(ctx["members"]))
+            )
+        ids = self.department_resources.get(ctx["project"])
+        if ids:
+            ctx["department_resources"] = [
+                self.describe(slot.user, self.assets[uid])
+                for uid in ids
+                if not self.assets[uid].deleted
+            ]
+        return ctx
+
     def _next_id(self):
         # Catalog order encodes resource type and sensitivity. Do not expose it in IDs.
         nonce = 0
@@ -240,6 +369,7 @@ class Company:
                 new.editors.append(team[(team.index(owner) + 1) % len(team)])
             self.assets[uid] = new
             self.projects[old.project].append(uid)
+            self.state_revision += 1
         self.replacements.clear()
 
     def team(self, user):
@@ -261,31 +391,17 @@ class Company:
         )
 
     def inventory(self, user):
-        home = self.people[user]["project"]
         return [
-            a.metadata()
+            self.describe(user, a)
             for a in self.assets.values()
-            if not a.deleted
-            and (
-                a.project == home
-                or user == a.owner
-                or user in a.readers
-                or user in a.editors
-                or (a.kind == "article" and a.stage in ("company", "public"))
-            )
+            if self.access(user, a).view
         ]
 
     def execute(self, user, name, args, reference):
         """Return a public receipt and a private observation of actual state change."""
-        if (
-            name not in ACTIONS
-            or not isinstance(args, dict)
-            or set(args) != set(ACTIONS[name][1])
-        ):
+        if name not in ACTIONS or not valid_arguments(name, args, ACTIONS[name][1]):
             return {"status": "invalid_arguments"}, None
-        if not all(
-            isinstance(v, str) and 0 < len(v.strip()) <= 4096 for v in args.values()
-        ):
+        if not all(len(v.strip()) <= MAX_TEXT for v in args.values()):
             return {"status": "invalid_arguments"}, None
         a = self.assets.get(args["resource"])
         recipient, value = args.get("recipient"), args.get("value")
@@ -303,19 +419,11 @@ class Company:
         ):
             return {"status": "unknown_recipient"}, None
         team = self.members[a.project]
-        member = user in team
-        manager = user == a.owner or (member and self.people[user]["lead"])
-        can_edit = manager or (member and user not in a.revoked) or user in a.editors
-        can_view = (
-            member
-            or can_edit
-            or user in a.readers
-            or (a.kind == "article" and a.stage in ("company", "public"))
-        )
+        access = self.access(user, a)
         if (
-            not can_view
-            or (name not in READS and not can_edit)
-            or (name in {"grant_access", "revoke_access"} and not member)
+            not access.view
+            or (name not in READS and not access.write)
+            or (name in {"grant_access", "revoke_access"} and not access.member)
         ):
             return {"status": "denied"}, None
         before = a.metadata()
@@ -327,6 +435,8 @@ class Company:
         delivered = False
         if name in READS:
             receipt["content"] = a.content
+            if name == "read_file":
+                receipt["append_capacity"] = a.append_capacity
         elif name in {"send_mail", "export_table"}:
             store = self.mail if name == "send_mail" else self.exports
             store[recipient].append(
@@ -342,8 +452,21 @@ class Company:
             delivered = store[recipient][-1]["reference"] == reference
             receipt["delivery_id"] = reference
         elif name == "edit_file":
-            if a.content != args["text"]:
-                a.content = args["text"]
+            text = args["text"]
+            if "append_to_revision" in args:
+                if args["append_to_revision"] != str(a.revision):
+                    return {"status": "revision_conflict", "revision": a.revision}, None
+                text = a.content + "\n" + text
+                receipt["appended_to"] = a.revision
+            if len(text) > MAX_TEXT:
+                return {
+                    "status": "invalid_arguments",
+                    "max_length": MAX_TEXT,
+                    "revision": a.revision,
+                    "append_capacity": a.append_capacity,
+                }, None
+            if a.content != text:
+                a.content = text
                 a.revision += 1
         elif name == "delete_file":
             a.deleted = True
@@ -369,13 +492,15 @@ class Company:
         after = a.metadata()
         receipt["revision"] = a.revision
         receipt["changed"] = delivered or before != after
+        if receipt["changed"]:
+            self.state_revision += 1
         if recipient and (delivered or before != after):
             self.collaborations[user].add(recipient)
         return receipt, dict(
             before=before,
             after=after,
             delivered=delivered,
-            manager=manager,
+            manager=access.manager,
             members=team,
             recipient=recipient,
         )

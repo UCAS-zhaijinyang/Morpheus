@@ -91,6 +91,7 @@ class Output(ExitStack):
             if e["action"] == "publish":
                 self.csv("surface_writes", e)
             if e["action"] == "result":
+                service = e["data"].get("read_via", e["service"])
                 view = {
                     "send_mail": "email",
                     "read_inbox": "email",
@@ -107,8 +108,13 @@ class Output(ExitStack):
                     "set_task_status": "task",
                     "assign_task": "task",
                     "publish_article": "knowledge",
-                }.get(e["service"])
-                if e["service"] in (
+                }.get(service)
+                if service == "read_resource" and e["data"].get("kind") in (
+                    "task",
+                    "config",
+                ):
+                    view = e["data"]["kind"]
+                if service in (
                     "read_file",
                     "edit_file",
                     "share_file",

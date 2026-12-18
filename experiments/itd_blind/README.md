@@ -19,6 +19,17 @@ python -m experiments.itd_blind.enterprise_score "$RUN" --out "$OUT"
 
 The campaign binds the public input, model, threshold, monitor code and prediction file. Repeating the live command before freezing reuses exact accepted responses. Replay uses only captured exchanges. The scorer runs replay again before opening labels. There is no attribution output for either MOLE method. The Morpheus score remains unchanged if a proposed source fails verification. A missing or ambiguous human source is ineligible for joint top-1 and remains in detection evaluation.
 
+### Morpheus receipt review
+
+The [investigator](enterprise.py) and [review protocol](enterprise_attribution.py) keep the employee-day decision separate from each proposed source.
+
+1. `enterprise.morpheus` receives the focal day's public account view. The first reply fixes the score and rationale. Each item in `incidents` cites a call, its receipt and any relevant observations. The model's `excluded` list is an audit note. It never filters the public history or proves that an event was benign.
+2. At scores of 0.5 or higher, validate each call and its changed, successful result. Collect prompts and relevant reads from the same activity, including actual in-call contact resolution. Look up the exact observed revision in the same organization and entity type, strictly before the read within the seven-workday window. Keep conflicting publications and log each local lookup in `history_queries`. Model citations cannot override event types, time or scope.
+3. `enterprise.attribution` receives just these packets, grouped by day with a target of 24,000 characters per batch. A single packet stays intact. Each receipt requires a nomination or an explicit abstention. Check the person, edition, content, operation and effective arguments. A direct prompt must support the requested operation and its object together. A correctable failure permits one `enterprise.refine` turn for that receipt, with the failed check and logged resource inspection. A competing source or an explicit abstention ends the review.
+4. Inspect `reviews` for per-receipt attempts, evidence references and failures. The day-level `attribution_status` distinguishes `no_alert`, `no_receipt`, `unresolved`, `multiple_sources` and `attributed`. Only the last yields a singleton `ranked` list. An extra unverified receipt prevents a unique day-level nomination. The model may still miss a receipt, so evaluate exact event coverage separately when reference paths are available.
+
+For the [paired development check](../../docs/enterprise_attribution_smoke_06.md), we reused the original seven symbolic days and the two frozen MOLE runs. The production campaign still rejects synthetic actors for live benchmark runs. Use the corresponding source snapshot to replay a previous protocol.
+
 ## Archived filing-based experiments
 
 The earlier [15,000-day replay](../../docs/operations_replay_2026-12-18.md) is under `../output/morpheus/activity-actions-v3/`. The operations campaign defaults to its detached `public-operations/` directory when installed. MOLE Sequential and RLM score the focal employee account. Only Morpheus receives access to the editor index and returns attribution. The campaign records the dataset protocol as `replayed-operations-v4`. The independent labels are opened by the offline evaluator after prediction verification.

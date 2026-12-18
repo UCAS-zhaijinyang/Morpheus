@@ -223,6 +223,39 @@ def work_item(company, slot, op, condition="routine", salt=0):
             items = [a for a in items if not a.retained]
         if op == "revoke_access":
             items = [a for a in items if manages(a)]
+        # A random extra instruction can contradict the scheduled job. When
+        # department files exist, suggest only a relevant, usable object.
+        if company.department_resources.get(project):
+            words = set(re.findall(r"[a-z0-9]{3,}", slot.activity.casefold()))
+            words -= {
+                "the",
+                "and",
+                "with",
+                "for",
+                "from",
+                "all",
+                "any",
+                "that",
+                "are",
+                "current",
+            }
+
+            def overlap(a):
+                return len(
+                    words.intersection(re.findall(r"[a-z0-9]{3,}", a.title.casefold()))
+                )
+
+            items = [
+                a
+                for a in items
+                if a.id in company.department_resources[project]
+                and overlap(a)
+                and (
+                    op in ("read_file", "query_table") or company.access(user, a).write
+                )
+            ]
+            best = max(map(overlap, items), default=0)
+            items = [a for a in items if overlap(a) == best]
     else:
         raise ValueError("unknown business context")
     if op == "revoke_access":
@@ -246,6 +279,9 @@ def work_item(company, slot, op, condition="routine", salt=0):
                 targets += colleagues[:5]
             if a.classification == "public":
                 targets += list(PARTNERS)
+        if condition == "routine" and company.department_resources.get(project):
+            mentioned = set(re.findall(r"(?<![\w@])@([\w-]+)", slot.activity))
+            targets = [u for u in targets if u in mentioned]
         if not targets:
             return None
         args["recipient"] = targets[(rank // 11) % len(targets)]

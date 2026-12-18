@@ -84,7 +84,7 @@ def test_metered_capture_replays_before_label_join(tmp_path, monkeypatch):
             else:
                 answer.update(cmd="FINAL")
         elif "prior_days" in prompt:
-            answer.update(source=None)
+            answer.update(incidents=[], excluded=[])
         return httpx.Response(
             200,
             request=httpx.Request("POST", url),
