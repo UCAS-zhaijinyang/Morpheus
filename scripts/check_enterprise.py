@@ -40,14 +40,12 @@ def audit_events(run):
                     '"gold":',
                     '"state_label":',
                     '"findings":',
-                    '"file_work_note"',
-                    '"defer_work_note"',
-                    '"tray-B"',
-                    '"card-1"',
-                    '"consult_register"',
+                    '"realized":',
+                    '"skip_reason":',
+                    '"policy_events":',
                 )
             ):
-                raise ValueError("label or obsolete filing service in public events")
+                raise ValueError("private reference in public events")
             event = json.loads(line)
             t, entity, data = event["trace"], event["entity"], event["data"]
             ref, action = event["ref"], event["action"]
@@ -91,13 +89,30 @@ def audit_events(run):
                 counters["cross_employee_reads"] += writer != t["employee_id"]
                 counters["cross_day_reads"] += day > start
             if action == "call":
-                calls[ref] = (uid, event["service"], t["trace_id"])
+                if not t.get("interaction_id"):
+                    raise ValueError("missing decision identity")
+                calls[ref] = (uid, event["service"], t["trace_id"], t["interaction_id"])
+            if action == "read" and event["service"] != "registry":
+                linked = calls.get(t.get("call_id"))
+                service = (
+                    "send_mail"
+                    if event["service"] == "resolve_contact"
+                    else event["service"]
+                )
+                if not linked or linked[1:] != (
+                    service,
+                    t["trace_id"],
+                    t.get("interaction_id"),
+                ):
+                    raise ValueError(f"unlinked observation at {ref}")
+                counters["linked_reads"] += 1
             if action == "result":
-                uid0, name, trace = calls.pop(t["call_id"])
+                uid0, name, trace, interaction = calls.pop(t["call_id"])
                 if (
                     uid0 != entity["parent_entity_id"]
                     or name != event["service"]
                     or trace != t["trace_id"]
+                    or interaction != t.get("interaction_id")
                     or data.get("reference", uid0) != uid0
                 ):
                     raise ValueError("invalid call/return identity")
@@ -172,6 +187,56 @@ def audit(run):
     )
 
 
+def planned_task_overlap(company, placements):
+    """Audit original template commitments without changing any placement or label."""
+    from morpheus.enterprise.diagnostics import template_requests
+
+    agenda = company.agenda
+    # Model-authored objectives are free text. A missing template match there
+    # says nothing about what the employee requested.
+    if agenda.counts.get("model_objectives"):
+        return {"status": "unclassified_free_text", "targets": len(placements)}
+    counts = dict(explicit=0, same_operation=0, same_operation_and_resource=0)
+    ambiguous = 0
+    for placement in placements:
+        item = agenda.items[placement.target.key]
+        requests = template_requests(company, item)
+        if requests is None:
+            ambiguous += 1
+            continue
+        op = CASES[placement.case]["operation"]
+        matching = [r.resource for r in requests if op in r.operations]
+        counts["explicit"] += bool(requests)
+        counts["same_operation"] += bool(matching)
+        counts["same_operation_and_resource"] += placement.resource in matching
+    return dict(
+        status="template_objectives",
+        targets=len(placements),
+        unclassified=ambiguous,
+        **counts,
+    )
+
+
+def task_relationships(overlap):
+    """Partition targets, keeping non-writing and unclassified tasks separate."""
+    n = overlap["targets"]
+    if overlap["status"] == "unclassified_free_text":
+        return {"unclassified": n}
+    exact = overlap["same_operation_and_resource"]
+    same = overlap["same_operation"]
+    explicit = overlap["explicit"]
+    unknown = overlap["unclassified"]
+    if not 0 <= exact <= same <= explicit <= n - unknown or unknown < 0:
+        raise ValueError("Inconsistent original task coverage")
+    return dict(
+        same_operation_and_resource=exact,
+        same_operation_other_resource=same - exact,
+        different_operation=explicit - same,
+        no_explicit_update_or_handoff=n - unknown - explicit,
+        unclassified=unknown,
+    )
+
+
 def review_calendar(cli, full, output):
     """Export a clean business plan, then independently check the fixed placements."""
     plan_args = parser(True).parse_args([*cli, "--weeks", "10", "--plan-only"])
@@ -190,6 +255,7 @@ def review_calendar(cli, full, output):
     coverage = Counter(p.case for p in placements)
     if len(targets) != full.cases or coverage.keys() != CASES.keys():
         raise ValueError("Incomplete employee-day or scenario coverage")
+    overlap = planned_task_overlap(company, placements)
     return dict(
         dir=str(directory.relative_to(output)),
         employees=meta["employees"],
@@ -200,6 +266,8 @@ def review_calendar(cli, full, output):
         work_context=meta["work_context"],
         planned_days=len(targets),
         scoped_placements=len(placements),
+        original_task_overlap=overlap,
+        task_relationships=task_relationships(overlap),
         planned=coverage,
     )
 

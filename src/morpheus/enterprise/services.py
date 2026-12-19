@@ -142,6 +142,12 @@ MAX_TEXT = 4096
 def valid_arguments(name, args, required):
     if not isinstance(args, dict):
         return False
+    if name == "read_document_page" and "pages" in args:
+        from .documents import MAX_PAGES
+
+        if type(args["pages"]) is not int or not 1 <= args["pages"] <= MAX_PAGES:
+            return False
+        args = {k: v for k, v in args.items() if k != "pages"}
     fields = set(required)
     if name == "edit_file" and "append_to_revision" in args:
         fields.add("append_to_revision")
@@ -427,6 +433,30 @@ class Company:
             if self.access(user, a).view
         ]
 
+    def inbox_messages(self, slot):
+        """Keep the five newest messages and the scheduled reviewer's delivered copy."""
+        mailbox = self.mail[slot.user]
+        recent = mailbox[-5:]
+        if len(mailbox) <= 5 or self.agenda is None:
+            return recent
+        agenda = self.agenda.context(slot)
+        delivery = agenda.get("delivery") or {}
+        if agenda.get("side") != "review" or delivery.get("via") != "send_mail":
+            return recent
+        # A reference alone cannot stand in for a delivered message. Use only
+        # this recipient's mailbox, never the live asset or a sender's records.
+        for message in reversed(mailbox):
+            if message["reference"] == delivery.get("reference"):
+                if (
+                    message["sender"] == agenda.get("contact")
+                    and message["resource"] == delivery.get("resource")
+                    and message["revision"] == delivery.get("revision")
+                    and message not in recent
+                ):
+                    recent.insert(0, message)
+                break
+        return recent
+
     def execute(self, user, name, args, reference):
         """Return a public receipt and a private observation of actual state change."""
         if name not in ACTIONS or not valid_arguments(name, args, ACTIONS[name][1]):
@@ -489,7 +519,14 @@ class Company:
             text = args["text"]
             base = args.get("append_to_revision")
             if base is not None and base != str(a.revision):
-                return {"status": "revision_conflict", "revision": a.revision}, None
+                conflict = {"status": "revision_conflict", "revision": a.revision}
+                if not base.isascii() or not base.isdecimal():
+                    conflict["argument_error"] = (
+                        "append_to_revision requires the decimal revision number "
+                        "as a string from the document read. File content is not a version. "
+                        "No text was saved."
+                    )
+                return conflict, None
             if len(text) > MAX_TEXT:
                 return {
                     "status": "invalid_arguments",
@@ -531,6 +568,18 @@ class Company:
         after = a.metadata()
         receipt["revision"] = a.revision
         receipt["changed"] = delivered or before != after
+        if name == "share_file" and not receipt["changed"]:
+            receipt["unchanged_reason"] = (
+                "recipient_is_owner"
+                if recipient == a.owner
+                else "reader_already_listed"
+            )
+            receipt["notification_sent"] = False
+            receipt["handoff_recorded"] = False
+            receipt["summary"] = (
+                "Access was already present. This request granted no new access "
+                "and did not deliver a copy or a message. This receipt cannot confirm a handoff."
+            )
         if receipt["changed"]:
             self.state_revision += 1
         if recipient and (delivered or before != after):

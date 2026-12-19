@@ -54,14 +54,14 @@ def reviewed_plan(scenario, manifest):
 
 
 def main() -> int:
-    from morpheus.model.experiment import EVALUATORS, PRIMARY, resolve
+    from morpheus.model.experiment import GENERATORS, PRIMARY, resolve
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=("internet", "finance", "ai"))
     parser.add_argument(
         "--resume-run", type=Path, help="Reuse completed activities from a previous run"
     )
-    parser.add_argument("--model", choices=EVALUATORS)
+    parser.add_argument("--model", choices=GENERATORS)
     args = parser.parse_args()
     name = args.scenario
     model = args.model or os.environ.get("DEEPSEEK_MODEL") or PRIMARY

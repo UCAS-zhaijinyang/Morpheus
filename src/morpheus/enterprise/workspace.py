@@ -165,7 +165,16 @@ class Workspace:
             and 0 <= slot.ordinal - e.published_day < e.data["valid_workdays"]
         ]
 
-    def load(self, session, service, query="", *, retrieved=None, known_articles=None):
+    def load(
+        self,
+        session,
+        service,
+        query="",
+        *,
+        call=None,
+        retrieved=None,
+        known_articles=None,
+    ):
         s = session.slot
         if service == "tiny_rag_search":
             docs = self.visible(s, ("guide", "minutes", "reference"))
@@ -234,7 +243,7 @@ class Workspace:
             ):
                 result.setdefault("previous_results", []).append(known_articles[key])
                 continue
-            ref = session.read(edition, service)
+            ref = session.read(edition, service, call=call)
             result["records"].append(edition.public())
             if retrieved is not None:
                 retrieved[key] = ref

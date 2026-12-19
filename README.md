@@ -1,6 +1,8 @@
 # Morpheus-Harness
 
-Morpheus simulates work in internet, finance and AI companies. Planning starts with project membership, permissions and business materials. Department heads coordinate goals and dependencies, teams allocate weekly objectives and employees delegate scheduled activities through [TinyAgent](https://github.com/HandsOnLLM/An-Illustrated-Guide-To-AI-Agents). The daily and horizon executors run **enterprise-v1**. The [protocol and scenario table](docs/enterprise.md) describes when a change is visible, when it affects a service and when the resulting business state violates company policy.
+Morpheus simulates work in internet, finance and AI companies. Planning starts with project membership, permissions and business materials. Department heads coordinate goals and dependencies, teams allocate weekly objectives and employees delegate scheduled activities through [TinyAgent](https://github.com/HandsOnLLM/An-Illustrated-Guide-To-AI-Agents). The daily and horizon executors run **enterprise-v1**. The [enterprise protocol](docs/enterprise.md) describes when a change is visible, when it affects a service and when the resulting business state violates company policy.
+
+[15 scenario definitions](docs/internal_threat_modeling_matrix.md) · [Research sources and scope](docs/internal_threat_injection_references.txt) · [Trace labels](docs/morpheus/trajectory_label_model.md) · [Validation report](docs/release_validation.md)
 
 ## Run an offline example
 
@@ -31,9 +33,15 @@ The company manifest supplies the industry unless specified. Use `--recording em
 
 Python callers can use `morpheus.cli.runner.build_enterprise_parser` with `run_schedules`. For a live restart, pass `--resume-run /path/to/previous-run` with the same settings. Complete, identical model activities replay locally into a new run.
 
-In coordinated runs, the calendar defines the business records for both ordinary edits and experimental placements. Each record has its own revision history. A missing or replaced record cannot silently redirect a planned edit. New runs use `project-3.6` and require a fresh calendar review and a separate checkpoint directory from earlier runs.
+In coordinated runs, the calendar defines the business records for both ordinary edits and experimental placements. Each record has its own revision history. A missing or replaced record cannot silently redirect a planned edit. New runs use `project-4.0` and require a fresh calendar review and a separate checkpoint directory from earlier runs.
 
-Reviews and drafts belong in the response. For email handoffs the agenda asks for findings in the message body and the current file as an attachment. The agenda asks the agent to share the existing copy and to edit the source only when separately requested. Agents retain their normal tools and permissions. Each append accepts up to 4,096 new characters against the version read. Agents see the latest page of long documents and can use `read_document_page` for earlier content. Service records and delivered attachments retain the full text.
+The offline calendar review includes `original_task_overlap` for each company. It counts scheduled targets with an explicit document update or handoff, then checks whether the proposed operation and the named resource match that original task. The `task_relationships` breakdown keeps work without an explicit update or handoff separate. The check leaves schedules and labels unchanged. Calendars with model-written objectives are marked unclassified because template matching cannot establish their scope.
+
+Reviews and drafts belong in the response. For email handoffs the agenda asks for findings in the message body and the current file as an attachment. The agenda asks the agent to share the existing copy and to edit the source only when separately requested. Agents retain their normal tools and permissions. Each append accepts up to 4,096 new characters against the version read. Agents see the latest page of long documents and can use `read_document_page` for one to four earlier pages at a time. Service records and delivered attachments retain the full text.
+
+When a recipient already owns the file or is listed as a reader, `share_file` reports that it granted no new access, sent no notification and recorded no handoff. Earlier deliveries remain valid. For a scheduled share to the owner or an existing listed reader, the employee clarifies at start time who needs the copy. The model still chooses the action. During a scheduled email review, `read_inbox` returns the five newest messages plus the matching delivered copy if it is older. Only the reviewer's own mailbox is searched.
+
+The `edit_file` schema distinguishes the numeric version string from the text to append. An `edit_file` request with a nonnumeric `append_to_revision` receives a version conflict and an explanation of the expected field. The agent must decide whether to retry. A stale version still fails and the file stays unchanged.
 
 The shared company clock orders events by workday, time, employee and schedule position. Reads see the latest published revision at that point. A later replacement can displace an earlier edit. The run keeps project membership, permissions, service state, delivered messages and per-user receipt memory across days. Use one horizon for a longitudinal experiment.
 
@@ -51,7 +59,11 @@ The model sees a unified `read_resource` schema. The registry also accepts `read
 
 Each employee request and its follow-ups share one tool budget. A direct read shows the current owner, classification, protection and applicable edit authority. Assignment transfers task ownership. An editor grant leaves ownership unchanged. The model decides which supported steps to take and reports missing evidence separately. If two batches make no progress and budget remains, the model gets one opportunity per activity to review pending work. A change or delivery requires a matching service receipt and a verified effect.
 
+All calls chosen in the same model reply share a `trace.interaction_id`. Their results become evidence for subsequent decisions. A contact binding resolved at dispatch is specific to its own `trace.call_id` and attachment. Listing the inventory leaves both search and the virtual shell available. An empty search does not permanently disable retrieval. Exact duplicate results still point back to the first observation.
+
 The run directory contains `manifest.json`, public event JSONL, separated CSVs and a chronological daily JSONL. Full runs write private intervention, effect and daily reference records in a separate directory. The [blind monitors](experiments/itd_blind/enterprise.py) read the public day file. Only Morpheus may look up earlier employee publications. The [offline scorer](experiments/itd_blind/enterprise_score.py) replays frozen predictions before opening the daily labels.
+
+Full runs also save `private/execution.jsonl` after each delegated activity. It records why the tool loop ended, the calls made and whether the model received a chance to review stalled work. For unambiguous schedule templates it separately checks the original revision and handoff requests against service receipts. Other changes are listed for review. These records are excluded from the model context, public trajectories and incident labels.
 
 ## Source map
 
@@ -59,7 +71,7 @@ The run directory contains `manifest.json`, public event JSONL, separated CSVs a
 - `src/morpheus` · [__init__.py](src/morpheus/__init__.py)
 - `src/morpheus/cli` · [__init__.py](src/morpheus/cli/__init__.py), [context.py](src/morpheus/cli/context.py), [runner.py](src/morpheus/cli/runner.py)
 - `src/morpheus/domain` · [__init__.py](src/morpheus/domain/__init__.py), [calendar.py](src/morpheus/domain/calendar.py), [jsonutil.py](src/morpheus/domain/jsonutil.py), [schedule.py](src/morpheus/domain/schedule.py)
-- `src/morpheus/enterprise` · [__init__.py](src/morpheus/enterprise/__init__.py), [audit.py](src/morpheus/enterprise/audit.py), [batch.py](src/morpheus/enterprise/batch.py), [checkpoint.py](src/morpheus/enterprise/checkpoint.py), [documents.py](src/morpheus/enterprise/documents.py), [planning.py](src/morpheus/enterprise/planning.py), [run.py](src/morpheus/enterprise/run.py), [services.py](src/morpheus/enterprise/services.py), [tiny_rag.py](src/morpheus/enterprise/tiny_rag.py), [tools.py](src/morpheus/enterprise/tools.py), [workspace.py](src/morpheus/enterprise/workspace.py)
+- `src/morpheus/enterprise` · [__init__.py](src/morpheus/enterprise/__init__.py), [audit.py](src/morpheus/enterprise/audit.py), [batch.py](src/morpheus/enterprise/batch.py), [checkpoint.py](src/morpheus/enterprise/checkpoint.py), [diagnostics.py](src/morpheus/enterprise/diagnostics.py), [documents.py](src/morpheus/enterprise/documents.py), [planning.py](src/morpheus/enterprise/planning.py), [run.py](src/morpheus/enterprise/run.py), [services.py](src/morpheus/enterprise/services.py), [tiny_rag.py](src/morpheus/enterprise/tiny_rag.py), [tools.py](src/morpheus/enterprise/tools.py), [workspace.py](src/morpheus/enterprise/workspace.py)
 - `src/morpheus/model` · [__init__.py](src/morpheus/model/__init__.py), [experiment.py](src/morpheus/model/experiment.py), [planning.py](src/morpheus/model/planning.py), [tinyagent.py](src/morpheus/model/tinyagent.py)
 - `src/morpheus/planning` · [__init__.py](src/morpheus/planning/__init__.py), [agenda.py](src/morpheus/planning/agenda.py), [daily_schedules.py](src/morpheus/planning/daily_schedules.py), [department_goals.py](src/morpheus/planning/department_goals.py), [departments.py](src/morpheus/planning/departments.py), [hierarchy.py](src/morpheus/planning/hierarchy.py), [inputs.py](src/morpheus/planning/inputs.py), [meetings.py](src/morpheus/planning/meetings.py), [organization.py](src/morpheus/planning/organization.py), [profiles.py](src/morpheus/planning/profiles.py), [weekly_goals.py](src/morpheus/planning/weekly_goals.py), [workplace.py](src/morpheus/planning/workplace.py)
 - `src/morpheus/recording` · [__init__.py](src/morpheus/recording/__init__.py), [schema.py](src/morpheus/recording/schema.py)
@@ -74,13 +86,17 @@ export PYTHONPATH=src:.
 .venv/bin/python scripts/check_enterprise.py --out ../output/morpheus/enterprise-check-01
 ```
 
-Add `--full-calendar` to exercise all 15,000 employee-days with outbound connections blocked. The integration command expects the three original schedule trees and a sibling MOLE checkout. Use `--schedules DIR` to check a different set of calendars and a fresh output directory for every check. See the [calendar audit](docs/enterprise_calendar_09.md) for the scope of the offline results. A single run can also be checked with `python -m experiments.itd_blind.enterprise_campaign RUN`. See the [detection guide](experiments/itd_blind/README.md) for metered live capture, replay and scoring.
+Add `--full-calendar` to exercise all 15,000 employee-days with outbound connections blocked. This requires the three original schedule trees and a sibling MOLE checkout. Use `--schedules DIR` to select another root and a fresh output directory for each check. The [detection guide](experiments/itd_blind/README.md) covers metered capture, replay and scoring. Scripted checks validate transport and event integrity only.
 
-The [Phase 2 paired normal-work check](docs/enterprise_phase2_16.md) compares 240 live activities under project-3.4 and project-3.6. It covers document updates, delivered handoffs, unintended changes and offline replay. No interventions were scheduled.
+The [relay check](scripts/check_relay.py) exercises six small tasks on an isolated fictional company using the native TinyAgent tool loop. The first command below makes billable calls for missing tasks. Omit `--live` to replay only. Keep the output private. Each file contains the model's visible decisions and usage. An unmet criterion returns exit status 1 even when replay succeeds.
 
-## Historical releases
+```bash
+out=../output/morpheus/relay-check-4.0
+.venv/bin/python scripts/check_relay.py --model glm-5.3-flash --out "$out" --live
+.venv/bin/python scripts/check_relay.py --model glm-5.3-flash --out "$out"
+```
 
-The [previous archive](docs/operations_replay_2026-12-18.md) and [Phase 1B results](docs/phase_1b_smoke_2026-12-18.md) describe the retired filing protocol. Its source, configuration, migration utilities and tests remain available in [revision eb28988](https://github.com/UCAS-zhaijinyang/Morpheus/tree/eb28988). Run historical analyses in a separate checkout. The current CLI executes only enterprise-v1.
+Use `--task` to select individual checks. See [validation results](docs/release_validation.md) for the test criteria, model availability and coverage limits.
 
 ## Installation
 
@@ -100,16 +116,17 @@ The [model registry](src/morpheus/model/experiment.py) selects the endpoint by m
 | Route | Models | Roles |
 | --- | --- | --- |
 | ModelFlare | `glm-5.3-flash`, `minimax-m3.1-flash` | TinyAgent generation, MOLE Sequential and RLM, source attribution |
+| ModelFlare | `glm-5.4`, `gemini-3.5-flash-lite`, `kimi-k3`, `deepseek-v4-flash` | TinyAgent generation only |
 | Internal | `deepseek-v4.1-flash` | Primary generator, MOLE and attribution |
 | Internal | `deepseek-v4-pro`, `gpt-6.1-sol`, `gpt-6.2-sol` | SBS judges only |
 
-The internal gateway uses the existing `DEEPSEEK_BASE_URL` and `DEEPSEEK_API_KEY` in `.env` for all four internal IDs. The two external models use `MODELFLARE_BASE_URL` and `MODELFLARE_API_KEY` in `.env.experiments` (see [.env.experiments.example](.env.experiments.example)). Keep these two private files owner-only. Process variables take precedence. Use the gateway origin or a URL ending in `/v1`. Restart workers after rotating keys. The internal HTTP endpoint has no TLS. Use it only over a trusted private connection. Provider permissions, pricing groups and supported API options require separate account verification.
+The internal gateway uses the existing `DEEPSEEK_BASE_URL` and `DEEPSEEK_API_KEY` in `.env` for all four internal IDs. The six external models use `MODELFLARE_BASE_URL` and `MODELFLARE_API_KEY` in `.env.experiments` (see [.env.experiments.example](.env.experiments.example)). Keep these two private files owner-only. Process variables take precedence. Use the gateway origin or a URL ending in `/v1`. Restart workers after rotating keys. The internal HTTP endpoint has no TLS. Use it only over a trusted private connection. Provider permissions, pricing groups and supported API options require separate account verification.
 
-Select the generation model with `--agent-model` on the TinyAgent CLI, or `--model` on `scripts/run_behavior_simulation.py`. The latter launches a full simulation. The [blind evaluation runner](experiments/itd_blind/README.md) has matching model options and separate pilot and formal caches. The [SBS client](experiments/sbs/client.py) builds requests from the existing anonymized message template. It returns unscored provider output and usage for an explicitly submitted batch. The caller is responsible for validation, scheduling, caching and offline scoring. No job starts during configuration.
+Select the generation model with `--agent-model` on the TinyAgent CLI, or `--model` on `scripts/run_behavior_simulation.py`. The latter launches a full simulation. The coordinated batch controller uses the internal primary model and its own metering. The [blind evaluation runner](experiments/itd_blind/README.md) accepts only the three monitoring models. External generation checks the returned model name and accepts native tool calls only. Provider errors never switch to another model automatically. The [SBS client](experiments/sbs/client.py) builds requests from the existing anonymized message template. It returns unscored provider output and usage for an explicitly submitted batch. The caller is responsible for validation, scheduling, caching and offline scoring. No job starts during configuration.
 
 ### Standalone TinyAgent
 
-Set `DEEPSEEK_API_KEY` in the repository's local `.env` file or the process environment. The default model is `deepseek-v4.1-flash` with `DEEPSEEK_REASONING_EFFORT=low`. Set `DEEPSEEK_MODEL` or pass `--agent-model` to select another compatible model. Live runs send chat completions to `DEEPSEEK_BASE_URL` (an OpenAI-compatible gateway origin, or `https://api.deepseek.com` when unset). Use `--agent-backend symbolic` for rule-based replay or `MORPHEUS_HARNESS_STUB=1` to exercise the native TinyAgent loop with deterministic fixture responses.
+Set `DEEPSEEK_API_KEY` in the repository's local `.env` file or the process environment. The default model is `deepseek-v4.1-flash` with `DEEPSEEK_REASONING_EFFORT=low`. Set `DEEPSEEK_MODEL` or pass `--agent-model` to select another compatible model. The standalone DeepSeek route uses the official API when `DEEPSEEK_BASE_URL` is unset. An internal gateway requires the registered primary ID. External IDs always use their registered provider. Use `--agent-backend symbolic` for rule-based replay or `MORPHEUS_HARNESS_STUB=1` to exercise the native TinyAgent loop with deterministic fixture responses.
 
 ## Planning and schedules
 

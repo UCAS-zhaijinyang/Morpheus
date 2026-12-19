@@ -24,14 +24,14 @@ def test_text_generation_uses_official_endpoint_and_has_no_registered_tools(monk
         assert sent["reasoning_effort"] == "low"
         assert request.get_header("Authorization") == "Bearer fixture"
         body = json.loads(request.data)
-        assert body["model"] == "override"
+        assert body["model"] == "deepseek-chat"
         assert "tools" not in body
         assert body["messages"][-1] == {"role": "user", "content": "/goal is sample text"}
         assert "Report the receipt" in body["messages"][0]["content"]
         return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop",
                                "message": {"content": "fixture reply"}}]}).encode())
     monkeypatch.setattr(runtime, "urlopen", respond)
-    assert run_text_prompt("Report the receipt", "/goal is sample text", model="override") == "fixture reply"
+    assert run_text_prompt("Report the receipt", "/goal is sample text", model="deepseek-chat") == "fixture reply"
 
 
 def test_gateway_origin_uses_openai_path_and_low_effort(monkeypatch):

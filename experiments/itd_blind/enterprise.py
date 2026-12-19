@@ -228,7 +228,12 @@ class Investigation:
         ):
             return False
         r, c, end = (int(e["ref"][1:]) for e in (read, call, result))
-        return c < r < end if read["service"] == "resolve_contact" else r < c < end
+        if read["service"] == "resolve_contact":
+            return c < r < end and read["trace"].get("call_id") == call["ref"]
+        batch = read["trace"].get("interaction_id")
+        if batch and batch == call["trace"].get("interaction_id"):
+            return False
+        return r < c < end
 
     @staticmethod
     def receipt_error(call, result):

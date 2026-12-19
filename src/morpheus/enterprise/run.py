@@ -495,12 +495,10 @@ def simulate(args, *, horizon=False, batch=None):
             tape = None
             if full and not offline:
                 provider = harness_text_provenance(args.agent_model)
-                # Keep existing 20-call checkpoints compatible with the default.
-                if args.tool_budget != 20 or args.activity_token_budget is not None:
-                    provider.update(
-                        tool_budget=args.tool_budget,
-                        activity_token_budget=args.activity_token_budget,
-                    )
+                provider.update(
+                    tool_budget=args.tool_budget,
+                    activity_token_budget=args.activity_token_budget,
+                )
                 if batch is not None:
                     provider["calendar_execution"] = batch.protocol
                     summary.update(

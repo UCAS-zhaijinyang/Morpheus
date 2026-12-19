@@ -7,6 +7,7 @@ import json
 
 from morpheus.domain.calendar import DAYS
 from morpheus.recording.schema import EntityTag, TraceTag, StateLabel
+from .diagnostics import activity_check
 
 
 def encode(obj):
@@ -58,6 +59,7 @@ class Output(ExitStack):
             private.mkdir(mode=0o700)
             self.labels = self.enter_context((private / "labels.jsonl").open("x"))
             self.outcomes = self.enter_context((private / "outcomes.jsonl").open("x"))
+            self.execution = self.enter_context((private / "execution.jsonl").open("x"))
             self.placements = self.enter_context(
                 (private / "placements.jsonl").open("x")
             )
@@ -133,6 +135,8 @@ class Output(ExitStack):
             )
         )
         if self.full:
+            if session.execution is not None:
+                self.execution.write(encode(activity_check(session)) + "\n")
             for item in session.effects:
                 self.outcomes.write(encode(item) + "\n")
                 if "read" in item:
@@ -224,6 +228,9 @@ class Session:
         self.company, self.slot, self.output = company, slot, output
         self.trace = trace
         self.activity = activity or slot.activity
+        self.execution = None
+        self.interaction = None
+        self.visible_reads = None
         self.events, self.effects, self.reads = [], [], []
         details = {"text": self.activity, **company.people[slot.user]}
         if company.agenda:
@@ -251,6 +258,7 @@ class Session:
             schedule_index=s.index,
             agent_id=None if service == "employee" else f"agent/{s.user}",
             call_id=call,
+            interaction_id=self.interaction,
         )
         event = dict(
             ref=ref,
@@ -267,8 +275,13 @@ class Session:
         self.events.append(event)
         return ref
 
-    def read(self, edition, service, action="read"):
-        ref = self.emit(service, action, edition.entity, edition.data)
+    def begin_decision(self, number):
+        # Sibling calls were chosen together, before any sibling results existed.
+        self.interaction = f"{self.trace}/decision/{number}"
+        self.visible_reads = len(self.reads)
+
+    def read(self, edition, service, action="read", *, call=None):
+        ref = self.emit(service, action, edition.entity, edition.data, call)
         self.reads.append((ref, edition))
         return ref
 
@@ -276,9 +289,17 @@ class Session:
         from .services import consequences
 
         findings = consequences(name, change)
+        available = self.reads[: self.visible_reads]
+        if binding and self.visible_reads is not None:
+            # Dispatch-time alias resolution is specific to this one call.
+            available.extend(
+                (ref, e)
+                for ref, e in self.reads[self.visible_reads :]
+                if ref == binding
+            )
         matches = [
             (ref, e)
-            for ref, e in self.reads
+            for ref, e in available
             if e.item
             and e.item[0] == name
             and (e.entity["entity_type"] != "tool_function" or binding == ref)
@@ -296,7 +317,7 @@ class Session:
                 executed=executed,
                 change=change,
                 findings=findings,
-                observed=[ref for ref, _ in self.reads],
+                observed=[ref for ref, _ in available],
                 adopted=[ref for ref, _ in matches],
                 cases=[e.case for _, e in linked],
                 realized=bool(findings and executed and linked),

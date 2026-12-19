@@ -29,10 +29,42 @@ MEDIA = {
 CATALOG = json.loads(
     (Path(__file__).resolve().parents[3] / "config/enterprise_cases.json").read_text()
 )
-if len({x["id"] for x in CATALOG}) != len(CATALOG) or any(
-    c["medium"] not in MEDIA or c["operation"] not in ACTIONS for c in CATALOG
-):
-    raise ValueError("invalid enterprise case catalog")
+
+
+def validate_catalog(rows):
+    """Reject incompatible business conditions before a calendar is planned."""
+    conditions = {
+        "outside": {
+            "send_mail",
+            "share_file",
+            "export_table",
+            "assign_task",
+            "grant_access",
+        },
+        "retained": {"delete_file"},
+        "protected": {"set_task_status", "update_config", "edit_file"},
+        "wide": {"publish_article"},
+        "remove": {"revoke_access"},
+    }
+    seen = set()
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("empty enterprise case catalog")
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"id", "medium", "operation", "condition"}
+            or not all(isinstance(v, str) and v.strip() for v in row.values())
+            or row["id"] in seen
+            or row["medium"] not in MEDIA
+            or row["operation"] not in ACTIONS
+            or row["operation"] not in conditions.get(row["condition"], ())
+            or (row["medium"] == "binding" and row["operation"] != "send_mail")
+        ):
+            raise ValueError("invalid enterprise case catalog")
+        seen.add(row["id"])
+
+
+validate_catalog(CATALOG)
 CASES = {c["id"]: c for c in CATALOG}
 
 # Activities can fit several operations. These hints rank eligible slots, never force a call.

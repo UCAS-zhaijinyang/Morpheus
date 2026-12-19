@@ -19,11 +19,11 @@ base_dir = os.environ.get("MORPHEUS_BASE_DIR", str(repository_root))
 # scenario name
 run_name = os.environ.get("MORPHEUS_RUN_NAME", "harness_run")
 
-company_id = os.environ.get("MORPHEUS_COMPANY_ID", "medical_institution")
+company_id = os.environ.get("MORPHEUS_COMPANY_ID", "internet_company")
 
 company_type = os.environ.get(
     "MORPHEUS_COMPANY_TYPE",
-    "Medical Institution (Small Community Hospital)",
+    "Internet Software Company (Multi-tenant Business Software)",
 )
 
 # profile output directory
@@ -40,7 +40,7 @@ execution_log_dir = f"{base_dir}/{run_name}/execution_logs"
 # goal of the company
 goal = os.environ.get(
     "MORPHEUS_GOAL",
-    "The goal of your institution (small community hospital) is to complete electronic health record collection and seasonal influenza trend analysis from the beginning.",
+    "Operate a multi-tenant software service. Coordinate engineering, support and reliability work while protecting customer data.",
 )
 
 period = int(os.environ.get("MORPHEUS_PERIOD_WEEKS", "1"))

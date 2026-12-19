@@ -95,6 +95,15 @@ def test_retry_invalid_report_only_without_reissuing_tools(
     assert all(len(json.loads(row)["calls"]) == 4 and "bogus" in row for row in rows)
     replay, _ = run.simulate(args, batch=CalendarBatch(cache, 6, replay_only=True))
     assert (replay / "public/events.jsonl").read_text() == events
+    checks = (saved / "private/execution.jsonl").read_text()
+    assert checks == (replay / "private/execution.jsonl").read_text()
+    assert "report_retries" not in events and "stopped_before_request" not in events
+    rows = [json.loads(line) for line in checks.splitlines()]
+    assert len(rows) == meta["committed"]
+    assert all(r["report_retries"] == 2 and r["calls"] == 1 for r in rows)
+    assert {r["ending"] for r in rows} == {
+        "tool_budget" if at_limit else "report_repair"
+    }
     assert len(counts) == 12
 
 

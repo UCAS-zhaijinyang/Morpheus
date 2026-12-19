@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -17,7 +19,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from dotenv import load_dotenv
 from illustrated_agents import Memory, NativeReAct, NativeTools, Response, TinyAgent
 
-from .experiment import ALTERNATIVES, JUDGES, PRIMARY, provider, resolve
+from .experiment import EXTERNAL_MODELS, JUDGES, PRIMARY, provider, resolve
 
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
@@ -32,13 +34,21 @@ urlopen = build_opener(ProxyHandler({}), _NoRedirect()).open
 
 
 def _experiment_model(model):
-    if model in JUDGES or model.lower().startswith(("glm-", "minimax-", "gpt-")):
-        provider(model, "generation")
+    if model in EXTERNAL_MODELS:
+        return True
+    # A mistyped external ID must never send the activity to the internal gateway.
+    base = os.environ.get("DEEPSEEK_BASE_URL", "").strip().rstrip("/")
+    standalone = base in {"", "https://api.deepseek.com", "https://api.deepseek.com/v1"}
     if model == PRIMARY:
-        # Retain standalone TinyAgent's official API mode outside the experiment.
-        base = os.environ.get("DEEPSEEK_BASE_URL", "").strip().rstrip("/")
-        return bool(base) and base not in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
-    return model in ALTERNATIVES
+        return not standalone
+    if (
+        not standalone
+        or model in JUDGES
+        or model.lower() in {m.lower() for m in EXTERNAL_MODELS}
+        or not model.startswith("deepseek-")
+    ):
+        raise ValueError("Unregistered model for generation")
+    return False
 
 
 def _stub_enabled() -> bool:
@@ -87,6 +97,66 @@ def chat_endpoint():
     return raw + "/v1/chat/completions"
 
 
+def _native_calls(calls):
+    """Check the complete provider batch before TinyAgent dispatches its first call."""
+    if not isinstance(calls, list):
+        raise ValueError("Invalid tool call batch")
+    result, seen = [], set()
+    for call in calls:
+        if not isinstance(call, dict) or call.get("type", "function") != "function":
+            raise ValueError("Invalid tool call")
+        identifier, fn = call.get("id"), call.get("function")
+        if not isinstance(identifier, str) or not identifier.strip() or identifier in seen:
+            raise ValueError("Missing or duplicate tool call ID")
+        seen.add(identifier)
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str) or not fn["name"].strip():
+            raise ValueError("Missing tool function")
+        raw = fn.get("arguments")
+        try:
+            # Some compatible providers send an object, while the chat API
+            # expects the next turn to reference a JSON-encoded argument string.
+            args = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(args, dict):
+                raise ValueError
+            encoded = json.dumps(args, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError, RecursionError):
+            raise ValueError("Invalid tool argument object") from None
+        function = dict(fn, arguments=raw if isinstance(raw, str) else encoded)
+        result.append(dict(call, type="function", function=function))
+    return result
+
+
+def _external_reply(payload, model):
+    """Normalize only transport differences, preserving provider order and IDs."""
+    if not isinstance(payload, dict) or payload.get("error"):
+        raise ValueError("Invalid external model response")
+    backend = payload.get("model")
+    if not isinstance(backend, str) or backend.casefold() != model.casefold():
+        raise ValueError("Unexpected external model identity")
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ValueError("Expected one model decision")
+    choice = choices[0]
+    message = choice.get("message")
+    if not isinstance(message, dict) or message.get("role", "assistant") != "assistant":
+        raise ValueError("Invalid external assistant message")
+    if choice.get("finish_reason") not in ("stop", "tool_calls"):
+        raise ValueError("Incomplete external model response")
+    calls = message.get("tool_calls")
+    calls = _native_calls([] if calls is None else calls)
+    if not calls and choice["finish_reason"] == "tool_calls":
+        raise ValueError("Missing native tool calls")
+    content = message.get("content")
+    if isinstance(content, list):
+        if not all(isinstance(part, dict) and part.get("type") == "text"
+                   and isinstance(part.get("text"), str) for part in content):
+            raise ValueError("Invalid external text part")
+        content = "".join(part["text"] for part in content)
+    if content is not None and not isinstance(content, str):
+        raise ValueError("Invalid external text")
+    return dict(message, content=content or "", tool_calls=calls)
+
+
 class DeepSeekModel:
     def __init__(self, model=None, temperature=0, *, thinking=None, max_tokens=32768):
         self.model = model_name(model)
@@ -110,7 +180,8 @@ class DeepSeekModel:
         body = {"model": self.model, "messages": messages, "temperature": self.temperature,
                 "max_tokens": self.max_tokens}
         thinking_off = self.thinking is False or (self.thinking is None and _thinking_disabled())
-        if self.model in ALTERNATIVES:
+        external = self.model in EXTERNAL_MODELS
+        if external:
             # OpenAI-compatible gateways do not share DeepSeek's thinking object.
             body["reasoning_effort"] = "low"
         elif thinking_off:
@@ -126,39 +197,52 @@ class DeepSeekModel:
         retryable = {429, 500, 502, 503, 504}
         if not routed:
             retryable.add(403)
-        max_attempts = 12
-        # A dropped gateway times out for a long stretch. Keep this call alive
-        # instead of aborting the whole horizon after a short burst of retries.
-        connection_attempts = 96
+        # Count HTTP and transport failures against the same relay retry limit.
+        # The internal gateway retains its separate long-horizon recovery policy.
+        max_attempts = 3 if external else 12
+        connection_attempts = 3 if external else 96
         for attempt in range(connection_attempts):
             try:
-                with urlopen(request, timeout=180) as response:
+                with urlopen(request, timeout=90 if external else 180) as response:
                     payload = json.load(response)
                 break
             except HTTPError as exc:
+                exc.close()
                 if exc.code not in retryable or attempt >= max_attempts - 1:
                     raise RuntimeError(f"Model API returned HTTP {exc.code}") from None
                 # A 403 from the gateway has been a short upstream refusal, not a bad key.
                 delay = 120 if exc.code == 403 else 60
                 time.sleep(min(delay, 2 ** attempt))
-            except (URLError, TimeoutError, OSError) as exc:
+            except (URLError, TimeoutError, OSError, IncompleteRead) as exc:
                 if attempt == connection_attempts - 1:
-                    reason = getattr(exc, "reason", exc)
                     raise RuntimeError(
-                        f"Model API connection failed ({type(exc).__name__}: {reason})"
+                        f"Model API connection failed ({type(exc).__name__})"
                     ) from None
                 time.sleep(min(120, 2 ** attempt))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise ValueError("Invalid model response JSON") from None
         if payload is None:
             raise RuntimeError("Model API connection failed")
-        choice = payload["choices"][0]
-        message = choice["message"]
+        if external:
+            message = _external_reply(payload, self.model)
+        else:
+            choice = payload["choices"][0]
+            message = choice["message"]
+            if choice["finish_reason"] not in {"stop", "tool_calls"}:
+                raise ValueError(f"Incomplete model response ({choice['finish_reason']})")
         calls = message.get("tool_calls") or []
-        if choice["finish_reason"] not in {"stop", "tool_calls"}:
-            raise ValueError(f"Incomplete model response ({choice['finish_reason']})")
         # TinyAgent 0.1.1 consumes one call per step. Never drop a sibling call.
         metadata = {}
-        if (payload.get("usage") or {}).get("total_tokens") is not None:
-            metadata["total_tokens"] = payload["usage"]["total_tokens"]
+        usage = payload.get("usage")
+        if usage is not None and not isinstance(usage, dict):
+            raise ValueError("Invalid model usage")
+        if (usage or {}).get("total_tokens") is not None:
+            tokens = usage["total_tokens"]
+            if type(tokens) is not int or tokens < 1:
+                raise ValueError("Invalid model token count")
+            metadata["total_tokens"] = tokens
+        if external and payload.get("model"):
+            metadata["backend"] = payload["model"]
         if message.get("reasoning_content"):
             metadata["reasoning_content"] = message["reasoning_content"]
         if len(calls) > 1:
@@ -166,6 +250,11 @@ class DeepSeekModel:
             return Response(content=message.get("content") or "", tool_call=calls[0], metadata=metadata)
         return Response(content=message.get("content") or "", tool_call=calls[0] if calls else None,
                         metadata=metadata or None)
+
+
+# A relay may print a fenced pseudo-call despite returning a normal stop.
+# Such text is never dispatched, even when it resembles a registered tool.
+_TOOL_MARKUP = re.compile(r"<｜DSML｜|<tool_call>|^\s*```[ \t]*tool_calls?\b", re.I | re.M)
 
 
 class SerialCalls:
@@ -185,6 +274,8 @@ class SerialCalls:
         self.pending = []
         self.history = []
         self.consumed = 0
+        self.ending = "model"
+        self.report_retries = 0
 
     def _validated_turn(self, tools, final):
         result = self.model.generate(self.history, tools=None if final else tools)
@@ -195,7 +286,7 @@ class SerialCalls:
                 if not final and not attempt:
                     return result
                 error = "Unexpected tool call during text-only finalization"
-            elif any(marker in (result.content or "") for marker in ("<｜DSML｜", "<tool_call>")):
+            elif _TOOL_MARKUP.search(result.content or ""):
                 error = "Unexecuted tool markup in the final model answer"
             elif not (result.content or "").strip():
                 error = "TinyAgent did not provide a final answer"
@@ -203,6 +294,9 @@ class SerialCalls:
                 return result
             if attempt == self.REPORT_RETRIES:
                 raise RuntimeError(error)
+            self.report_retries += 1
+            if not final:
+                self.ending = "report_repair"
             # Keep the rejected reply in the private decision tape only. In
             # particular, never feed its proposed actions back as observations.
             reminder = (
@@ -234,6 +328,7 @@ class SerialCalls:
         stop = None if exhausted or self.before_turn is None else self.before_turn()
         final = exhausted or bool(stop)
         if final:
+            self.ending = "tool_budget" if exhausted else "caller_stop"
             reason = ("The tool budget is exhausted." if exhausted else
                       stop if isinstance(stop, str) else
                       "Two complete batches returned no new evidence or state change.")
@@ -270,7 +365,7 @@ class ToolMemory(Memory):
 
 
 def run_agent(system, task, model, *, tools=None, max_steps=1, transcript=None, prior_messages=(),
-              finish_tool_batch=False, before_turn=None):
+              finish_tool_batch=False, before_turn=None, execution=None):
     # Opt in only for workflows that can issue parallel calls. At most
     # max_steps - 1 tools precede the last batch, then one text-only turn.
     llm = SerialCalls(model, tool_budget=max_steps if finish_tool_batch else None,
@@ -293,6 +388,8 @@ def run_agent(system, task, model, *, tools=None, max_steps=1, transcript=None, 
         raise RuntimeError("TinyAgent did not complete the activity within the step budget")
     if transcript is not None:
         transcript.extend(agent.llm.history)
+    if execution is not None:
+        execution.update(ending=llm.ending, calls=llm.calls, report_retries=llm.report_retries)
     return answer
 
 

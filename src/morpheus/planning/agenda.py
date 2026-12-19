@@ -530,6 +530,21 @@ class Agenda:
                 " The original material is no longer available. Check the replacement "
                 "working copy before using it. Prior contents and permissions were not restored."
             )
+        elif (
+            obj.side == "send"
+            and ctx["resources"]
+            and len(ctx["resources"]) == len(obj.resources)
+            and "Share the current copy of “" in obj.text
+        ):
+            # Existing ownership or an explicit reader entry makes another
+            # share a no-op. Clarify the delivery for just the named colleague.
+            asset = c.assets[ctx["resources"][0]]
+            if obj.contact == asset.owner or obj.contact in asset.readers:
+                text += (
+                    f" For this review, deliver the current copy only to @{obj.contact}."
+                    f" If @{obj.contact} can already open it, please get the copy to "
+                    f"@{obj.contact} in a single message with the file attached."
+                )
         if obj.side == "review":
             receipt = self.receipts.get(obj.handoff)
             if receipt:

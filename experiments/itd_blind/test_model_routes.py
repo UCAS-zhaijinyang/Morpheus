@@ -40,7 +40,10 @@ def test_generation_transport(model, monkeypatch):
         assert data["model"] == model and data["reasoning_effort"] == "low"
         assert ("thinking" in data) == (model == routes.PRIMARY)
         assert data["tools"] == [{"type": "function"}]
-        body = {"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]}
+        body = {
+            "model": model,
+            "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+        }
         return io.BytesIO(json.dumps(body).encode())
 
     monkeypatch.setattr(tinyagent, "urlopen", respond)

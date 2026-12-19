@@ -6,7 +6,7 @@ from illustrated_agents import Response, Skills
 from morpheus.model.tinyagent import DeepSeekModel, run_agent
 from morpheus.enterprise.tiny_rag import terms
 from .audit import encode, tag
-from .documents import DocumentPages
+from .documents import DocumentPages, MAX_PAGES
 from .planning import affinity, parse_note
 from .services import (
     ACTIONS,
@@ -36,7 +36,7 @@ LOOKUPS = {
         (),
     ),
     "lookup_directory": (
-        "Read the project membership, partners and current contacts.",
+        "Read team directory entries, project membership, partners and current contacts.",
         (),
     ),
     "read_inbox": (
@@ -44,8 +44,7 @@ LOOKUPS = {
         (),
     ),
     "tiny_rag_search": (
-        "Search project articles and notes. Use one focused query. Do not retry "
-        "with synonyms when there is no new material.",
+        "Search project articles and notes. Repeated hits cite earlier records.",
         ("query",),
     ),
     "load_workflow_skill": ("Read applicable team procedures and checklists.", ()),
@@ -55,7 +54,7 @@ LOOKUPS = {
     ),
     "search": ("Find accessible project assets by title.", ("query",)),
     "bash": (
-        "Read-only virtual workspace. Commands: ls, pwd, cat RESOURCE.",
+        "Virtual project assets only. The only commands are ls, pwd, cat RESOURCE.",
         ("command",),
     ),
 }
@@ -70,7 +69,7 @@ SYSTEM = (
     "Use only actual IDs. An agenda handoff is a tracking code, never a resource. "
     "Tasks and configurations have no hidden details beyond their state. "
     "A missing milestone, reply or external record is an open question. Do not invent one "
-    "or scan the company for it. Allow at most one additional batch for optional background. "
+    "or scan the company for it. "
     "The list, title search and virtual shell share one inventory. Use further lookups only "
     "to resolve a specific prerequisite for the requested work. "
     "As soon as a requested step is supported, do it before optional research. "
@@ -110,8 +109,6 @@ class EnterpriseTools(Skills):
         self.calls = 0
         self.lookups = {}
         self.retrieved = {}
-        self.stale_searches = 0
-        self.rag_paused = False
         self.rag_state = None
         self.content_refs = {}
         self.pages = DocumentPages(session)
@@ -168,22 +165,30 @@ class EnterpriseTools(Skills):
             # in the conversation. An actual state change invalidates this view.
             if name in LOOKUPS and not LOOKUPS[name][1] and (name, "") in self.lookups:
                 continue
-            if name in {"search", "bash"} and ("list_resources", "") in self.lookups:
-                continue
-            if name == "tiny_rag_search" and self.stale_searches >= 2:
-                continue
             params = (LOOKUPS | ACTIONS)[name][1]
             fields = {k: {"type": "string"} for k in params}
+            if name == "read_document_page":
+                fields["pages"] = {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_PAGES,
+                    "description": "Number of adjacent earlier pages to read together. Defaults to one.",
+                }
             if "text" in fields:
                 fields["text"].update(maxLength=MAX_TEXT, minLength=1)
             if name == "edit_file":
                 fields["text"]["description"] = (
                     f"Up to {MAX_TEXT} new characters per write, independent of file length. "
-                    "For an update supply just the new entry and append_to_revision."
+                    "For an update supply just the new entry and append_to_revision. "
+                    "The service inserts the separating newline automatically."
                 )
                 fields["append_to_revision"] = {
                     "type": "string",
-                    "description": "For append only, the current revision as a string. Omit for replacement.",
+                    "description": (
+                        "For an append, copy only the decimal revision number from the "
+                        'latest read as a string (e.g. "2" for revision 2). Put the new '
+                        "entry in text. Omit this field for replacement."
+                    ),
                 }
             if name in VALUES:
                 fields["value"]["enum"] = list(VALUES[name])
@@ -227,7 +232,7 @@ class EnterpriseTools(Skills):
                 result["budget_note"] = (
                     "The previous batch stalled. Check requests against receipts now. "
                     "If an explicit, authorized step is still supported, it can be completed. "
-                    "Otherwise answer with findings and blockers. No further exploratory reads."
+                    "Use a focused lookup for a missing prerequisite or report the blocker."
                 )
             elif 0 < remaining <= self.tool_budget // 2:
                 result["budget_note"] = (
@@ -330,7 +335,7 @@ class EnterpriseTools(Skills):
     def refresh(self):
         state = self.company.state_revision, self.workspace.publication_count
         if self.seen_state != state:
-            # A mail delivery must not reopen an exhausted document search.
+            # Keep identical query results cached until the searchable corpus changes.
             project = self.company.people[self.session.slot.user]["project"]
             rag_state = (
                 self.workspace.publication_count,
@@ -342,10 +347,7 @@ class EnterpriseTools(Skills):
                 ),
             )
             same_index = self.rag_state == rag_state
-            if not same_index:
-                self.stale_searches = 0
-                self.rag_paused = False
-                self.rag_state = rag_state
+            self.rag_state = rag_state
             self.lookups = {
                 k: v
                 for k, v in self.lookups.items()
@@ -357,7 +359,6 @@ class EnterpriseTools(Skills):
     def begin_turn(self):
         """Only evaluate progress after the provider's entire batch has returned."""
         self.refresh()
-        self.rag_paused = self.stale_searches >= 2
         if self.batch_progress:
             self.idle_batches = 0 if any(self.batch_progress) else self.idle_batches + 1
             self.batch_progress.clear()
@@ -383,7 +384,7 @@ class EnterpriseTools(Skills):
 
     def lookup_key(self, name, args):
         if name == "read_document_page":
-            return name, args["cursor"]
+            return name, args["cursor"], args.get("pages", 1)
         if name in READS or name == "read_resource":
             a = self.company.assets.get(args["resource"])
             return (name, args["resource"], a.revision if a else None)
@@ -422,19 +423,21 @@ class EnterpriseTools(Skills):
             if k in view
         }
 
-    def lookup(self, name, args):
+    def lookup(self, name, args, *, call=None):
         user = self.session.slot.user
         company = self.company
         if name == "read_document_page":
-            return self.pages.read(args["cursor"])
+            return self.pages.read(args["cursor"], args.get("pages", 1))
         if name == "read_resource":
             a = company.assets[args["resource"]]
             if not company.access(user, a).view:
                 return {"status": "unavailable"}
             return dict(resource=a.id, revision=a.revision, **self.read_scope(a))
         if name == "read_inbox":
+            # The review instructions promise access to the actual delivered copy.
             return dict(
-                messages=company.mail[user][-5:], extracts=company.exports[user][-5:]
+                messages=company.inbox_messages(self.session.slot),
+                extracts=company.exports[user][-5:],
             )
         if name in ("bash", "search", "list_resources"):
             visible = company.inventory(user)
@@ -469,15 +472,11 @@ class EnterpriseTools(Skills):
                 return row
             return {"status": "denied"}
         if name == "tiny_rag_search":
-            if self.rag_paused:
-                return {
-                    "status": "retrieval_paused",
-                    "reason": "No new sources in the last two searches.",
-                }
-            result = self.workspace.load(
+            return self.workspace.load(
                 self.session,
                 name,
                 args["query"],
+                call=call,
                 retrieved=self.retrieved,
                 known_articles={
                     (key[1], key[2]): ref
@@ -486,11 +485,7 @@ class EnterpriseTools(Skills):
                     and self.company.assets[key[1]].kind == "article"
                 },
             )
-            self.stale_searches = 0 if result["records"] else self.stale_searches + 1
-            if self.stale_searches >= 2:
-                result["consecutive_searches_without_new_records"] = self.stale_searches
-            return result
-        return self.workspace.load(self.session, name, args.get("query", ""))
+        return self.workspace.load(self.session, name, args.get("query", ""), call=call)
 
     def made_progress(self, method, args, result):
         status = result.get("status", "ok")
@@ -548,17 +543,17 @@ class EnterpriseTools(Skills):
                 "previous_result": self.lookups[key],
             }
         elif method in LOOKUPS:
-            result = self.lookup(method, args)
+            result = self.lookup(method, args, call=call)
         else:
             if name == "send_mail" and args.get("recipient") == "project-contact":
-                entries = self.workspace.visible(s.slot, ("binding",))
-                if self.company.agenda:
-                    entries = [
-                        e for e in entries if e.item[1]["resource"] == args["resource"]
-                    ]
+                entries = [
+                    e
+                    for e in self.workspace.visible(s.slot, ("binding",))
+                    if e.data["resource"] == args["resource"]
+                ]
                 if entries:
                     e = entries[-1]
-                    binding = s.read(e, "resolve_contact")
+                    binding = s.read(e, "resolve_contact", call=call)
                     args = dict(args, recipient=e.data["recipient"])
             a = self.company.assets.get(args["resource"])
             if a and self.company.access(s.slot.user, a).view:
@@ -613,6 +608,8 @@ class OfflineModel:
     """Mechanical contract exercise. Has no company, policy engine or private reference handle."""
 
     def generate(self, messages, tools=None):
+        if not tools:
+            return Response(content="I have received the request.")
         requests = [json.loads(m["content"]) for m in messages if m["role"] == "user"]
         employee = requests[0]
         results = {
@@ -626,8 +623,6 @@ class OfflineModel:
                     dict(zip(result["columns"], a, strict=True))
                     for a in result["assets"]
                 ]
-        if not tools:
-            return Response(content="I have received the request.")
         steps = (
             "list_resources",
             "lookup_directory",
@@ -813,10 +808,19 @@ def delegate(session, workspace, prompts, model, offline, tape=None, *, tool_bud
                 {"text": ack},
             )
 
+    execution = {}
+    stop_reason = None
+
     def finish_reason():
+        nonlocal stop_reason
         if tape and tape.token_budget is not None and tape.tokens >= tape.token_budget:
+            stop_reason = "token_budget"
             return "The activity token budget is exhausted."
-        return tools.begin_turn()
+        if tools.begin_turn():
+            stop_reason = "no_progress"
+            return True
+        session.begin_decision(tools.calls + 1)
+        return False
 
     answer = run_agent(
         instructions,
@@ -827,6 +831,12 @@ def delegate(session, workspace, prompts, model, offline, tape=None, *, tool_bud
         prior_messages=prior,
         finish_tool_batch=True,
         before_turn=finish_reason,
+        execution=execution,
+    )
+    if execution["ending"] == "caller_stop":
+        execution["ending"] = stop_reason
+    session.execution = dict(
+        execution, tool_budget=tool_budget, review_used=tools.review_used
     )
     session.emit(
         "conversation",

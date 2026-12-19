@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 try:
@@ -195,38 +194,3 @@ def parse_llm_json(text: str, expect: type | tuple[type, ...] | None = None) -> 
     if last_err is not None:
         raise last_err
     raise ValueError("Empty LLM JSON output")
-
-
-_TIME_RE = re.compile(r"^\d{1,2}:\d{2}(:\d{2})?$")
-
-
-def normalize_schedule(data: Any) -> list[dict]:
-    """Ensure schedule is a list of {{Time, Activity}} dicts."""
-    if isinstance(data, dict):
-        # unwrap common wrappers
-        for key in ("schedule", "Schedule", "activities", "data"):
-            if key in data and isinstance(data[key], list):
-                data = data[key]
-                break
-        else:
-            if "Time" in data and "Activity" in data:
-                data = [data]
-            else:
-                raise TypeError(f"Unrecognized schedule object keys: {list(data)}")
-
-    if not isinstance(data, list):
-        raise TypeError(f"Schedule must be a list, got {type(data).__name__}")
-
-    cleaned = []
-    for item in data:
-        if not isinstance(item, dict):
-            continue
-        if "Time" not in item or "Activity" not in item:
-            continue
-        time_val = str(item["Time"]).strip()
-        # Normalize HH:MM -> HH:MM:00 when needed by callers later
-        if _TIME_RE.match(time_val):
-            cleaned.append(item)
-    if not cleaned:
-        raise ValueError("No valid schedule items found")
-    return cleaned

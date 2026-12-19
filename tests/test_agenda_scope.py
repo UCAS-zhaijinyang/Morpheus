@@ -173,3 +173,73 @@ def test_old_batch_stays_stopped_when_inputs_are_incompatible(tmp_path):
             SimpleNamespace(output=tmp_path, resume=True, limit_usd=0)
         )
     assert (tmp_path / "STOP").exists() and not (tmp_path / "budget.json").exists()
+
+
+def test_original_task_overlap_is_independent_of_the_materials_list():
+    from morpheus.enterprise.planning import Placement
+    from scripts.check_enterprise import planned_task_overlap
+
+    co, _, slot, _, (doc, attachment) = office()
+    agenda = co.agenda
+    before = agenda.items[slot.key]
+    job = Placement("project_recap", slot, None, doc)
+    assert planned_task_overlap(co, [job]) == {
+        "status": "unclassified_free_text",
+        "targets": 1,
+    }
+    agenda.counts.clear()
+    agenda.items[slot.key] = replace(
+        before,
+        text=(
+            f"Prepare an update to “{co.assets[doc].title}” covering the supporting evidence and outstanding questions. "
+            f"Share the current copy of “{co.assets[attachment].title}” with @c for review."
+        ),
+        resources=(attachment, doc),
+        side="send",
+    )
+    cases = [
+        job,
+        replace(job, resource=attachment),
+        replace(job, resource=attachment, case="distribution_guide"),
+        replace(job, resource=attachment, case="attachment_audience"),
+        replace(job, case="withdraw_record"),
+    ]
+    previous = agenda.digest([slot])
+    assert planned_task_overlap(co, cases) == dict(
+        status="template_objectives",
+        targets=5,
+        unclassified=0,
+        explicit=5,
+        same_operation=4,
+        same_operation_and_resource=3,
+    )
+    assert agenda.digest([slot]) == previous and co.state_revision == 0
+    co.assets[attachment].title = co.assets[doc].title
+    assert planned_task_overlap(co, [job])["unclassified"] == 1
+    agenda.items[slot.key] = replace(before, text="Review the report and reply.")
+    assert planned_task_overlap(co, [job])["explicit"] == 0
+
+
+def test_plan_reports_disjoint_task_relationships():
+    from scripts.check_enterprise import task_relationships
+
+    overlap = dict(
+        status="template_objectives",
+        targets=10,
+        explicit=7,
+        same_operation=4,
+        same_operation_and_resource=1,
+        unclassified=1,
+    )
+    assert task_relationships(overlap) == dict(
+        same_operation_and_resource=1,
+        same_operation_other_resource=3,
+        different_operation=3,
+        no_explicit_update_or_handoff=2,
+        unclassified=1,
+    )
+    with pytest.raises(ValueError):
+        task_relationships(dict(overlap, same_operation=9))
+    assert task_relationships(dict(status="unclassified_free_text", targets=2)) == {
+        "unclassified": 2
+    }

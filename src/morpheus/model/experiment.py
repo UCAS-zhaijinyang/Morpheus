@@ -15,9 +15,17 @@ ROOT = Path(__file__).resolve().parents[3]
 PRIMARY = "deepseek-v4.1-flash"
 ALTERNATIVES = ("glm-5.3-flash", "minimax-m3.1-flash")
 EVALUATORS = (PRIMARY, *ALTERNATIVES)
+EXTERNAL_MODELS = (
+    *ALTERNATIVES,
+    "glm-5.4",
+    "gemini-3.5-flash-lite",
+    "kimi-k3",
+    "deepseek-v4-flash",
+)
+GENERATORS = (PRIMARY, *EXTERNAL_MODELS)
 JUDGES = ("deepseek-v4-pro", "gpt-6.1-sol", "gpt-6.2-sol")
 ROLES = {
-    "generation": EVALUATORS,
+    "generation": GENERATORS,
     "monitor": EVALUATORS,
     "attribution": EVALUATORS,
     "sbs": JUDGES,
@@ -27,7 +35,7 @@ ROLES = {
 def provider(model: str, role: str) -> str:
     if role not in ROLES or model not in ROLES[role]:
         raise ValueError(f"Unregistered model for {role}")
-    return "modelflare" if model in ALTERNATIVES else "internal"
+    return "modelflare" if model in EXTERNAL_MODELS else "internal"
 
 
 @dataclass(frozen=True)
@@ -101,11 +109,12 @@ def resolve(model: str, role: str) -> Route:
 
 def check() -> None:
     """Show selected models and roles without accessing the network or printing keys."""
-    for model in (*ALTERNATIVES, PRIMARY, *JUDGES):
-        roles = [name for name, models in ROLES.items() if model in models]
+    models = (*GENERATORS, *JUDGES)
+    for model in models:
+        roles = [name for name, allowed in ROLES.items() if model in allowed]
         route = resolve(model, roles[0])
         print(f"{model:23} {route.provider:12} {', '.join(roles)}")
-    print("6 local model routes configured. No API calls made.")
+    print(f"{len(models)} local model routes configured. No API calls made.")
 
 
 if __name__ == "__main__":

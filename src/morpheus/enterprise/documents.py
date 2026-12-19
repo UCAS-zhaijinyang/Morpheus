@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 
 PAGE_SIZE = 4096
+MAX_PAGES = 4
 
 
 @dataclass(frozen=True)
@@ -22,8 +23,8 @@ class DocumentPages:
         self.session = session
         self.pending = {}
 
-    def _view(self, page, field):
-        start = max(0, page.end - PAGE_SIZE)
+    def _view(self, page, field, pages=1):
+        start = max(0, page.end - pages * PAGE_SIZE)
         view = {
             field: page.text[start : page.end],
             "content_start": start,
@@ -54,7 +55,9 @@ class DocumentPages:
         )
         return {**row, **self._view(page, field)}
 
-    def read(self, cursor):
+    def read(self, cursor, pages=1):
+        if type(pages) is not int or not 1 <= pages <= MAX_PAGES:
+            return {"status": "invalid_arguments"}
         page = self.pending.get(cursor)
         if page is None:
             return {"status": "unavailable"}
@@ -70,4 +73,4 @@ class DocumentPages:
             # A mailbox copy remains at the original revision even if the
             # sender later edits, revokes access to, or removes the live file.
             result["attachment_reference"] = page.delivery
-        return {**result, **self._view(page, "content")}
+        return {**result, **self._view(page, "content", pages)}

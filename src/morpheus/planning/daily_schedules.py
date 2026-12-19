@@ -87,7 +87,7 @@ def export_weekly_schedule_to_daily(
     feedback = ""
     for attempt in range(config.max_attempt):
         # generate the daily plan
-        output = generate_daily_plan_with_gpt(
+        output = generate_daily_plan(
             week_id=week_id,
             profile_detail=profile_detail,
             id_role_map=id_role_map,
@@ -158,7 +158,7 @@ def export_weekly_schedule_to_daily(
         write_planning_json(day_file, [{**entry, **source} for entry in entries])
 
 
-def generate_daily_plan_with_gpt(
+def generate_daily_plan(
     week_id: int,
     profile_detail: dict,
     id_role_map,

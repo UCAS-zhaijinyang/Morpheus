@@ -276,7 +276,7 @@ main{max-width:1210px;padding:28px 30px 50px;margin:auto}nav,header,.between,.hr
 
 def render(data):
     t = data["totals"]
-    work_context = escape(data.get("work_context") or "project-3.2")
+    work_context = escape(data.get("work_context") or "未记录")
     src = data["scenes"]
     when = data["updated"]
     cap = data["cap"]

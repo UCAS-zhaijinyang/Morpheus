@@ -312,6 +312,7 @@ class CalendarBatch:
             output.days,
             output.labels,
             output.outcomes,
+            output.execution,
             *output.tables.values(),
         ):
             if hasattr(stream, "flush"):

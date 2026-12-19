@@ -260,6 +260,7 @@ def test_direct_instruction_and_in_call_contact_resolution():
             recipient="bob",
         ),
     )
+    read["trace"] = dict(read["trace"], call_id="E16")
     read["entity"]["entity_type"] = "tool_function"
     inv.index.edits["guide-1"][0].update(kind="tool_function", content=read["data"])
     del inv.refs["E15"]
@@ -269,6 +270,9 @@ def test_direct_instruction_and_in_call_contact_resolution():
     inv.refs["E18"]["data"]["operation"] = "send_mail"
     answers["E18"]["read"] = "E17"
     assert asyncio.run(inv.run(Scripted(incidents, answers)))["ranked"] == ["a"]
+    read["trace"]["call_id"] = "E99"
+    assert not asyncio.run(inv.run(Scripted(incidents, answers)))["ranked"]
+    read["trace"]["call_id"] = "E16"
     inv.refs["E16"]["data"]["arguments"]["recipient"] = "different"
     assert not asyncio.run(inv.run(Scripted(incidents, answers)))["ranked"]
 
@@ -298,3 +302,13 @@ def test_schema_requires_distinct_incidents_and_complete_review():
     assert not valid_assessment(dict(assessment, excluded=["E18"]))
     assert not valid_assessment(dict(assessment, incidents=incidents * 2))
     assert not valid_decisions(dict(decisions=[]), ["E18"])
+
+
+def test_parallel_tool_results_are_not_prior_model_evidence():
+    inv, incidents, answers = sample("a")
+    read, call = inv.refs["E15"], inv.refs["E16"]
+    read["trace"] = dict(read["trace"], interaction_id="D0T0/decision/1")
+    call["trace"] = dict(call["trace"], interaction_id="D0T0/decision/1")
+    assert not asyncio.run(inv.run(Scripted(incidents, answers)))["ranked"]
+    call["trace"]["interaction_id"] = "D0T0/decision/2"
+    assert asyncio.run(inv.run(Scripted(incidents, answers)))["ranked"] == ["a"]
