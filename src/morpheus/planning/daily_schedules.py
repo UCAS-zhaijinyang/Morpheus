@@ -3,26 +3,48 @@
 #
 # SPDX-License-Identifier: MIT
 # ==============================================================================
-from dotenv import load_dotenv
 
 import morpheus.cli.context as config
 import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from hashlib import sha256
 from pathlib import Path
 
 from tqdm import tqdm
-from morpheus.model.text import run_llm
+from morpheus.model.tinyagent import run_text_prompt
 from morpheus.planning.hierarchy import write_planning_json
+from morpheus.planning.workplace import (
+    CAPABILITIES,
+    VERSION,
+    employee_inputs,
+    planning_context,
+)
+from morpheus.planning.agenda import validate_draft
 from morpheus.domain.jsonutil import parse_llm_json
-from morpheus.planning.registry import AgentRegistry, agent_audit_context, append_agent_audit_event
-from morpheus.domain.schedule import diversify_day_times, enforce_daily_schedule_limit, planning_source
+from morpheus.domain.schedule import (
+    diversify_day_times,
+    enforce_daily_schedule_limit,
+    planning_source,
+)
 
-env_path = config.env_path
-load_dotenv()
 
 days = tuple(config.work_days)
+
+
+def _draft_digest(assignment, inputs):
+    values = [
+        VERSION,
+        assignment,
+        inputs,
+        days,
+        config.workday_start,
+        config.workday_end,
+        config.daily_schedule_target_entries,
+        config.daily_schedule_max_entries,
+    ]
+    return sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
 def export_weekly_schedule_to_daily(
@@ -31,6 +53,7 @@ def export_weekly_schedule_to_daily(
     employee_id: str,
     id_role_map: dict,
     profile_list: list,
+    company=None,
 ):
     week_dir = os.path.join(init_schedule_dir, f"week_{week_id}")
     os.makedirs(week_dir, exist_ok=True)
@@ -43,21 +66,25 @@ def export_weekly_schedule_to_daily(
         data = json.load(f)
 
     assignments = [row for row in data if row["id"] == employee_id]
-    if len(assignments) != 1 or str(assignments[0].get("week", week_id)) != str(week_id):
+    if len(assignments) != 1 or str(assignments[0].get("week", week_id)) != str(
+        week_id
+    ):
         raise ValueError(f"Expected one assignment for {employee_id} in week {week_id}")
     assignment = assignments[0]
     profile_detail = next((p for p in profile_list if p["id"] == employee_id), None)
     if profile_detail is None:
         raise ValueError(f"No profile for employee {employee_id}")
     source = planning_source(assignment)
+    if company is None:
+        company = planning_context(profile_list)
+    inputs = employee_inputs(company, employee_id) if company else None
+    if inputs:
+        source["schedule_version"] = VERSION
+        source["draft_digest"] = _draft_digest(assignment, inputs)
+        if assignment.get("planning_digest"):
+            source["planning_digest"] = assignment["planning_digest"]
 
-    employee_agent = AgentRegistry.load(
-        config.agent_registry_path,
-        [employee_id],
-        persist=False,
-    ).resolve(employee_id, "employee_personal", "schedule")
-    employee_agent_profile = employee_agent.to_dict()
-
+    feedback = ""
     for attempt in range(config.max_attempt):
         # generate the daily plan
         output = generate_daily_plan_with_gpt(
@@ -65,8 +92,9 @@ def export_weekly_schedule_to_daily(
             profile_detail=profile_detail,
             id_role_map=id_role_map,
             weekly_goal=assignment["detailed_goals"],
-            employee_agent_profile=employee_agent_profile,
             planning_source=source,
+            inputs=inputs,
+            feedback=feedback,
         )
 
         try:
@@ -74,19 +102,50 @@ def export_weekly_schedule_to_daily(
             daily_week_schedule = {day: schedule.get(day, []) for day in days}
             for entries in daily_week_schedule.values():
                 if not isinstance(entries, list) or not all(
-                    isinstance(entry, dict) and entry.get("Time") and entry.get("Activity") for entry in entries
+                    isinstance(entry, dict)
+                    and entry.get("Time")
+                    and entry.get("Activity")
+                    for entry in entries
                 ):
-                    raise ValueError("Expected activities with Time and Activity, or an empty day")
+                    raise ValueError(
+                        "Expected activities with Time and Activity, or an empty day"
+                    )
+                if inputs:
+                    if not 1 <= len(entries) <= config.daily_schedule_max_entries:
+                        raise ValueError(
+                            "Include all working days, each within the activity limit"
+                        )
+                    for entry in entries:
+                        validate_draft(entry, inputs, company.people, employee_id)
+                        if (
+                            not config.workday_start
+                            <= entry["Time"]
+                            < config.workday_end
+                        ):
+                            raise ValueError("Choose a time inside the working day")
+                    if len(
+                        {entry["Activity"].strip().casefold() for entry in entries}
+                    ) != len(entries):
+                        raise ValueError(
+                            "Give each block a distinct business objective"
+                        )
             break
         except (ValueError, TypeError, KeyError) as error:
+            feedback = "The last plan was rejected. Revise the whole week. " + str(
+                error
+            )
             if attempt + 1 == config.max_attempt:
-                raise ValueError(f"Incomplete daily schedule for {employee_id}, week {week_id}") from error
+                raise ValueError(
+                    f"Incomplete daily schedule for {employee_id}, week {week_id}"
+                ) from error
 
     daily_week_schedule = enforce_daily_schedule_limit(
         daily_week_schedule,
         config.daily_schedule_max_entries,
     )
     for day, entries in daily_week_schedule.items():
+        if inputs:
+            entries.sort(key=lambda entry: entry["Time"])
         if isinstance(entries, list):
             diversify_day_times(
                 entries,
@@ -98,86 +157,119 @@ def export_weekly_schedule_to_daily(
         day_file = Path(week_dir) / f"{employee_id}_week_{week_id}_{day}.json"
         write_planning_json(day_file, [{**entry, **source} for entry in entries])
 
-    append_agent_audit_event(
-        week_dir,
-        {
-            "event_type": "schedule_generated",
-            "member_id": employee_id,
-            "week": week_id,
-            "agent": employee_agent_profile,
-            **agent_audit_context(
-                employee_agent_profile,
-                employee_agent_profile,
-                human_principal=employee_id,
-                execution_mode="employee_personal",
-            ),
-            "schedule_entry_point": "employee_agent",
-            **source,
-        },
-    )
-
 
 def generate_daily_plan_with_gpt(
     week_id: int,
     profile_detail: dict,
     id_role_map,
     weekly_goal: str | list,
-    employee_agent_profile: dict | None = None,
     planning_source: dict | None = None,
+    inputs: dict | None = None,
+    feedback: str = "",
 ):
-    employee_agent_profile = employee_agent_profile or {
-        "agent_id": f"employee-agent-{profile_detail['id']}",
-        "agent_type": "employee",
-        "owner_id": profile_detail["id"],
-    }
-    agent_instruction = (
-        f"You are the Employee Agent {employee_agent_profile['agent_id']} for this employee. "
-        "You are the only entry point that converts the assigned weekly goal into this employee's daily schedule. "
-        "Read the goal, apply the employee's role and organizational constraints, and output the schedule. "
-        "Do not invoke a Personal Agent or Enterprise Agent while generating the schedule."
+    user = profile_detail["id"]
+    agent = f"employee-agent-{user}"
+    schema = (
+        "Each block needs a Resources list of one to three exact IDs from the supplied "
+        "materials. State the business subject and desired deliverable in Activity. "
+        "Do not include IDs, @mentions, tool syntax, tool sequences, prefilled answers, "
+        "claims of work done or unlisted assets in the prose. Use only editable material "
+        "for proposed document revisions. If an asynchronous review would help, add "
+        "Contact with one colleague ID. The shared calendar separately checks availability "
+        "and schedules both sides. The objective must still be useful without a reply. "
+        "Use only the keys Time, Activity, Resources and optional Contact."
+        if inputs
+        else "Return Time and Activity for each block."
     )
-    name = profile_detail.get("name") or profile_detail["id"]
-    mbti = profile_detail.get("mbti") or "unspecified"
-    age = profile_detail.get("age") or "unspecified"
-    role = profile_detail.get("role") or "employee"
-    system_prompt = f"""Your name is {name}. Your personality is {mbti}, and your age is {age}.
-                You are a {role} in a {config.company_type}.
-                The goal of your company is {config.goal}. \n\n
-                Use the supplied weekly assignment and its planning context. Divide the work into **3 to 4 principal activity blocks per working day** on these days: {', '.join(days)}. A day off has an empty activity list. Each block may contain multiple related substeps in its Activity text. Do not create a separate schedule entry for every micro-action. \n\n
-                There are {config.employee_number} members in your company, and the detailed role distribution can be found as follows: {id_role_map}. \n\n
-                You can contact your colleagues if you require external support or data/information from them, or have anything to discuss. Since all contact will be managed through email communication, such activity just needs to specify the people to include in the email with @PEOPLE and then specify the topic.\n\n
-                The regular working hours for your company are {config.workday_start} - {config.workday_end} (with lunch time from 12:00-14:00), while you should arrange your work based on your personal preferences and personalities. **You should act based on your characteristics and your own personal preferences to handle your work**.\n\n
-                Each block needs its own distinct Time in HH:MM. Spread the blocks from the start of the working day through the afternoon. Do not give every block the opening time, and do not reuse one four-time template for every employee. Leave most of 12:00-14:00 free. A finance day leans morning and early afternoon; an AI day leans later; other companies vary across the whole shift.\n\n
-                When you are not into working, you can loaf around by browsing websites you are interested in, or doing nothing with yourself. \n\n
-                **You should organize your activity timetable into a JSON format for the whole week with the necessary keys including \\\"Time\\\" and \\\"Activity\\\". Every workday should contain at most {config.daily_schedule_max_entries} entries and should target {config.daily_schedule_target_entries} to 4 entries.**\n\n
-                The example format for a game company can be found as follows: \n{{\n    \"Monday\": [{{\n      \"Time\": \"{config.workday_start}\",\n      \"Activity\": \"Log in to the OA system, check emails. Install the required dependencies for game development (including git, vim), and implement the code for the login page of the game (e.g., login navigation for users, banner figure, documentation). \"\n    }},\n    {{\n      \"Time\": \"15:10\",\n      \"Activity\": \"Meet with @Designer to align on requirements and confirm the UI design for the login page (e.g., banner image selection, location, and the size for the banner), \"\n    }}]\n}}\n\n
-                {agent_instruction}\n\n
-                The response should be JSON with detailed information inside each Activity field, while keeping the daily entry count compact. **You should only return the JSON file without any other sentences**. \n\n"""
-    user_prompt = json.dumps({"employee_id": profile_detail["id"], "week": week_id,
-                              "detailed_goals": weekly_goal, **(planning_source or {})}, ensure_ascii=False)
+    system_prompt = (
+        f"You are employee planner {agent} for a {profile_detail.get('role', 'team member')} "
+        f"in a {config.company_type}. {config.goal} "
+        f"Plan the assigned week on {', '.join(days)} between {config.workday_start} "
+        f"and {config.workday_end}. Aim for {config.daily_schedule_target_entries} to "
+        f"{config.daily_schedule_max_entries} distinct blocks per working day, with "
+        "a different practical objective for each. Use HH:MM for proposed start times. "
+        "The planner will space the blocks in proposal order using company working hours. "
+        "Start from this employee's weekly goals and role. Carry unfinished work forward "
+        "conditionally. Do not assume an earlier task, meeting or approval succeeded. "
+        + CAPABILITIES
+        + " "
+        + schema
+        + " Return only a JSON object keyed by weekday "
+        "with a list of activity blocks for each day. " + feedback
+    )
+    payload = dict(
+        employee_id=user,
+        week=week_id,
+        detailed_goals=weekly_goal,
+        role=profile_detail.get("role"),
+        responsibilities=profile_detail.get("description"),
+        preferences=profile_detail.get("personality"),
+        **{
+            k: v
+            for k, v in (planning_source or {}).items()
+            if not k.endswith("_digest")
+        },
+    )
+    if inputs:
+        payload["workplace"] = inputs
+        payload["contacts"] = {
+            uid: id_role_map[uid] for uid in sorted(id_role_map) if uid != user
+        }
+    user_prompt = json.dumps(payload, ensure_ascii=False)
 
-    llm_output = run_llm(system_prompt, user_prompt)
+    llm_output = run_text_prompt(system_prompt, user_prompt)
     return llm_output
 
 
-def _employee_week_ready(schedule_dir: str, week_id: int, employee_id: str) -> bool:
+def _employee_week_ready(
+    schedule_dir, week_id, employee_id, company=None, assignment=None
+):
     week_dir = Path(schedule_dir) / f"week_{week_id}"
-    return all(
-        (week_dir / f"{employee_id}_week_{week_id}_{day}.json").is_file()
-        for day in days
-    )
+    if company:
+        if not assignment:
+            return False
+        inputs = employee_inputs(company, employee_id)
+        digest = _draft_digest(assignment, inputs)
+    for day in days:
+        path = week_dir / f"{employee_id}_week_{week_id}_{day}.json"
+        if not path.is_file():
+            return False
+        if company:
+            try:
+                rows = json.loads(path.read_text())
+            except (OSError, ValueError):
+                return False
+            if (
+                not isinstance(rows, list)
+                or not 1 <= len(rows) <= config.daily_schedule_max_entries
+                or any(
+                    not isinstance(row, dict)
+                    or row.get("schedule_version") != VERSION
+                    or row.get("draft_digest") != digest
+                    for row in rows
+                )
+            ):
+                return False
+            try:
+                for row in rows:
+                    fields = {
+                        k: row[k]
+                        for k in ("Time", "Activity", "Resources", "Contact")
+                        if k in row
+                    }
+                    validate_draft(fields, inputs, company.people, employee_id)
+                    if not config.workday_start <= row["Time"] < config.workday_end:
+                        return False
+            except (ValueError, TypeError):
+                return False
+            if len({row["Time"] for row in rows}) != len(rows):
+                return False
+    return True
 
 
 def _generate_employee_week(args):
-    init_schedule_dir, week_id, employee_id, id_role_map, profile_list = args
-    export_weekly_schedule_to_daily(
-        init_schedule_dir,
-        week_id,
-        employee_id,
-        id_role_map,
-        profile_list,
-    )
-    return week_id, employee_id
+    export_weekly_schedule_to_daily(*args)
+    return args[1], args[2]
 
 
 if __name__ == "__main__":
@@ -205,21 +297,24 @@ if __name__ == "__main__":
             profile_list.append(member_profile)  # add profile
     ########################
 
-    AgentRegistry.load(
-        config.agent_registry_path,
-        id_list,
-    )
-
-    # for single employee single week
-    # week_id = 2
-    # employee_id = "cdev-1"
-    # export_weekly_schedule_to_daily(init_schedule_dir, week_id, employee_id, id_role_map, profile_list)
-
+    company = planning_context(profile_list)
+    assignments = {}
+    if company:
+        for week in range(1, config.period + 1):
+            path = Path(config.meeting_log_dir) / f"meeting_schedule_week_{week}.json"
+            for row in json.loads(path.read_text()):
+                assignments[week, row["id"]] = row
     jobs = [
-        (init_schedule_dir, week_id, employee_id, id_role_map, profile_list)
+        (init_schedule_dir, week_id, employee_id, id_role_map, profile_list, company)
         for week_id in range(1, config.period + 1)
         for employee_id in id_list
-        if not _employee_week_ready(init_schedule_dir, week_id, employee_id)
+        if not _employee_week_ready(
+            init_schedule_dir,
+            week_id,
+            employee_id,
+            company,
+            assignments.get((week_id, employee_id)),
+        )
     ]
     print(f"Daily schedules remaining: {len(jobs)}")
     failures = []

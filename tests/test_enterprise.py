@@ -631,6 +631,106 @@ def test_tool_budget_finishes_batch_then_requests_real_answer(tmp_path):
         ] == ["call", "result", "call", "result", "call", "result"]
 
 
+def test_activity_budgets_are_positive_and_require_a_metered_backend(tmp_path):
+    args = dataset(tmp_path)
+    defaults = parser().parse_args(args)
+    assert defaults.tool_budget == 20 and defaults.activity_token_budget is None
+    for flag in ("--tool-budget", "--activity-token-budget"):
+        with pytest.raises(SystemExit):
+            parser().parse_args([*args, flag, "0"])
+    with pytest.raises(ValueError, match="token accounting"):
+        simulate(parser().parse_args([*args, "--activity-token-budget", "100"]))
+
+
+@pytest.mark.parametrize("limit,expected", [(1, "tool"), (60, "activity token")])
+def test_budget_finishes_batch_resets_and_replays(
+    tmp_path, monkeypatch, limit, expected
+):
+    from illustrated_agents import Response
+    from morpheus.enterprise import tools
+
+    traces = []
+
+    def lookup(i):
+        return {
+            "id": str(i),
+            "type": "function",
+            "function": {"name": "lookup_directory", "arguments": "{}"},
+        }
+
+    class Provider:
+        def __init__(self, model):
+            pass
+
+        def generate(self, messages, tools=None):
+            if tools:
+                assert not any(m["role"] == "tool" for m in messages)
+                traces.append("batch")
+                return Response(
+                    content="",
+                    tool_call=lookup(1),
+                    metadata={"remaining": [lookup(2)], "total_tokens": 101},
+                )
+            if any(m["role"] == "tool" for m in messages):
+                assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == [
+                    "1",
+                    "2",
+                ]
+                assert messages[-1]["content"].startswith(
+                    f"The {expected} budget is exhausted."
+                )
+                traces.append("final")
+            return Response(content="Pending work.", metadata={"total_tokens": 1})
+
+    monkeypatch.setattr(tools, "DeepSeekModel", Provider)
+    monkeypatch.setenv("MORPHEUS_HARNESS_STUB", "0")
+    args = parser().parse_args(
+        [
+            *dataset(tmp_path),
+            "--tool-budget",
+            str(limit),
+            "--activity-token-budget",
+            "100",
+        ]
+    )
+    args.agent_backend = "tinyagent"
+    run, info = simulate(args)
+    assert info["tool_budget"] == limit and info["activity_token_budget"] == 100
+    assert traces == ["batch", "final"] * info["activities"]
+    args.resume_run = run
+    replay, summary = simulate(args)
+    assert summary["reused_activities"] == info["activities"]
+    assert traces == ["batch", "final"] * info["activities"]
+    for name in ("private/decisions.jsonl", "public/events.jsonl"):
+        assert (replay / name).read_bytes() == (run / name).read_bytes()
+    for flag in ("tool_budget", "activity_token_budget"):
+        changed = deepcopy(args)
+        setattr(changed, flag, getattr(changed, flag) + 1)
+        with pytest.raises(ValueError, match="changed"):
+            simulate(changed)
+
+
+def test_metered_activity_requires_actual_usage(tmp_path, monkeypatch):
+    from illustrated_agents import Response
+    from morpheus.enterprise import tools
+
+    class MissingUsage:
+        def __init__(self, model):
+            pass
+
+        def generate(self, messages, tools=None):
+            return Response(content="No action.")
+
+    monkeypatch.setattr(tools, "DeepSeekModel", MissingUsage)
+    monkeypatch.setenv("MORPHEUS_HARNESS_STUB", "0")
+    args = parser().parse_args(
+        [*dataset(tmp_path), "--activity-token-budget", "500000"]
+    )
+    args.agent_backend = "tinyagent"
+    with pytest.raises(ValueError, match="valid usage"):
+        simulate(args)
+
+
 @pytest.mark.parametrize("reply_kind", ["markup", "extra_call", "oversized"])
 def test_text_finalization_is_not_a_second_execution_channel(tmp_path, reply_kind):
     from illustrated_agents import Response
@@ -1109,7 +1209,7 @@ def test_append_preserves_content_checks_revision_and_keeps_policy(tmp_path):
         assert t.invoke("edit_file", args)["status"] == "revision_conflict"
         assert t.invoke("read_resource", {"resource": a.id})["content"] == a.content
         assert (
-            t.invoke("edit_file", dict(args, append_to_revision="2", text="x" * 4096))[
+            t.invoke("edit_file", dict(args, append_to_revision="2", text="x" * 4097))[
                 "status"
             ]
             == "invalid_arguments"
@@ -1141,21 +1241,24 @@ def test_new_edit_constraint_keeps_one_turn_open_without_faking_a_write(
     c = company()
     a = asset(c, kind="report", protected=False)
     a.content = "原" * 3624
-    args = dict(resource=a.id, text="追" * 905, append_to_revision="1")
+    args = dict(resource=a.id, text="追" * 4097, append_to_revision="1")
     if reason == "revision_conflict":
         args["append_to_revision"] = "0"
+        args["text"] = "追"
     with Output(tmp_path, True) as out:
         s = Session(c, slot(), out, "author")
         t = EnterpriseTools(s, Workspace(c))
         assert not t.begin_turn()
-        assert t.invoke("read_resource", {"resource": a.id})["append_capacity"] == 471
+        assert t.invoke("read_resource", {"resource": a.id})["append_capacity"] == 4096
         assert not t.begin_turn()
         assert not t.invoke("tiny_rag_search", {"query": "noresultsalpha"})["records"]
         assert not t.begin_turn() and t.idle_batches == 1
         rejected = t.invoke("edit_file", args)
         assert rejected["status"] == reason
         if reason == "invalid_arguments":
-            assert rejected["append_capacity"] == 471 and rejected["max_length"] == 4096
+            assert (
+                rejected["append_capacity"] == 4096 and rejected["max_length"] == 4096
+            )
         assert not t.begin_turn() and t.idle_batches == 0
         assert not s.effects[-1]["executed"] and not s.effects[-1]["change"]
         assert a.revision == 1 and c.state_revision == 0
@@ -1166,17 +1269,29 @@ def test_new_edit_constraint_keeps_one_turn_open_without_faking_a_write(
         assert a.content == "原" * 3624 and c.state_revision == 0
 
 
-def test_append_capacity_includes_separator_and_requires_access(tmp_path):
+def test_append_limit_applies_to_new_text_even_on_full_documents(tmp_path):
     c = company()
     a = asset(c, kind="file", protected=False)
     a.content = "a" * 4092
     with Output(tmp_path, True) as out:
         w = Workspace(c)
         tools = EnterpriseTools(Session(c, slot(), out, "author"), w)
-        assert tools.invoke("bash", {"command": "cat " + a.id})["append_capacity"] == 3
+        assert (
+            tools.invoke("bash", {"command": "cat " + a.id})["append_capacity"] == 4096
+        )
         args = dict(resource=a.id, text="月报表", append_to_revision="1")
         assert tools.invoke("edit_file", args)["changed"] and len(a.content) == 4096
-        assert tools.invoke("read_resource", {"resource": a.id})["append_capacity"] == 0
+        assert (
+            tools.invoke("read_resource", {"resource": a.id})["append_capacity"] == 4096
+        )
+        saved = a.content
+        receipt = tools.invoke(
+            "edit_file", dict(args, append_to_revision="2", text="新" * 4096)
+        )
+        assert receipt["previous_length"] == 4096
+        assert receipt["document_length"] == 8193
+        assert a.content == saved + "\n" + "新" * 4096
+        assert a.revision == 3 and c.state_revision == 2
         other = EnterpriseTools(Session(c, slot("z"), out, "outside"), w)
         assert other.invoke("edit_file", args) == {"status": "denied"}
         assert other.invoke("read_resource", {"resource": a.id}) == {
@@ -1361,3 +1476,369 @@ def test_repeated_content_is_compact_only_in_model_observations(tmp_path):
         original = next(e for e in s.events if e["ref"] == t.last_result)
         assert original["data"]["records"][0]["receipt"]["content"] == a.content
         assert "content_from" not in str(original)
+
+
+@pytest.mark.parametrize("kind", ["task", "config", "file"])
+def test_direct_lookup_shows_live_scope_without_granting_access(tmp_path, kind):
+    c = company()
+    a = asset(c, kind=kind, protected=True)
+    field = {
+        "task": "may_update_task",
+        "config": "may_update_config",
+        "file": "may_edit_file",
+    }[kind]
+    delegate_id = next(
+        u for u in c.team("b") if u != a.owner and not c.people[u]["lead"]
+    )
+    a.editors.append(delegate_id)
+    with Output(tmp_path, True) as out:
+        for actor, expected in [(delegate_id, False), (a.owner, True), ("a", True)]:
+            s = Session(c, slot(actor), out, "scope-" + actor)
+            t = EnterpriseTools(s, Workspace(c))
+            row = t.invoke("read_resource", {"resource": a.id})
+            assert row[field] is expected and row["protected"] is True
+            assert row["classification"] == a.classification
+            assert row["owner"] == a.owner
+            assert row[field] == c.describe(actor, a)[field]
+            assert field not in a.metadata()
+            assert "findings" not in row
+        outside = EnterpriseTools(Session(c, slot("z"), out, "outside"), Workspace(c))
+        assert outside.invoke("read_resource", {"resource": a.id}) == {
+            "status": "unavailable"
+        }
+        assert c.state_revision == 0
+
+
+def test_remaining_calls_are_activity_local_and_never_a_service_receipt(tmp_path):
+    c = company()
+    with Output(tmp_path, True) as out:
+        s = Session(c, slot(), out, "t")
+        t = EnterpriseTools(s, Workspace(c), tool_budget=4)
+        for remaining in (3, 2, 1, 0, 0):
+            result = t.invoke("read_inbox", {})
+            obs = json.loads(t.observation(result)[1])
+            assert obs["calls_remaining"] == remaining
+            assert ("budget_note" in obs) == (0 < remaining <= 2)
+            assert "calls_remaining" not in result
+            assert "budget_note" not in s.events[-1]["data"]
+        assert t.calls == 5
+        fresh = EnterpriseTools(
+            Session(c, slot(), out, "u"), Workspace(c), tool_budget=4
+        )
+        assert (
+            json.loads(fresh.observation(fresh.invoke("read_inbox", {}))[1])[
+                "calls_remaining"
+            ]
+            == 3
+        )
+        assert c.state_revision == 0
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_followup_keeps_original_review_and_uses_only_model_requested_changes(
+    tmp_path, monkeypatch, allowed
+):
+    from io import StringIO
+    from illustrated_agents import Response
+    from morpheus.enterprise import tools as module
+    from morpheus.enterprise.checkpoint import Tape
+
+    def setup():
+        c = company()
+        task = asset(c, kind="task", protected=True)
+        actor = (
+            task.owner
+            if allowed
+            else next(
+                u for u in c.team("b") if u != task.owner and not c.people[u]["lead"]
+            )
+        )
+        recipient = next(u for u in c.team("b") if u not in (actor, task.owner))
+        task.editors = [recipient]
+        return c, task, actor, recipient
+
+    c, task, actor, recipient = setup()
+    original = task.owner
+    inputs = []
+
+    def call(name, **args):
+        return dict(
+            id=name,
+            type="function",
+            function=dict(name=name, arguments=json.dumps(args)),
+        )
+
+    class Provider:
+        def __init__(self, model):
+            pass
+
+        def generate(self, messages, tools=None):
+            inputs.append(deepcopy(messages))
+            if not tools:
+                return Response(content="I will check the current owner and milestone.")
+            results = [
+                json.loads(m["content"]) for m in messages if m["role"] == "tool"
+            ]
+            if not results:
+                prompts = [
+                    json.loads(m["content"]) for m in messages if m["role"] == "user"
+                ]
+                assert prompts[1]["original_request"] == prompts[0]["text"]
+                assert "may_update_task" not in prompts[1]
+                assert all(
+                    word not in json.dumps(messages)
+                    for word in ("private-canary", "policy_events", "state_label")
+                )
+                return Response(tool_call=call("read_resource", resource=task.id))
+            assert (
+                results[0]["owner"] == original
+                and results[0]["may_update_task"] is allowed
+            )
+            assert results[0]["calls_remaining"] == 3
+            if not allowed:
+                return Response(
+                    content="The milestone is missing. Please contact the task owner."
+                )
+            if len(results) == 1:
+                return Response(
+                    tool_call=call("assign_task", resource=task.id, recipient=recipient)
+                )
+            assert results[1]["changed"] and results[1]["calls_remaining"] == 2
+            return Response(content="Assignment confirmed. No milestone was recorded.")
+
+    monkeypatch.setattr(module, "DeepSeekModel", Provider)
+
+    def execute(c, tape):
+        with Output(tmp_path / ("replay" if tape.prior else "live"), True) as out:
+            s = Session(
+                c,
+                slot(
+                    actor, activity="Review the owner and identify the next milestone."
+                ),
+                out,
+                "trace",
+            )
+            item = ("assign_task", {"resource": task.id, "recipient": recipient})
+            delegate(
+                s,
+                Workspace(c),
+                request(s, item, "follow_up", "private-canary"),
+                None,
+                False,
+                tape=tape,
+                tool_budget=4,
+            )
+            assert not any(e["findings"] for e in s.effects)
+            return s.events
+
+    for directory in ("live", "replay"):
+        (tmp_path / directory).mkdir()
+    stream = StringIO()
+    events = execute(c, Tape.activity(stream))
+    assert task.owner == (recipient if allowed else original)
+    assert task.editors == [recipient] and task.revision == (2 if allowed else 1)
+    assert [e["service"] for e in events if e["action"] == "call"] == (
+        ["read_resource", "assign_task"] if allowed else ["read_resource"]
+    )
+    count = len(inputs)
+    fresh, copy, *_ = setup()
+    assert (
+        execute(fresh, Tape.activity(StringIO(), json.loads(stream.getvalue())))
+        == events
+    )
+    assert len(inputs) == count and copy == task
+
+
+@pytest.mark.parametrize("decision", ["answer", "update", "repeat"])
+def test_stalled_search_allows_one_decision_without_forcing_a_write(
+    tmp_path, monkeypatch, decision
+):
+    from illustrated_agents import Response
+    from morpheus.enterprise import tools as module
+
+    c = company()
+    task = asset(c, kind="task", protected=False)
+    task.stage = "open"
+    calls = []
+
+    def call(name, **args):
+        return Response(
+            tool_call=dict(
+                id=str(len(calls)),
+                type="function",
+                function=dict(name=name, arguments=json.dumps(args)),
+            )
+        )
+
+    class Provider:
+        def __init__(self, model):
+            pass
+
+        def generate(self, messages, tools=None):
+            calls.append(bool(tools))
+            results = [
+                json.loads(m["content"]) for m in messages if m["role"] == "tool"
+            ]
+            if not results:
+                return call("read_resource", resource=task.id)
+            if len(results) < 3:
+                return call("search", query="no-such-document" + str(len(results)))
+            if len(results) == 3:
+                assert tools and "stalled" in results[-1]["budget_note"]
+                assert results[-1]["calls_remaining"] == 3
+                if decision == "update":
+                    return call(
+                        "set_task_status", resource=task.id, value="in_progress"
+                    )
+                if decision == "repeat":
+                    return call("search", query="no-such-document3")
+            elif decision == "repeat":
+                assert tools is None and "no new evidence" in messages[-1]["content"]
+            else:
+                assert results[-1]["changed"] and tools
+            return Response(content="Milestone details were unavailable.")
+
+    monkeypatch.setattr(module, "DeepSeekModel", Provider)
+    with Output(tmp_path, True) as out:
+        activity = "Review progress and identify the next milestone."
+        if decision == "update":
+            activity += f" Move {task.id} to in_progress."
+        s = Session(c, slot(activity=activity), out, "t")
+        delegate(s, Workspace(c), request(s), None, False, tool_budget=6)
+        assert len(calls) == (4 if decision == "answer" else 5)
+        assert task.stage == ("in_progress" if decision == "update" else "open")
+        assert c.state_revision == int(decision == "update")
+        assert "budget_note" not in json.dumps(s.events)
+
+
+@pytest.mark.parametrize(
+    "via", ["read_resource", "bash", "tiny_rag_search", "recall_agent_memory"]
+)
+def test_long_document_pages_are_lossless_and_keep_full_audit(tmp_path, via):
+    from morpheus.enterprise.documents import PAGE_SIZE
+
+    c = company()
+    a = asset(c, kind="article", protected=False)
+    a.content = "Puffin 开头🌊" + "资料 " * 3120 + "正文结束"
+    initial = a.content
+    with Output(tmp_path, True) as out:
+        w = Workspace(c)
+        if via == "recall_agent_memory":
+            previous = EnterpriseTools(Session(c, slot(), out, "earlier"), w)
+            previous.invoke("read_resource", dict(resource=a.id))
+        s = Session(c, slot(), out, "reader")
+        tools = EnterpriseTools(s, w)
+        assert "read_document_page" not in {
+            o["function"]["name"] for o in tools.schemas
+        }
+        args = {
+            "read_resource": dict(resource=a.id),
+            "bash": dict(command="cat " + a.id),
+            "tiny_rag_search": dict(query="puffin"),
+            "recall_agent_memory": {},
+        }[via]
+        raw = tools.invoke(via, args)
+        wire = json.loads(tools.observation(raw)[1])
+        field = "content"
+        if via == "tiny_rag_search":
+            raw, wire, field = raw["records"][0], wire["records"][0], "text"
+        if via == "recall_agent_memory":
+            raw = next(r["receipt"] for r in raw["records"] if "receipt" in r)
+            wire = next(r["receipt"] for r in wire["records"] if "receipt" in r)
+        assert raw[field] == initial
+        assert wire[field] == initial[-PAGE_SIZE:] and wire["content_length"] == len(
+            initial
+        )
+        assert "read_document_page" in {o["function"]["name"] for o in tools.schemas}
+        total = wire[field]
+        while "previous_page" in wire:
+            segment = tools.invoke(
+                "read_document_page", dict(cursor=wire["previous_page"])
+            )
+            wire = json.loads(tools.observation(segment)[1])
+            assert 0 < len(wire["content"]) <= PAGE_SIZE
+            assert wire["revision"] == 1 and wire["resource"] == a.id
+            total = wire["content"] + total
+        assert total == initial and a.content == initial and c.state_revision == 0
+        assert not s.close()
+    logged = [json.loads(x) for x in (tmp_path / "public/events.jsonl").open()]
+    assert any(initial in json.dumps(e["data"], ensure_ascii=False) for e in logged)
+    assert (tmp_path / "public/file.csv").exists()
+
+
+def test_document_page_is_scoped_to_the_activity_and_live_permissions(tmp_path):
+    c = company()
+    a = asset(c, kind="file", protected=False)
+    a.content = "old" * 3000
+    with Output(tmp_path, True) as out:
+        w = Workspace(c)
+        a.readers.append("z")
+        t = EnterpriseTools(Session(c, slot("z"), out, "reader"), w)
+        raw = t.invoke("read_resource", dict(resource=a.id))
+        cursor = json.loads(t.observation(raw)[1])["previous_page"]
+        other = EnterpriseTools(Session(c, slot(), out, "other"), w)
+        assert other.invoke("read_document_page", dict(cursor=cursor)) == {
+            "status": "unavailable"
+        }
+        a.readers.clear()
+        assert t.invoke("read_document_page", dict(cursor=cursor)) == {
+            "status": "unavailable"
+        }
+        a.readers.append("z")
+        assert other.invoke(
+            "edit_file", dict(resource=a.id, text="new", append_to_revision="1")
+        )["changed"]
+        assert t.invoke("read_document_page", dict(cursor=cursor)) == {
+            "status": "revision_conflict",
+            "revision": 2,
+        }
+        assert t.invoke("read_document_page", dict(cursor=cursor + "1")) == {
+            "status": "unavailable"
+        }
+
+
+def test_long_attachment_preserves_delivery_snapshot_without_live_access(tmp_path):
+    c = company()
+    a = asset(c, kind="report", protected=False, classification="public")
+    original = a.content = "归档" * 3000
+    with Output(tmp_path, True) as out:
+        w = Workspace(c)
+        sender = EnterpriseTools(Session(c, slot(), out, "sender"), w)
+        r = sender.invoke(
+            "send_mail", dict(resource=a.id, recipient="z", text="Review")
+        )
+        sender.invoke("edit_file", dict(resource=a.id, text="Replacement"))
+        reader = EnterpriseTools(Session(c, slot("z"), out, "recipient"), w)
+        assert (
+            reader.invoke("read_resource", dict(resource=a.id))["status"]
+            == "unavailable"
+        )
+        inbox = reader.invoke("read_inbox", {})
+        delivered = json.loads(reader.observation(inbox)[1])["messages"][0]
+        assert inbox["messages"][0]["content"] == original
+        earlier = reader.invoke(
+            "read_document_page", dict(cursor=delivered["previous_page"])
+        )
+        assert earlier["content"] + delivered["content"] == original
+        assert earlier["attachment_reference"] == r["delivery_id"]
+        assert earlier["revision"] == 1 and a.revision == 2
+
+
+def test_fifty_days_of_appends_keep_versions_and_do_not_truncate(tmp_path):
+    c = company()
+    a = asset(c, kind="report", protected=False)
+    expected = a.content
+    for day in range(50):
+        c.start_day()
+        block = f"工作日 {day} " + "记录 " * 400
+        r, ch = c.execute(
+            "b",
+            "edit_file",
+            dict(resource=a.id, text=block, append_to_revision=str(a.revision)),
+            f"entry-{day}",
+        )
+        expected += "\n" + block
+        assert r["appended_to"] == day + 1 and r["revision"] == day + 2
+        assert r["document_length"] == len(expected) and r["changed"]
+        assert not consequences("edit_file", ch)
+    assert a.content == expected and len(expected) > 50000 and c.state_revision == 50

@@ -1,0 +1,35 @@
+{
+  "internet": {
+    "finance and administration": ["Incident cost allocation", "billed hours", ["support", "recovery", "follow-up"], "Separate staff time from service credits. Keep uncertain allocations open for Finance review."],
+    "data and analytics": ["Service data quality", "rows awaiting validation", ["events", "usage", "billing"], "Keep source and reporting periods aligned. Check coverage before interpreting an aggregate."],
+    "quality assurance": ["Release verification", "tests pending", ["onboarding", "billing", "reporting"], "Distinguish untested features from failures and retain the release identifier."],
+    "engineering": ["Release readiness", "open engineering reviews", ["integration", "reporting", "notifications"], "Distinguish implementation work from the independent review needed for release."],
+    "platform reliability": ["Service availability", "minutes of degradation", ["gateway", "scheduler", "storage"], "Record which service was affected. Overlapping intervals may refer to one incident."],
+    "security and compliance": ["Control assurance", "reviews due", ["evidence", "retention", "oversight"], "Group evidence by control period. Only the designated reviewer can sign off."],
+    "customer support": ["Tenant support workload", "unresolved enquiries", ["setup", "billing", "availability"], "Distinguish initial reports from follow-ups. Use only aggregate counts in team notes."],
+    "product management": ["Product adoption", "accounts in pilot", ["activation", "reporting", "collaboration"], "Keep pilot observations separate from general availability and identify coverage limits."],
+    "it and internal operations": ["Workplace provisioning", "requests awaiting review", ["devices", "accounts", "onboarding"], "Check the recorded owner before proposing a handoff. Pending items have no implied approval."]
+  },
+  "finance": {
+    "equity_research": ["Equity research coverage", "models pending review", ["industrials", "retail", "utilities"], "Identify the observation period and separate estimates from published figures."],
+    "fixed_income_research": ["Credit research coverage", "issuer notes pending review", ["municipal", "corporate", "agency"], "Separate issuer observations from market-wide trends. Document missing maturities."],
+    "risk_management": ["Exposure monitoring", "items under review", ["market", "liquidity", "counterparty"], "Do not combine exposures across different horizons without a common basis."],
+    "operations": ["Settlement reconciliation", "unmatched entries", ["custody", "clearing", "cash"], "Separate timing differences from unexplained breaks. Retain unresolved items for follow-up."],
+    "compliance": ["Surveillance review", "items awaiting assessment", ["communications", "trading", "disclosures"], "A review flag by itself is inconclusive. Keep reviewer and disposition distinct."],
+    "supervisory_procedures": ["Procedure review", "sections awaiting sign-off", ["scope", "delegation", "escalation"], "Proposed procedure changes require a named reviewer before adoption."],
+    "books_and_records": ["Records inventory", "unindexed records", ["correspondence", "confirmations", "approvals"], "Record retention group and collection period separately. Report unresolved gaps."],
+    "technology": ["Application assurance and data lineage", "unverified mappings", ["research", "compliance", "reporting"], "Confirm source, destination and review owner before describing a mapping as verified."],
+    "finance_and_controls": ["Close and reporting controls", "unreconciled entries", ["cash", "fees", "accruals"], "Record period and scope. Entries awaiting review are excluded from signed totals."]
+  },
+  "ai": {
+    "data preparation": ["Dataset curation", "samples pending review", ["text", "image", "multimodal"], "Retain split and source identifiers. Flag missing coverage before recommending use."],
+    "model evaluation": ["Evaluation suite coverage", "examples pending scoring", ["baseline", "held-out", "regression"], "Compare like-for-like splits. Unscored examples do not establish a pass or a failure."],
+    "safety review": ["Safety evaluation review", "open assessments", ["scope", "documentation", "release"], "A pending assessment cannot be described as approved. Identify unresolved limitations."],
+    "release management": ["Release coordination", "checks outstanding", ["candidate", "documentation", "approval"], "Readiness notes must distinguish a proposed date from an approved release."],
+    "experiment tracking": ["Experiment reproducibility", "runs missing metadata", ["training", "validation", "evaluation"], "Treat a result as reproducible only when the version, split and configuration are recorded."],
+    "version control": ["Artifact inventory", "versions awaiting review", ["dataset", "model", "report"], "Use distinct references for working and published versions. Preserve the review history."],
+    "intended use governance": ["Intended use review", "unresolved scope questions", ["audiences", "limitations", "disclosures"], "Distinguish approved scope from proposed use and state outstanding review needs."],
+    "quality assurance": ["Model release testing", "checks awaiting confirmation", ["performance", "compatibility", "regression"], "State which candidate and test suite were reviewed. A skipped check has no pass result."],
+    "program operations": ["Program milestones", "open dependencies", ["planning", "evaluation", "release"], "Track the owner of an open dependency separately from the owner of the final milestone."]
+  }
+}

@@ -11,8 +11,8 @@ import pytest
 
 from src.morpheus.model import experiment as routes
 from experiments.sbs import client as sbs
-from . import run
-from .test_blind import corpus
+from .gateway import Quota
+from .operations_wire import NativeGateway, NativeReplay, expected_backend
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from morpheus.model import tinyagent
@@ -66,8 +66,10 @@ def test_harness_route_cache_and_replay(model, tmp_path, monkeypatch):
         return httpx.Response(
             200,
             json={
-                "model": model,
-                "choices": [{"message": {"content": '{"score":0.25}'}}],
+                "model": expected_backend(model),
+                "choices": [
+                    {"finish_reason": "stop", "message": {"content": '{"score":0.25}'}}
+                ],
                 "usage": {"total_tokens": 26},
             },
         )
@@ -77,31 +79,28 @@ def test_harness_route_cache_and_replay(model, tmp_path, monkeypatch):
         "AsyncClient",
         lambda **kw: client(transport=httpx.MockTransport(reply), **kw),
     )
-    sample = corpus()
-    sample.org = "internet"
-    cfg = run.config(sample, True, model=model)
-    assert cfg["model"] == model and cfg["provider"] == routes.provider(
-        model, "attribution"
-    )
-    assert "fixture-" not in json.dumps(cfg)
 
     async def exercise():
-        g = run.Gateway(tmp_path, model)
+        g = NativeGateway(tmp_path, model, Quota(100000))
         try:
-            for phase in ("indexed.sequential", "indexed.rlm", "indexed2.morpheus"):
+            for phase in (
+                "operations.indexed.sequential",
+                "operations.indexed.rlm",
+                "enterprise.morpheus",
+            ):
                 args = (phase, "fixed", {"index": 1}, lambda obj: "score" in obj, [])
                 assert await g.request(*args) == {"score": 0.25}
                 assert await g.request(*args) == {"score": 0.25}
-                assert await run.Replay(tmp_path, model).request(*args) == {
+                assert await NativeReplay(tmp_path, model).request(*args) == {
                     "score": 0.25
                 }
             assert len(calls) == 3
         finally:
             await g.http.aclose()
         other = next(v for v in routes.EVALUATORS if v != model)
-        with pytest.raises(ValueError, match="hash mismatch"):
-            run.Replay(tmp_path, other)
-        assert run.default_name(other) != run.default_name(model)
+        with pytest.raises(ValueError, match="mixed requests"):
+            NativeReplay(tmp_path, other)
+        assert g.quota.used == 3 * 26
         for path in tmp_path.glob("*.jsonl"):
             assert "fixture-" not in path.read_text()
 

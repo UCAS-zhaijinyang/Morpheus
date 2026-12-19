@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from .enterprise_campaign import campaign, read
-from .operations_evaluate import summarize
+from .metrics import summarize
 from .public import METHODS, compact, file_hash, write
 
 

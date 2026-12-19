@@ -1,6 +1,6 @@
 """Small planning adapter built directly on the upstream TinyAgent runtime.
 
-The schedule executor owns the employee-to-Agent work-card loop.  This module
+The schedule executor owns the employee-to-Agent activity loop.  This module
 only converts organizational planning prompts into two auditable text turns
 for the head-council and department-planning stages.
 """

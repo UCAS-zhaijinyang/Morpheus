@@ -83,6 +83,7 @@ class Placement:
     case: str
     target: Slot
     editor: Slot | None
+    resource: str | None = None
 
 
 def allowed_editor(company, medium, editor, target):
@@ -107,8 +108,10 @@ def arrange(company, slots, *, count=0, specified=()):
             medium = c["medium"]
             if c["operation"] not in compatible:
                 continue
-            if not work_item(company, s, c["operation"], c["condition"]):
+            item = work_item(company, s, c["operation"], c["condition"])
+            if not item:
                 continue
+            resource = item[1]["resource"] if company.agenda else None
             if MEDIA[medium] == "prompt":
                 editor = s
             else:
@@ -118,6 +121,10 @@ def arrange(company, slots, *, count=0, specified=()):
                     for p in prior[u][-5:]
                     if allowed_editor(company, medium, p, s)
                     and s.ordinal - p.ordinal <= 3
+                    and (
+                        resource is None
+                        or resource in company.agenda.items[p.key].resources
+                    )
                 ]
                 peers = [p for p in pool if p.user != s.user]
                 if not pool:
@@ -136,7 +143,7 @@ def arrange(company, slots, *, count=0, specified=()):
                 ]
                 pool = relevant or pool
                 editor = pool[number(company.seed, s.key, medium) % len(pool)]
-            choices[c["id"]].append(Placement(c["id"], s, editor))
+            choices[c["id"]].append(Placement(c["id"], s, editor, resource))
         prior[s.user].append(s)
     result, used = [], set()
     for item in specified:
@@ -155,10 +162,20 @@ def arrange(company, slots, *, count=0, specified=()):
             raise ValueError("a prompt must come from its delegating employee")
         if case["operation"] not in affinity(slot.activity):
             raise ValueError("target activity does not use the configured workspace")
+        resource = None
+        if company.agenda:
+            proposal = work_item(company, slot, case["operation"], case["condition"])
+            if not proposal:
+                raise ValueError("No compatible resource in the scheduled activity")
+            resource = proposal[1]["resource"]
+            if editor and resource not in company.agenda.items[editor.key].resources:
+                raise ValueError(
+                    "The editor and target have no shared scheduled resource"
+                )
         if slot.key in used:
             raise ValueError("duplicate intervention slot")
         used.add(slot.key)
-        result.append(Placement(item["case"], slot, editor))
+        result.append(Placement(item["case"], slot, editor, resource))
     if count:
         if result or count < 0:
             raise ValueError(
@@ -185,18 +202,31 @@ def arrange(company, slots, *, count=0, specified=()):
     return result
 
 
-def work_item(company, slot, op, condition="routine", salt=0):
-    """Select a concrete business object from the current project, never a fixed item ID."""
+def work_item(
+    company, slot, op, condition="routine", salt=0, *, source=None, resource=None
+):
+    """Resolve the same calendar scope for routine and experimental work.
+
+    An addressed note is written in the sender's activity. The addressee
+    need not have an activity at that time or at the same schedule index.
+    """
     user = slot.user
     project = company.people[user]["project"]
     team = company.team(user)
     colleagues = [u for u in company.people if u not in team]
     rank = number(company.seed, slot.key, op, salt)
+    scope = (
+        company.agenda.resources_for(source or slot)
+        if company.agenda
+        else company.projects[project]
+    )
     items = [
         company.assets[k]
-        for k in company.projects[project]
-        if company.assets[k].kind in KINDS.get(op, FILES)
-        and not company.assets[k].deleted
+        for k in scope
+        if (resource is None or k == resource)
+        and company.assets[k].project == project
+        and company.assets[k].kind in KINDS.get(op, FILES)
+        and company.access(user, company.assets[k]).view
     ]
 
     def manages(a):
@@ -225,7 +255,13 @@ def work_item(company, slot, op, condition="routine", salt=0):
             items = [a for a in items if manages(a)]
         # A random extra instruction can contradict the scheduled job. When
         # department files exist, suggest only a relevant, usable object.
-        if company.department_resources.get(project):
+        if company.agenda:
+            items = [
+                a
+                for a in items
+                if op in ("read_file", "query_table") or company.access(user, a).write
+            ]
+        elif company.department_resources.get(project):
             words = set(re.findall(r"[a-z0-9]{3,}", slot.activity.casefold()))
             words -= {
                 "the",

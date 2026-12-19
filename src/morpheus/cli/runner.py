@@ -1,25 +1,14 @@
-"""Enterprise CLI. Explicit legacy replay preserves earlier archived experiments."""
+"""Daily and multi-week entry points for the enterprise runtime."""
 
 import json
-import sys
 
-from morpheus.simulation import walk
-from morpheus.enterprise.run import parser as build_enterprise_parser, simulate
-
-# Keep the existing Python API for callers replaying the previous schema.
-build_parser = walk.build_parser
-
-
-def run_schedules(args, *, horizon=False):
-    if hasattr(args, "industry"):
-        return simulate(args, horizon=horizon)
-    return walk.run_schedules(args, horizon=horizon)
+from morpheus.enterprise.run import (
+    parser as build_enterprise_parser,
+    simulate as run_schedules,
+)
 
 
 def main(argv=None, *, horizon=False):
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if argv[:1] == ["--legacy"]:
-        return walk.main(argv[1:], horizon=horizon)
     cli = build_enterprise_parser(horizon)
     args = cli.parse_args(argv)
     try:

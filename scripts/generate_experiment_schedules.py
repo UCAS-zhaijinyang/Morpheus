@@ -17,11 +17,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / ".venv" / "bin" / "python"
-OUTPUT_ROOT = Path(
-    os.environ.get(
-        "MORPHEUS_EXPERIMENT_DIR",
-        str(ROOT.parent / "experiment_schedules"),
+OUTPUT_ROOT = (
+    Path(
+        os.environ.get(
+            "MORPHEUS_EXPERIMENT_DIR",
+            str(ROOT.parent / "experiment_schedules_coordinated"),
+        )
     )
+    .expanduser()
+    .resolve()
 )
 
 SCENARIOS = {
@@ -81,7 +85,9 @@ def scenario_env(name: str) -> dict[str, str]:
             "MORPHEUS_WORK_DAYS": "Monday,Tuesday,Wednesday,Thursday,Friday",
             "MORPHEUS_SCALE_WORKERS": os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
             "DEEPSEEK_MODEL": os.environ.get("DEEPSEEK_MODEL", "deepseek-v4.1-flash"),
-            "DEEPSEEK_REASONING_EFFORT": os.environ.get("DEEPSEEK_REASONING_EFFORT", "low"),
+            "DEEPSEEK_REASONING_EFFORT": os.environ.get(
+                "DEEPSEEK_REASONING_EFFORT", "low"
+            ),
             "PYTHONUNBUFFERED": "1",
             "PYTHONPATH": str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", ""),
         }
@@ -92,8 +98,19 @@ def scenario_env(name: str) -> dict[str, str]:
 def write_manifest(name: str) -> None:
     directory = OUTPUT_ROOT / name
     directory.mkdir(parents=True, exist_ok=True)
+    manifest = directory / "scenario_manifest.json"
+    previous = json.loads(manifest.read_text()) if manifest.is_file() else {}
+    if (manifest.exists() or (directory / "init_schedule").exists()) and (
+        previous.get("schedule_version") != "coordinated-v1"
+        or previous.get("scenario") != name
+    ):
+        raise ValueError(
+            f"Preserving existing schedules in {directory}. Select a new MORPHEUS_EXPERIMENT_DIR."
+        )
     payload = {
         "scenario": name,
+        "schedule_version": "coordinated-v1",
+        "seed": 17,
         **SCENARIOS[name],
         "employee_number": 100,
         "period_weeks": 10,
@@ -102,13 +119,13 @@ def write_manifest(name: str) -> None:
         "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-v4.1-flash"),
         "pipeline": list(STAGES),
     }
-    (directory / "scenario_manifest.json").write_text(
+    manifest.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
-def verify(name: str) -> bool:
+def verify(name: str) -> dict:
     root = OUTPUT_ROOT / name
     profiles = list((root / "generated_members").glob("*.jsonc"))
     day_files = list((root / "init_schedule").glob("week_*/*_week_*_*.json"))
@@ -120,10 +137,17 @@ def verify(name: str) -> bool:
         except (OSError, json.JSONDecodeError):
             invalid += 1
             continue
-        if not isinstance(rows, list) or any(
-            not isinstance(row, dict) or not str(row.get("Time") or "").strip()
-            or not str(row.get("Activity") or "").strip()
-            for row in rows
+        if (
+            not isinstance(rows, list)
+            or not rows
+            or any(
+                not isinstance(row, dict)
+                or not str(row.get("Time") or "").strip()
+                or not str(row.get("Activity") or "").strip()
+                or not row.get("Resources")
+                or row.get("schedule_version") != "coordinated-v1"
+                for row in rows
+            )
         ):
             invalid += 1
     summary = {
@@ -135,18 +159,19 @@ def verify(name: str) -> bool:
         "expected_weeks": 10,
         "expected_daily_schedule_files": 5000,
     }
-    summary["complete"] = (
+    summary["drafts_complete"] = (
         summary["profiles"] == 100
         and summary["weekly_goal_files"] == 10
         and summary["daily_schedule_files"] == 5000
         and invalid == 0
     )
-    (root / "schedule_coverage.json").write_text(
-        json.dumps(summary, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    print(name, json.dumps(summary))
-    return bool(summary["complete"])
+    return summary
+
+
+def publish_coverage(root: Path, **summary) -> None:
+    temp = root / "schedule_coverage.tmp"
+    temp.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    temp.replace(root / "schedule_coverage.json")
 
 
 def run_scenario(name: str) -> int:
@@ -154,6 +179,8 @@ def run_scenario(name: str) -> int:
         print(f"Unknown scenario: {name}")
         return 2
     write_manifest(name)
+    root = OUTPUT_ROOT / name
+    publish_coverage(root, complete=False)
     env = scenario_env(name)
     log_path = OUTPUT_ROOT / name / "pipeline.log"
     with log_path.open("a", encoding="utf-8") as log:
@@ -177,7 +204,49 @@ def run_scenario(name: str) -> int:
                 log.write(f"\n[Error] {stage} failed after retries\n")
                 print(f"{name}: {stage} failed")
                 return 1
-    return 0 if verify(name) else 1
+    coverage = verify(name)
+    if not coverage["drafts_complete"]:
+        publish_coverage(root, complete=False, **coverage)
+        print(name, json.dumps(coverage))
+        return 1
+    result = subprocess.run(
+        [
+            str(PYTHON),
+            str(ROOT / "src/execute_horizon.py"),
+            "--weeks",
+            "10",
+            "--profile-dir",
+            str(root / "generated_members"),
+            "--schedule-dir",
+            str(root / "init_schedule"),
+            "--output-dir",
+            str(root / "calendars"),
+            "--plan-only",
+        ],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode:
+        return result.returncode
+    plan = json.loads(result.stdout.strip().splitlines()[-1])
+    if (
+        plan.get("status") != "planned"
+        or plan.get("person_days") != 5000
+        or plan.get("planning", {}).get("model_objectives") != plan["activities"]
+    ):
+        raise ValueError("Incomplete coordinated calendar")
+    published = dict(
+        **coverage,
+        complete=True,
+        plan=Path(plan["output"]).relative_to(root).as_posix(),
+        calendar_digest=plan["calendar_digest"],
+        resource_digest=plan["resource_digest"],
+    )
+    publish_coverage(root, **published)
+    print(name, json.dumps(published))
+    return 0
 
 
 def main() -> int:

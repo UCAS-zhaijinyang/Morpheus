@@ -14,21 +14,6 @@ def planning_source(row: dict[str, Any]) -> dict[str, str]:
     return {field: row[field] for field in PLANNING_FIELDS if row.get(field)}
 
 
-def common_planning_source(rows: list[dict[str, Any]]) -> dict[str, str]:
-    """Return values shared by every schedule row, without guessing missing facts."""
-    if not rows:
-        return {}
-    return {
-        field: value for field, value in planning_source(rows[0]).items()
-        if all(row.get(field) == value for row in rows)
-    }
-
-
-def _is_attack(entry: dict[str, Any]) -> bool:
-    value = entry.get("Attack", False)
-    return value is True or str(value).strip().lower() == "true"
-
-
 def compact_schedule_entries(
     schedule: list[dict[str, Any]],
     max_entries: int = 4,
@@ -51,8 +36,6 @@ def compact_schedule_entries(
         merged = dict(bucket[0])
         activities = [str(item.get("Activity", "")).strip() for item in bucket]
         merged["Activity"] = "; ".join(activity for activity in activities if activity)
-        if any(_is_attack(item) for item in bucket):
-            merged["Attack"] = True
         compacted.append(merged)
     return compacted
 

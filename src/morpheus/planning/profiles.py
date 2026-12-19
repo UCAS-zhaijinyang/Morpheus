@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: MIT
 # ==============================================================================
-from dotenv import load_dotenv
 
 import json5
 import json
@@ -14,11 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import tqdm
 
-from morpheus.model.text import run_llm
-from morpheus.planning.registry import generate_agent_registry
-
-env_path = config.env_path
-load_dotenv()
+from morpheus.model.tinyagent import run_text_prompt
 
 
 def get_member_profile(role, id, ip, existing_profiles):
@@ -47,7 +42,7 @@ def get_member_profile(role, id, ip, existing_profiles):
 The profile must include name, role, mbti, description, personality, and age. age must be an integer you choose for this person, from 22 to 65.
 {feedback}
 """
-        llm_output = run_llm(system_prompt, user_prompt)
+        llm_output = run_text_prompt(system_prompt, user_prompt)
         output = llm_output
 
         if "```jsonc" in output:
@@ -170,22 +165,3 @@ if __name__ == "__main__":
     if len(existing_profiles) != len(jobs):
         print(f"[Error] Profiles incomplete: {len(existing_profiles)}/{len(jobs)}")
         sys.exit(1)
-
-    registry_path = config.agent_registry_path
-    if os.path.exists(registry_path):
-        try:
-            saved = json.load(open(registry_path, encoding="utf-8"))
-            if saved.get("generation_context", {}).get("employee_count") == len(existing_profiles):
-                print(f"[WARNING] Agent registry already exists at {registry_path}.")
-                sys.exit(0)
-        except (OSError, json.JSONDecodeError, AttributeError):
-            pass
-
-    generate_agent_registry(
-        config.agent_registry_path,
-        company_type=config.company_type,
-        goal=config.goal,
-        business_context=company_config,
-        member_ids=[profile["id"] for profile in existing_profiles],
-        max_attempt=config.max_attempt,
-    )

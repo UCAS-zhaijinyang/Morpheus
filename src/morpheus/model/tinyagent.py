@@ -44,19 +44,7 @@ def _experiment_model(model):
 def _stub_enabled() -> bool:
     """Return whether deterministic TinyAgent replay is explicitly enabled."""
 
-    # Import lazily.  The runtime is also used by small tooling and tests that
-    # do not need the full Morpheus configuration module.
-    try:
-        import morpheus.cli.context as config
-
-        configured = getattr(config, "harness_stub_mode", False)
-    except ImportError:
-        configured = False
-    return bool(
-        configured
-        or os.environ.get("MORPHEUS_HARNESS_STUB", "").lower()
-        in {"1", "true", "yes"}
-    )
+    return os.environ.get("MORPHEUS_HARNESS_STUB", "").lower() in {"1", "true", "yes"}
 
 
 def harness_text_backend() -> str:
@@ -169,6 +157,8 @@ class DeepSeekModel:
             raise ValueError(f"Incomplete model response ({choice['finish_reason']})")
         # TinyAgent 0.1.1 consumes one call per step. Never drop a sibling call.
         metadata = {}
+        if (payload.get("usage") or {}).get("total_tokens") is not None:
+            metadata["total_tokens"] = payload["usage"]["total_tokens"]
         if message.get("reasoning_content"):
             metadata["reasoning_content"] = message["reasoning_content"]
         if len(calls) > 1:
@@ -183,6 +173,9 @@ class SerialCalls:
     # A single reply may contain several calls. Bound overrun before dispatching
     # any part of an oversized batch, and leave room for a final text turn.
     MAX_BATCH = 64
+    # A rejected text answer never authorizes a tool invocation. Re-ask only
+    # for the report, through the same metered, replayable provider.
+    REPORT_RETRIES = 2
 
     def __init__(self, model, *, tool_budget=None, before_turn=None):
         self.model = model
@@ -193,6 +186,43 @@ class SerialCalls:
         self.history = []
         self.consumed = 0
 
+    def _validated_turn(self, tools, final):
+        result = self.model.generate(self.history, tools=None if final else tools)
+        if self.tool_budget is None:
+            return result
+        for attempt in range(self.REPORT_RETRIES + 1):
+            if result.tool_call:
+                if not final and not attempt:
+                    return result
+                error = "Unexpected tool call during text-only finalization"
+            elif any(marker in (result.content or "") for marker in ("<｜DSML｜", "<tool_call>")):
+                error = "Unexecuted tool markup in the final model answer"
+            elif not (result.content or "").strip():
+                error = "TinyAgent did not provide a final answer"
+            else:
+                return result
+            if attempt == self.REPORT_RETRIES:
+                raise RuntimeError(error)
+            # Keep the rejected reply in the private decision tape only. In
+            # particular, never feed its proposed actions back as observations.
+            reminder = (
+                "The previous response was rejected. No action in it was executed. "
+                "Report only results confirmed by the recorded observations and "
+                "identify outstanding work. Use ordinary prose without tool syntax."
+                if not attempt else
+                "Answer in two short sentences. What was confirmed? What remains "
+                "unresolved? Do not include code, tags, or function calls."
+            )
+            if final:
+                self.history[-1] = {
+                    "role": "user",
+                    "content": self.history[-1]["content"] + " " + reminder,
+                }
+            else:
+                self.history.append({"role": "user", "content": reminder})
+            final = True
+            result = self.model.generate(self.history, tools=None)
+
     def generate(self, messages, tools=None):
         if self.pending:
             return Response(content="", tool_call=self.pending.pop(0))
@@ -201,9 +231,11 @@ class SerialCalls:
         self.history.extend(row for row in messages[self.consumed:] if row["role"] != "assistant")
         self.consumed = len(messages)
         exhausted = self.tool_budget is not None and self.calls >= self.tool_budget
-        final = exhausted or bool(self.before_turn and self.before_turn())
+        stop = None if exhausted or self.before_turn is None else self.before_turn()
+        final = exhausted or bool(stop)
         if final:
             reason = ("The tool budget is exhausted." if exhausted else
+                      stop if isinstance(stop, str) else
                       "Two complete batches returned no new evidence or state change.")
             self.history.append({
                 "role": "user",
@@ -212,18 +244,12 @@ class SerialCalls:
                            "Cover the original request and any follow-up separately. "
                            "Do not request, simulate or format additional tool calls.",
             })
-        result = self.model.generate(self.history, tools=None if final else tools)
-        if self.tool_budget is not None and not result.tool_call and any(
-            marker in (result.content or "") for marker in ("<｜DSML｜", "<tool_call>")
-        ):
-            raise RuntimeError("Unexecuted tool markup in the final model answer")
+        result = self._validated_turn(tools, final)
         turn = {"role": "assistant", "content": result.content}
         reasoning = (result.metadata or {}).get("reasoning_content")
         if reasoning:
             turn["reasoning_content"] = reasoning
         if result.tool_call:
-            if final:
-                raise RuntimeError("Unexpected tool call during text-only finalization")
             self.pending = list((result.metadata or {}).get("remaining", ()))
             batch = 1 + len(self.pending)
             if self.tool_budget is not None and batch > self.MAX_BATCH:

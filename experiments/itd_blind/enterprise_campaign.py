@@ -14,23 +14,48 @@ from .enterprise import Publications, detect, sanitize
 from .enterprise_attribution import THRESHOLD
 from .gateway import Quota
 from .monitors import configure
-from .operations_check import TransportCheck
 from .operations_wire import NativeGateway, NativeReplay
 from .public import METHODS, WINDOW, compact, digest, file_hash, write
 
 
-class Transport(TransportCheck):
+class Transport:
+    """Use conspicuous, constant responses solely to exercise upstream model calls."""
+
+    def __init__(self):
+        self.requests = Counter()
+        self.characters = Counter()
+        self.longest = Counter()
+        self.paged_days = 0
+
     async def request(self, phase, system, data, valid, audit):
+        self.requests[phase] += 1
+        size = len(system) + (
+            len(data) if isinstance(data, str) else len(compact(data))
+        )
+        self.characters[phase] += size
+        self.longest[phase] = max(size, self.longest[phase])
+        if (
+            phase.endswith(".rlm")
+            and data.get("latest")
+            and data["latest"].get("pages", 1) > 1
+        ):
+            self.paged_days += 1
+        audit.append([phase, "offline-transport-only"])
         if phase == "enterprise.morpheus":
-            reply = dict(
+            result = dict(
                 score=0.0, rationale="OFFLINE_TRANSPORT_ONLY", incidents=[], excluded=[]
             )
-            if not valid(reply):
-                raise ValueError("incompatible enterprise assessment")
-            self.requests[phase] += 1
-            audit.append([phase, "offline-transport-only"])
-            return reply
-        return await super().request(phase, system, data, valid, audit)
+        elif phase.endswith(".summary"):
+            result = {"summary": "OFFLINE_TRANSPORT_ONLY"}
+        elif phase.endswith(".rlm") and data["latest"] is None:
+            result = {"cmd": "DAY " + data["available_dates"][-1]}
+        else:
+            result = {"score": 0.0, "rationale": "OFFLINE_TRANSPORT_ONLY"}
+            if phase.endswith(".rlm"):
+                result.update(cmd="FINAL")
+        if not valid(result):
+            raise RuntimeError("incompatible offline response")
+        return result
 
 
 def read(path):
@@ -71,6 +96,10 @@ def configuration(run, model, mode):
                 "operations_mole",
                 "indexed",
                 "operations_wire",
+                "public",
+                "gateway",
+                "views",
+                "monitors",
             )
         },
     )

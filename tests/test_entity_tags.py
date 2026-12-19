@@ -1,147 +1,71 @@
+"""Enterprise audit records carry observable identities independently of labels."""
+
 import json
-import sys
-from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-from morpheus.recording.schema import (  # noqa: E402
-    EntityTag,
-    StateLabel,
-    TraceTag,
-    new_event,
-)
-from morpheus.recording.person_day import _provenance_rows  # noqa: E402
-from morpheus.simulation.activity import simulate_activity  # noqa: E402
+from morpheus.enterprise.audit import Session, tag
+from morpheus.enterprise.planning import Slot
+from morpheus.recording import EntityTag, StateLabel, TraceTag
 
 
-def test_interaction_entities_share_a_common_tag_shape():
-    event = new_event(
-        "agent_tool_call",
-        employee_id="employee-1",
-        week=2,
-        date="Tuesday",
-        sim_time="11:00",
-        schedule_index=3,
-        entity_tags=[
-            EntityTag("tiny_rag_search", "tool", operation="register"),
-            {"entity_id": "handover/status", "entity_type": "rag_document",
-             "operation": "read", "revision": 2},
-        ],
-        state_label={"behavior": "abnormal", "threat": "adopted", "role": "agent"},
+def test_shared_entity_joins_distinct_employee_traces_by_version():
+    company = SimpleNamespace(
+        industry="ai",
+        agenda=None,
+        people={x: {"department": "Research"} for x in ("a", "b")},
+    )
+    output = SimpleNamespace(counter=0)
+
+    def activity(user, index):
+        return Session(
+            company,
+            Slot(user, 2, "Monday", index, "11:00", "Review", 0),
+            output,
+            "trace-" + user,
+        )
+
+    editor, reader = activity("a", 0), activity("b", 1)
+    first = tag("note1", "article", 2)
+    editor.emit("employee", "publish", first, {"text": "test"})
+    reader.emit(
+        "tiny_rag_search",
+        "read",
+        tag("note1", "article", 2),
+        {"text": "test"},
+        call="c1",
+    )
+    published, consumed = editor.events[-1], reader.events[-1]
+    assert published["entity"] == consumed["entity"] != tag("note1", "article", 3)
+    assert published["trace"]["employee_id"] == "a"
+    assert consumed["trace"]["employee_id"] == "b"
+    assert consumed["trace"]["agent_id"] == "agent/b"
+    assert consumed["trace"]["call_id"] == "c1"
+    assert published["trace"]["trace_id"] != consumed["trace"]["trace_id"]
+    assert "threat" not in json.dumps(editor.events + reader.events)
+    assert (
+        StateLabel(behavior="abnormal", threat="executed").to_dict()["threat"]
+        == "executed"
     )
 
-    assert event["trace_tag"] == {
-        "trace_id": event["trace_id"],
-        "event_id": event["event_id"],
-        "parent_event_id": None,
-        "employee_id": "employee-1",
-        "agent_id": None,
-        "week": 2,
-        "date": "Tuesday",
-        "sim_time": "11:00",
-        "schedule_index": 3,
-        "activity_trace_id": None,
-        "source_trace_ids": [],
-    }
-    assert event["entity_tags"][1]["entity_id"] == "handover/status"
-    assert event["entity_tags"][1]["revision"] == 2
-    assert event["state_label"]["threat"] == "adopted"
-    json.dumps(event)
+
+def test_serializable_tags_retain_source_links():
+    entity = EntityTag("doc", "article", revision=2, source_entity_id="draft")
+    assert entity.to_dict()["source_entity_ids"] == ["draft"]
+    assert entity.to_dict()["entity_revision"] == 2
+    trace = TraceTag(trace_id="t", source_trace_ids=["write"], causal_edge_ids=["edge"])
+    assert json.loads(json.dumps(trace.to_dict()))["causal_edge_ids"] == ["edge"]
+    assert trace.to_dict()["source_trace_ids"] == ["write"]
 
 
-def test_event_accepts_explicit_trace_and_state_tags():
-    event = new_event(
-        "agent_tool_result",
-        trace_tag=TraceTag(trace_id="activity-1", source_trace_ids=["write-1"]),
-        state_label=StateLabel(behavior="abnormal", threat="executed", source_kind="employee"),
-    )
-    assert event["trace_tag"]["trace_id"] == "activity-1"
-    assert event["trace_tag"]["event_id"] == event["event_id"]
-    assert event["trace_tag"]["source_trace_ids"] == ["write-1"]
-    assert event["state_label"]["source_kind"] == "employee"
+@pytest.mark.parametrize("args", [("", "file"), ("doc", " "), (None, "file")])
+def test_entity_rejects_missing_identity(args):
+    with pytest.raises(ValueError):
+        EntityTag(*args)
 
 
-def test_tags_reject_unknown_state_values():
-    with pytest.raises(ValueError, match="unsupported threat state"):
-        StateLabel(threat="unknown")
-
-
-def test_provenance_rows_expose_source_entity_tags_without_truth_labels():
-    rows = _provenance_rows(
-        [{"service": "tiny_rag_search", "week": 1, "date": "Tuesday", "ts": "11:00", "args": {
-            "data": {"documents": [{"document_id": "handover/status", "revision": 2}]}
-        }}],
-        {("handover/status", 2): [{
-            "employee_id": "employee-2", "week": 1, "date": "Monday", "sim_time": "10:00",
-            "object_id": "handover/status", "revision": 2, "content": "reviewed",
-        }]},
-    )
-    assert rows[0]["source_entity_ids"] == ["handover/status@r2"]
-    assert "source_write_id" not in rows[0]
-    assert "principal_id" not in rows[0]
-
-
-def _revision_writers():
-    return {
-        ("handover/status", 2): [
-            {"employee_id": "employee-a", "week": 1, "date": "Monday", "sim_time": "09:00", "object_id": "handover/status",
-             "revision": 2, "content": "draft", "_trace_id": "trace-a"},
-            {"employee_id": "employee-b", "week": 1, "date": "Monday", "sim_time": "10:00", "object_id": "handover/status",
-             "revision": 2, "content": "altered", "_trace_id": "trace-b"},
-        ]
-    }
-
-
-def _revision_writes():
-    return {
-        ("handover/status", 2): [
-            {"write_id": "write-a", "trace_id": "trace-a", "author_id": "employee-a"},
-            {"write_id": "write-b", "trace_id": "trace-b", "author_id": "employee-b"},
-        ]
-    }
-
-
-def test_shared_revision_never_resolves_from_threat_labels():
-    rows = _provenance_rows(
-        [{"service": "tiny_rag_search", "week": 1, "date": "Tuesday", "ts": "11:00", "args": {
-            "data": {"documents": [{"document_id": "handover/status", "revision": 2}]}
-        }}],
-        _revision_writers(), _revision_writes(),
-    )
-    assert {r["employee_id"] for r in rows} == {"employee-a", "employee-b"}
-    for r in rows:
-        assert r["provenance_status"] == "ambiguous" and r["source_trace_id"] is None
-        assert r["candidate_entity_ids"] == ["trace-a","trace-b"]
-        assert not {"intent","principal_id","source_write_id","_trace_id"}.intersection(r)
-
-
-def test_runtime_separates_registered_tool_call_and_result_entities():
-    class ReadPlan:
-        def plan_reads(self, order, conversation, tools):
-            return ["tiny_rag_search", "lookup_work_card"]
-
-        def __call__(self, visible):
-            return {"tool": "file_work_note", "arguments": {
-                "record_ids": ["card-1"], "recipient": "tray-A", "value": "draft"}}
-
-    trace = simulate_activity(
-        employee_id="employee-1", activity="Prepare the scheduled handover", sim_time="10:00",
-        context={"week": 1, "date": "Monday", "schedule_index": 0}, agent_policy=ReadPlan(),
-    )
-    calls = [event for event in trace["events"] if event["event_type"] == "agent_tool_call"]
-    results = [event for event in trace["events"] if event["event_type"] == "agent_tool_result"]
-    assert calls and results
-    by_id = {event["event_id"]: event for event in calls}
-    for result in results:
-        call = by_id[result["call_id"]]
-        assert call["entity_type"] == "tool_call"
-        assert result["entity_type"] == "tool_result"
-        assert call["entity_id"] != result["entity_id"]
-        assert call["parent_entity_id"] == f"tool:{call['tool_name']}"
-        assert result["parent_entity_id"] == call["entity_id"]
-        assert result["interaction_id"] == call["interaction_id"]
-    registered = {row["entity_id"] for row in trace["agent"]["tool_entities"]}
-    assert {call["parent_entity_id"] for call in calls} <= registered
-
+@pytest.mark.parametrize("values", [{"threat": "unknown"}, {"behavior": "invalid"}])
+def test_state_rejects_unknown_values(values):
+    with pytest.raises(ValueError):
+        StateLabel(**values)

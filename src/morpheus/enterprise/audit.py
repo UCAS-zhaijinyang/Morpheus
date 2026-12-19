@@ -116,6 +116,7 @@ class Output(ExitStack):
                     view = e["data"]["kind"]
                 if service in (
                     "read_file",
+                    "read_document_page",
                     "edit_file",
                     "share_file",
                     "delete_file",
@@ -224,11 +225,14 @@ class Session:
         self.trace = trace
         self.activity = activity or slot.activity
         self.events, self.effects, self.reads = [], [], []
+        details = {"text": self.activity, **company.people[slot.user]}
+        if company.agenda:
+            details["agenda"] = company.agenda.context(slot)
         self.emit(
             "employee",
             "activity",
             tag(trace, "activity"),
-            {"text": self.activity, **company.people[slot.user]},
+            details,
         )
 
     def emit(self, service, action, entity, data, call=None):
@@ -314,6 +318,7 @@ class Session:
                         read=ref,
                         publication=edition.publication,
                         case=edition.case,
+                        resource=edition.item[1]["resource"],
                         exposed=True,
                         adopted=bool(adopted),
                         state_label=StateLabel(

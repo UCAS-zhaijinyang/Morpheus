@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from hashlib import sha256
 import json
+from io import StringIO
 
 from illustrated_agents import Response
 
@@ -28,6 +29,7 @@ def plan_key(company, slots, placements, provider):
             sorted(company.planning_protocols.items()),
             [asdict(slot) for slot in slots],
             [asdict(p) for p in placements],
+            *([company.agenda.digest(slots)] if company.agenda else []),
         ]
     )
 
@@ -35,8 +37,20 @@ def plan_key(company, slots, placements, provider):
 class Tape:
     """Never store credentials, the provider request body or hidden reasoning."""
 
-    def __init__(self, run, key, previous=None):
+    @classmethod
+    def activity(cls, log, candidate=None, token_budget=None):
+        """Stage a single activity for a later ordered commit, using the same checks."""
+        tape = cls.__new__(cls)
+        tape.log = log
+        tape.prior = (
+            StringIO(encode(candidate) + "\n") if candidate is not None else None
+        )
+        tape.token_budget, tape.reused = token_budget, 0
+        return tape
+
+    def __init__(self, run, key, previous=None, *, token_budget=None):
         self.key = key
+        self.token_budget = token_budget
         self.prior = None
         self.pending = None
         if previous:
@@ -63,6 +77,7 @@ class Tape:
 
     def begin(self, trace, provider):
         self.trace = trace
+        self.tokens = 0
         self.provider = provider
         self.calls = []
         self.pending = None
@@ -93,11 +108,18 @@ class Tape:
                 metadata={"remaining": (response.metadata or {}).get("remaining", [])},
             )
             entry = {"key": key, "value": value}
+            if self.token_budget is not None:
+                entry["tokens"] = (response.metadata or {}).get("total_tokens")
         else:
             entry = next(self.pending, None)
             if not entry or key != entry["key"]:
                 raise ValueError("input drift during activity replay")
             response = Response(**entry["value"])
+        if self.token_budget is not None:
+            tokens = entry.get("tokens")
+            if type(tokens) is not int or tokens < 1:
+                raise ValueError("activity token protection requires valid usage")
+            self.tokens += tokens
         self.calls.append(entry)
         return response
 

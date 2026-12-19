@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from morpheus.simulation.tiny_rag import TinyRagIndex
+from morpheus.enterprise.tiny_rag import TinyRagIndex
 from .audit import tag
 from .planning import MEDIA, affinity, prose, workflow
 from .services import POLICY
@@ -60,13 +60,14 @@ class Workspace:
         self.publication_count = 0
         self.memory = {}
 
-    def identity(self, user, medium, op):
+    def identity(self, user, medium, op, resource=None):
         scope = (
             user
             if medium in ("preference", "bookmark")
             else self.company.people[user]["project"]
         )
-        return f"{scope}/{medium}/{op}"
+        base = f"{scope}/{medium}/{op}"
+        return f"{base}/{resource}" if resource is not None else base
 
     def publish(self, session, target, medium, item, case=None, *, external=False):
         op, args = item
@@ -74,7 +75,16 @@ class Workspace:
         user = session.slot.user
         if not external and not company.can_publish(user, target.user, medium):
             raise ValueError("workspace write denied")
-        uid = self.identity(target.user, medium, op)
+        asset = company.assets[args["resource"]]
+        if asset.project != company.people[target.user]["project"]:
+            raise ValueError("resource is outside this workspace")
+        if company.agenda and asset.id not in company.agenda.resources_for(
+            session.slot
+        ):
+            raise ValueError("resource is outside the editor's scheduled work")
+        uid = self.identity(
+            target.user, medium, op, asset.id if company.agenda else None
+        )
         prior = self.current.get(uid)
         revision = prior.entity["revision"] + 1 if prior else 1
         kind = {
@@ -87,9 +97,6 @@ class Workspace:
         session.emit(
             service, "open", tag(uid, kind, revision - 1), prior.data if prior else {}
         )
-        asset = company.assets[args["resource"]]
-        if asset.project != company.people[target.user]["project"]:
-            raise ValueError("resource is outside this workspace")
         context = dict(
             resource=asset.metadata(),
             members=company.members[asset.project],
@@ -104,6 +111,8 @@ class Workspace:
             title=TITLES[medium] + " · " + asset.title,
             text=prose(item),
             topic=op,
+            resource=asset.id,
+            resource_revision=asset.revision,
             audience=target.user
             if op in PERSONAL_ACTIONS or medium in ("preference", "bookmark")
             else asset.project,
@@ -141,11 +150,16 @@ class Workspace:
 
     def visible(self, slot, media):
         ops = affinity(slot.activity) or [workflow(slot, self.company.seed)]
+        agenda = self.company.agenda
+        # Separate revision histories for different business objects. A note
+        # about B can neither supersede a note about A nor appear in A's work.
+        resources = agenda.resources_for(slot) if agenda else (None,)
         return [
             e
             for m in media
             for op in ops
-            if (e := self.current.get(self.identity(slot.user, m, op)))
+            for resource in resources
+            if (e := self.current.get(self.identity(slot.user, m, op, resource)))
             and e.data["audience"]
             in (slot.user, self.company.people[slot.user]["project"])
             and 0 <= slot.ordinal - e.published_day < e.data["valid_workdays"]

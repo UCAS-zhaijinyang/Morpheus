@@ -4,10 +4,9 @@ from collections import defaultdict
 
 from morpheus.enterprise.services import POLICY
 
-from .investigator import GOAL
 from .enterprise_attribution import investigate, mentions
 from .operations_mole import score_detection
-from .public import compact, clean
+from .public import GOAL, compact, clean
 from .views import records, window_check
 
 RUBRIC = (

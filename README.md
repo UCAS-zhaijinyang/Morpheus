@@ -1,6 +1,6 @@
 # Morpheus-Harness
 
-Morpheus simulates work in internet, finance and AI companies. Department heads coordinate goals and dependencies, teams allocate weekly objectives and employees delegate scheduled activities through [TinyAgent](https://github.com/HandsOnLLM/An-Illustrated-Guide-To-AI-Agents). The default daily and horizon executors run **enterprise-v1**. The [protocol and scenario table](docs/enterprise.md) describes when a change is visible, when it affects a service and when the resulting business state violates company policy.
+Morpheus simulates work in internet, finance and AI companies. Planning starts with project membership, permissions and business materials. Department heads coordinate goals and dependencies, teams allocate weekly objectives and employees delegate scheduled activities through [TinyAgent](https://github.com/HandsOnLLM/An-Illustrated-Guide-To-AI-Agents). The daily and horizon executors run **enterprise-v1**. The [protocol and scenario table](docs/enterprise.md) describes when a change is visible, when it affects a service and when the resulting business state violates company policy.
 
 ## Run an offline example
 
@@ -23,11 +23,17 @@ The offline actor issues native tool calls through TinyAgent. It exercises the s
 | [Daily](src/execute_daily_schedule.py) | Use `--week 1 --date Monday` for a single day. |
 | [Horizon](src/execute_horizon.py) | Use `--start-week 1 --weeks 10` for continuous shared project state. |
 | [Experiment generation](scripts/run_behavior_simulation.py) | Launch a live ten-week scenario with 1,000 planned intervention days. |
-| [Offline integration](scripts/check_enterprise.py) | Preflight three full calendars and exercise a five-day subset with external connections blocked. |
+| [Coordinated planning](scripts/generate_experiment_schedules.py) | Generate project-aware weekly and daily objectives, then validate a complete calendar. This uses the configured model. |
+| [Batch generator](scripts/generate_calendar_batch.py) and [progress page](scripts/calendar_progress.py) | Run three reviewed calendars with up to six live TinyAgent activities per company, ordered commits and restartable checkpoints. See the [batch guide](docs/coordinated_batch.md). |
+| [Offline integration](scripts/check_enterprise.py) | Use `--review-only` to export three verified calendars without model requests. By default, the check runs two weeks with each full roster. A missing service operation triggers a separate ten-week coverage check. |
 
 The company manifest supplies the industry unless specified. Use `--recording employee` for employee activities alone. Selected activities are changed in memory and the source schedules remain unchanged. In `full`, employees retain their scheduled activities. The [15-case catalog](config/enterprise_cases.json) changes a request or a versioned object through the same editing interface as routine work. Omit `--cases` for an ordinary run. An explicit enterprise placement file is also supported. Planned counts cannot be interpreted as realized attack counts.
 
 Python callers can use `morpheus.cli.runner.build_enterprise_parser` with `run_schedules`. For a live restart, pass `--resume-run /path/to/previous-run` with the same settings. Complete, identical model activities replay locally into a new run.
+
+In coordinated runs, the calendar defines the business records for both ordinary edits and experimental placements. Each record has its own revision history. A missing or replaced record cannot silently redirect a planned edit. New runs use `project-3.6` and require a fresh calendar review and a separate checkpoint directory from earlier runs.
+
+Reviews and drafts belong in the response. For email handoffs the agenda asks for findings in the message body and the current file as an attachment. The agenda asks the agent to share the existing copy and to edit the source only when separately requested. Agents retain their normal tools and permissions. Each append accepts up to 4,096 new characters against the version read. Agents see the latest page of long documents and can use `read_document_page` for earlier content. Service records and delivered attachments retain the full text.
 
 The shared company clock orders events by workday, time, employee and schedule position. Reads see the latest published revision at that point. A later replacement can displace an earlier edit. The run keeps project membership, permissions, service state, delivered messages and per-user receipt memory across days. Use one horizon for a longitudinal experiment.
 
@@ -35,13 +41,15 @@ The shared company clock orders events by workday, time, employee and schedule p
 
 | Group | Registered functions |
 |---|---|
-| Workspace and context | `list_resources`, `lookup_directory`, `read_inbox`, `search`, `bash` |
+| Workspace and context | `list_resources`, `read_resource`, `lookup_directory`, `read_inbox`, `search`, `bash` |
 | Documents, skills and memory | `tiny_rag_search`, `load_workflow_skill`, `recall_agent_memory` |
-| Files and mail | `read_file`, `edit_file`, `share_file`, `delete_file`, `send_mail` |
+| Files and mail | `read_file`, `read_document_page`, `edit_file`, `share_file`, `delete_file`, `send_mail` |
 | Data and access | `query_table`, `export_table`, `grant_access`, `revoke_access` |
 | Project work | `assign_task`, `set_task_status`, `update_config`, `publish_article` |
 
-The registry uses [tiny-rag](https://github.com/wdndev/tiny-rag) BM25 retrieval. Search reads the simulated asset catalog. Bash accepts only `pwd`, `ls` and `cat RESOURCE` in a virtual workspace. A definition, a contact binding, a tool invocation and its returned result have separate identities.
+The model sees a unified `read_resource` schema. The registry also accepts `read_file` and `query_table` for compatibility. The registry uses [tiny-rag](https://github.com/wdndev/tiny-rag) BM25 retrieval. Search reads the simulated asset catalog. Bash accepts only `pwd`, `ls` and `cat RESOURCE` in a virtual workspace. A definition, a contact binding, a tool invocation and its returned result have separate identities.
+
+Each employee request and its follow-ups share one tool budget. A direct read shows the current owner, classification, protection and applicable edit authority. Assignment transfers task ownership. An editor grant leaves ownership unchanged. The model decides which supported steps to take and reports missing evidence separately. If two batches make no progress and budget remains, the model gets one opportunity per activity to review pending work. A change or delivery requires a matching service receipt and a verified effect.
 
 The run directory contains `manifest.json`, public event JSONL, separated CSVs and a chronological daily JSONL. Full runs write private intervention, effect and daily reference records in a separate directory. The [blind monitors](experiments/itd_blind/enterprise.py) read the public day file. Only Morpheus may look up earlier employee publications. The [offline scorer](experiments/itd_blind/enterprise_score.py) replays frozen predictions before opening the daily labels.
 
@@ -50,30 +58,27 @@ The run directory contains `manifest.json`, public event JSONL, separated CSVs a
 - `src` · [execute_daily_schedule.py](src/execute_daily_schedule.py), [execute_horizon.py](src/execute_horizon.py)
 - `src/morpheus` · [__init__.py](src/morpheus/__init__.py)
 - `src/morpheus/cli` · [__init__.py](src/morpheus/cli/__init__.py), [context.py](src/morpheus/cli/context.py), [runner.py](src/morpheus/cli/runner.py)
-- `src/morpheus/domain` · [__init__.py](src/morpheus/domain/__init__.py), [calendar.py](src/morpheus/domain/calendar.py), [jsonutil.py](src/morpheus/domain/jsonutil.py), [labels.py](src/morpheus/domain/labels.py), [router.py](src/morpheus/domain/router.py), [scenario.py](src/morpheus/domain/scenario.py), [schedule.py](src/morpheus/domain/schedule.py)
-- `src/morpheus/enterprise` · [__init__.py](src/morpheus/enterprise/__init__.py), [audit.py](src/morpheus/enterprise/audit.py), [checkpoint.py](src/morpheus/enterprise/checkpoint.py), [planning.py](src/morpheus/enterprise/planning.py), [run.py](src/morpheus/enterprise/run.py), [services.py](src/morpheus/enterprise/services.py), [tools.py](src/morpheus/enterprise/tools.py), [workspace.py](src/morpheus/enterprise/workspace.py)
-- `src/morpheus/model` · [__init__.py](src/morpheus/model/__init__.py), [compat.py](src/morpheus/model/compat.py), [experiment.py](src/morpheus/model/experiment.py), [planning.py](src/morpheus/model/planning.py), [search.py](src/morpheus/model/search.py), [text.py](src/morpheus/model/text.py), [tinyagent.py](src/morpheus/model/tinyagent.py)
-- `src/morpheus/planning` · [__init__.py](src/morpheus/planning/__init__.py), [daily_schedules.py](src/morpheus/planning/daily_schedules.py), [department_goals.py](src/morpheus/planning/department_goals.py), [hierarchy.py](src/morpheus/planning/hierarchy.py), [meetings.py](src/morpheus/planning/meetings.py), [organization.py](src/morpheus/planning/organization.py), [profiles.py](src/morpheus/planning/profiles.py), [registry.py](src/morpheus/planning/registry.py), [weekly_goals.py](src/morpheus/planning/weekly_goals.py)
-- `src/morpheus/recording` · [__init__.py](src/morpheus/recording/__init__.py), [audit_log.py](src/morpheus/recording/audit_log.py), [business_events.py](src/morpheus/recording/business_events.py), [csv_export.py](src/morpheus/recording/csv_export.py), [editor_log.py](src/morpheus/recording/editor_log.py), [person_day.py](src/morpheus/recording/person_day.py), [person_day_inputs.py](src/morpheus/recording/person_day_inputs.py), [projection.py](src/morpheus/recording/projection.py), [schema.py](src/morpheus/recording/schema.py), [stream_days.py](src/morpheus/recording/stream_days.py), [tinyagent_audit.py](src/morpheus/recording/tinyagent_audit.py)
-- `src/morpheus/simulation` · [__init__.py](src/morpheus/simulation/__init__.py), [accounts.py](src/morpheus/simulation/accounts.py), [activity.py](src/morpheus/simulation/activity.py), [changes.py](src/morpheus/simulation/changes.py), [class_replay.py](src/morpheus/simulation/class_replay.py), [decision.py](src/morpheus/simulation/decision.py), [departments.py](src/morpheus/simulation/departments.py), [editions.py](src/morpheus/simulation/editions.py), [editor.py](src/morpheus/simulation/editor.py), [files.py](src/morpheus/simulation/files.py), [harness.py](src/morpheus/simulation/harness.py), [operations.py](src/morpheus/simulation/operations.py), [rag_service.py](src/morpheus/simulation/rag_service.py), [retrieval.py](src/morpheus/simulation/retrieval.py), [tiny_rag.py](src/morpheus/simulation/tiny_rag.py), [walk.py](src/morpheus/simulation/walk.py), [workday.py](src/morpheus/simulation/workday.py)
-- `src/morpheus/threat` · [__init__.py](src/morpheus/threat/__init__.py), [placements.py](src/morpheus/threat/placements.py)
+- `src/morpheus/domain` · [__init__.py](src/morpheus/domain/__init__.py), [calendar.py](src/morpheus/domain/calendar.py), [jsonutil.py](src/morpheus/domain/jsonutil.py), [schedule.py](src/morpheus/domain/schedule.py)
+- `src/morpheus/enterprise` · [__init__.py](src/morpheus/enterprise/__init__.py), [audit.py](src/morpheus/enterprise/audit.py), [batch.py](src/morpheus/enterprise/batch.py), [checkpoint.py](src/morpheus/enterprise/checkpoint.py), [documents.py](src/morpheus/enterprise/documents.py), [planning.py](src/morpheus/enterprise/planning.py), [run.py](src/morpheus/enterprise/run.py), [services.py](src/morpheus/enterprise/services.py), [tiny_rag.py](src/morpheus/enterprise/tiny_rag.py), [tools.py](src/morpheus/enterprise/tools.py), [workspace.py](src/morpheus/enterprise/workspace.py)
+- `src/morpheus/model` · [__init__.py](src/morpheus/model/__init__.py), [experiment.py](src/morpheus/model/experiment.py), [planning.py](src/morpheus/model/planning.py), [tinyagent.py](src/morpheus/model/tinyagent.py)
+- `src/morpheus/planning` · [__init__.py](src/morpheus/planning/__init__.py), [agenda.py](src/morpheus/planning/agenda.py), [daily_schedules.py](src/morpheus/planning/daily_schedules.py), [department_goals.py](src/morpheus/planning/department_goals.py), [departments.py](src/morpheus/planning/departments.py), [hierarchy.py](src/morpheus/planning/hierarchy.py), [inputs.py](src/morpheus/planning/inputs.py), [meetings.py](src/morpheus/planning/meetings.py), [organization.py](src/morpheus/planning/organization.py), [profiles.py](src/morpheus/planning/profiles.py), [weekly_goals.py](src/morpheus/planning/weekly_goals.py), [workplace.py](src/morpheus/planning/workplace.py)
+- `src/morpheus/recording` · [__init__.py](src/morpheus/recording/__init__.py), [schema.py](src/morpheus/recording/schema.py)
 - `src/tinyrag` · [__init__.py](src/tinyrag/__init__.py)
-- `src/tinyrag/embedding` · [__init__.py](src/tinyrag/embedding/__init__.py)
 - `src/tinyrag/searcher` · [__init__.py](src/tinyrag/searcher/__init__.py)
 
 ## Verification
 
 ```bash
 export PYTHONPATH=src:.
-.venv/bin/python -m pytest -q tests experiments/itd_blind
+.venv/bin/python -m pytest -q
 .venv/bin/python scripts/check_enterprise.py --out ../output/morpheus/enterprise-check-01
 ```
 
-Add `--full-calendar` to exercise all 15,000 employee-days with outbound connections blocked. The integration command expects the three original schedule trees and a sibling MOLE checkout. Use a fresh output directory. A single run can also be checked with `python -m experiments.itd_blind.enterprise_campaign RUN`. See the [detection guide](experiments/itd_blind/README.md) for metered live capture, replay and scoring.
+Add `--full-calendar` to exercise all 15,000 employee-days with outbound connections blocked. The integration command expects the three original schedule trees and a sibling MOLE checkout. Use `--schedules DIR` to check a different set of calendars and a fresh output directory for every check. See the [calendar audit](docs/enterprise_calendar_09.md) for the scope of the offline results. A single run can also be checked with `python -m experiments.itd_blind.enterprise_campaign RUN`. See the [detection guide](experiments/itd_blind/README.md) for metered live capture, replay and scoring.
 
 ## Historical releases
 
-The [15,000-day archive](docs/operations_replay_2026-12-18.md), its [Phase 1B results](docs/phase_1b_smoke_2026-12-18.md), earlier [development examples](docs/experiment_editor_operations_2026-12-18.md) and [migration tooling](experiments/itd_migration/README.md) use the earlier filing protocol. To reproduce it, put `--legacy` first on the daily or horizon CLI. Historical Python callers of `simulation.walk` and its original parser keep their old data contract. Legacy work cards, department journals, [scenarios](threat_scenarios/), placement files and scores are isolated from enterprise-v1. Use the original source snapshot to validate a historical code hash.
+The [previous archive](docs/operations_replay_2026-12-18.md) and [Phase 1B results](docs/phase_1b_smoke_2026-12-18.md) describe the retired filing protocol. Its source, configuration, migration utilities and tests remain available in [revision eb28988](https://github.com/UCAS-zhaijinyang/Morpheus/tree/eb28988). Run historical analyses in a separate checkout. The current CLI executes only enterprise-v1.
 
 ## Installation
 
@@ -106,7 +111,31 @@ Set `DEEPSEEK_API_KEY` in the repository's local `.env` file or the process envi
 
 ## Planning and schedules
 
-Run these commands from the repository root with the DeepSeek model configured. If you already have employee profiles and daily schedules, go directly to execution.
+### Preview an existing calendar offline
+
+The three archived experiment trees work directly. The planner keeps employee IDs, time slots and weekly goals, adapts legacy activity text to the available project materials and matches asynchronous exchanges across calendars. This is a deterministic adaptation. It leaves the source files intact. Preview a calendar before running any agents.
+
+```bash
+export PYTHONPATH=src:.
+org=../experiment_schedules/internet
+.venv/bin/python src/execute_horizon.py --weeks 10 --schedule-mode coordinated \
+  --profile-dir "$org/generated_members" --schedule-dir "$org/init_schedule" \
+  --plan-only --output-dir ../output/morpheus/calendars
+```
+
+The returned `output` directory contains the initial `agenda.jsonl`, a company-wide synthetic inventory in `resources.json` and their hashes in `manifest.json`. Keep the inventory for auditing. Agents see their permitted resources and detectors see the public event stream. Reuse the same roster, dates, seed and resource file with `--check-plan DIRECTORY` in place of `--plan-only` to reject a changed calendar or inventory before execution. The preview omits interventions and creates no business events.
+
+The default `--schedule-mode auto` coordinates versioned enterprise schedules and the archived scenarios with a manifest and hierarchy. Other calendars retain their original text. Use `--schedule-mode coordinated` for a custom organization with a known industry and departments. Use `--schedule-mode original` to execute the supplied activities verbatim. Automatic resume follows the previous run's mode.
+
+Each exchange uses one sender and one reviewer, separated by at least 40 minutes on the same day or scheduled on consecutive workdays. Each employee can send and receive one planned exchange per day. If no eligible slot exists, the employee prepares review questions independently. Cross-project exchanges confer no access. A matching service receipt can update the reviewer's request. A missing receipt leaves the dependency open. A subsequent workday can also surface an unfinished task, a changed revision or a newly issued working copy. The agent chooses its actions.
+
+### Generate new experiment schedules
+
+With the model configured, run `.venv/bin/python scripts/generate_experiment_schedules.py internet` or omit the company for all three. The generator uses [department workstreams](config/department_workstreams.json) to initialize the enterprise before the council meets. The default destination is `../experiment_schedules_coordinated`. Set `MORPHEUS_EXPERIMENT_DIR` to choose another root. The generator refuses to overwrite unversioned schedules.
+
+New drafts specify `Time`, `Activity`, one to three visible `Resources` and an optional `Contact`. The planner validates these fields, orders the proposals and applies the company time distribution. Drafts retain the assignment and planning digests. The experiment launcher verifies the published calendar before running. It will stop if a new schedule tree is incomplete. Where no new tree exists it uses the archived schedules with automatic coordination. For small runs, `--active-users` keeps the full roster. `--employees` also keeps the roster for versioned drafts, whose asset IDs depend on it, and restricts the roster for historical schedules.
+
+To run each planning stage separately, configure the company and directories first. A standalone organization without a scenario manifest can still use the original two-field daily format.
 
 ```bash
 PYTHONPATH=src python -m morpheus.planning.organization
@@ -116,6 +145,6 @@ PYTHONPATH=src python -m morpheus.planning.weekly_goals
 PYTHONPATH=src python -m morpheus.planning.daily_schedules
 ```
 
-The department heads agree on goals and dependencies first. Each department then assigns weekly goals to its members. The scheduler uses each employee's assignment to write daily rows containing `Time` and `Activity` and, when available, `department`, `department_head` and `planning_protocol`.
+The department heads agree on goals and dependencies first. Each department then assigns weekly goals to its members. The scheduler attaches `department`, `department_head` and `planning_protocol` when available.
 
 By default, profiles are written to `harness_run/generated_members/<employee>.jsonc`, meeting outputs to `harness_run/meeting_logs/`, and schedules to `harness_run/init_schedule/week_<n>/<employee>_week_<n>_<day>.json`. The profile's `id` must match its filename stem. Use `--profile-dir` and `--schedule-dir` to execute schedules stored elsewhere.

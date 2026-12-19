@@ -8,8 +8,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from morpheus.simulation import walk
-from morpheus.simulation.departments import (
+from morpheus.cli import context
+from morpheus.enterprise.run import parser, prepare
+from morpheus.planning.departments import (
     organization_departments,
     resolve_department,
     same_department,
@@ -85,9 +86,8 @@ def test_missing_profile_department_uses_schedule_or_named_team_without_mutating
     monkeypatch,
     use_team,
 ):
-    monkeypatch.setattr(walk.config, "company_id", "business")
-    monkeypatch.setattr(walk.config, "work_days", ("Monday", "Tuesday"))
-    monkeypatch.setenv("MORPHEUS_FILE_ROOT", str(tmp_path / "files"))
+    monkeypatch.setattr(context, "company_id", "business")
+    monkeypatch.setattr(context, "work_days", ("Monday", "Tuesday"))
     _write(tmp_path / "scenario_manifest.json", {"company_id": "business"})
     users = {"act-1": "Accounting", "ops-1": "Operations", "ops-2": "Operations"}
     if use_team:
@@ -115,7 +115,7 @@ def test_missing_profile_department_uses_schedule_or_named_team_without_mutating
     profiles = tmp_path / "generated_members"
     for user, department in users.items():
         _write(profiles / f"{user}.jsonc", {"id": user, "role": "OpaqueRole"})
-        for day in walk.config.work_days:
+        for day in context.work_days:
             row = {
                 "Time": "10:00",
                 "Activity": "Prepare the handover",
@@ -125,43 +125,23 @@ def test_missing_profile_department_uses_schedule_or_named_team_without_mutating
                 row.update(department="departments", department_head="placeholder-head")
             _write(schedules / "week_1" / f"{user}_week_1_{day}.json", [row])
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    # With this seed the unfiltered fallback would have selected act-1.
-    args = walk.build_parser(horizon=True).parse_args(
+    args = parser(horizon=True).parse_args(
         [
             "--profile-dir",
             str(profiles),
             "--schedule-dir",
             str(schedules),
-            "--output-dir",
-            str(tmp_path / "runs"),
+            "--industry",
+            "internet",
+            "--schedule-mode",
+            "coordinated",
             "--weeks",
             "1",
-            "--workers",
-            "1",
-            "--business-changes",
-            "--change-seed",
-            "217",
-            "--agent-backend",
-            "symbolic",
+            "--plan-only",
         ]
     )
-    run, summary = walk.run_schedules(args, horizon=True)
-    assert summary["routine_edits"] == 1
-    (write,) = map(json.loads, (run / "surface_writes.jsonl").read_text().splitlines())
-    assert write["author_id"] == "ops-2"
-    records = [
-        json.loads(s)
-        for s in (run / "ops-2/week_1/Monday.jsonl").read_text().splitlines()
-    ]
-    assert len(records) == 2
-    for item in records:
-        assert item["context"]["department"] == "Operations"
-        assert "department_head" not in item["context"]
-    (directory,) = [
-        e["data"]
-        for e in records[0]["events"]
-        if e["event_type"] == "agent_tool_result"
-        and e["tool_name"] == "lookup_team_directory"
-    ]
-    assert directory["scope"]["department"] == "Operations"
+    company, slots, placements = prepare(args, horizon=True)
+    assert not placements
+    assert len(slots) == 2 * len(users)
+    assert {user: p["department"] for user, p in company.people.items()} == users
     assert all(p.read_bytes() == contents for p, contents in before.items())

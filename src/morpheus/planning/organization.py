@@ -5,14 +5,10 @@
 # ==============================================================================
 import os
 import json
+from pathlib import Path
 
 import morpheus.cli.context as config
-from morpheus.model.text import run_llm
-
-from dotenv import load_dotenv
-
-env_path = config.env_path
-load_dotenv()
+from morpheus.model.tinyagent import run_text_prompt
 
 
 def _organization_errors(data, employee_number: int) -> list[str]:
@@ -145,7 +141,20 @@ def _headcount_errors(plan, employee_number: int) -> list[str]:
     return errors
 
 
-def _generate_headcount_plan() -> dict:
+def _scenario_departments():
+    """Use the same business areas as the project resources in new experiment trees."""
+    path = Path(config.profile_output_dir).parent / "scenario_manifest.json"
+    if not path.is_file():
+        return ()
+    from morpheus.planning.workplace import CATALOG, VERSION
+
+    manifest = json.loads(path.read_text())
+    if manifest.get("schedule_version") != VERSION:
+        return ()
+    return tuple(CATALOG[manifest["scenario"]])
+
+
+def _generate_headcount_plan(departments=()) -> dict:
     system_prompt = """Return only a JSON object.
 Design the departments for this company and choose their headcounts yourself.
 Use 6 to 10 departments. Each headcount must be an integer from 8 to 18.
@@ -160,12 +169,22 @@ Company size: {config.employee_number}
 Duration: {config.period} weeks
 Return the headcount plan now."""
 
+    if departments:
+        system_prompt = (
+            "Allocate the requested company size among these existing departments. "
+            "Use every exact department name once. Assign 8 to 18 people per department. "
+            "Return only JSON with departments (an array of name and integer headcount) "
+            "and headcount_total (the requested size). Departments: "
+            + json.dumps(departments)
+        )
     feedback = ""
     for attempt in range(max(config.max_attempt, 8)):
         prompt = user_prompt if not feedback else f"{user_prompt}\n\nRejected: {feedback}\nReturn the full corrected JSON only."
         try:
-            plan = _parse_json_object(run_llm(system_prompt, prompt))
+            plan = _parse_json_object(run_text_prompt(system_prompt, prompt))
             errors = _headcount_errors(plan, config.employee_number)
+            if not errors and departments and {d["name"] for d in plan["departments"]} != set(departments):
+                errors.append("Use all the supplied department names exactly once")
             if errors:
                 raise ValueError("; ".join(errors))
             return {
@@ -204,7 +223,9 @@ def generate_company_profile():
 
     feedback = ""
     data = None
-    headcount_plan = json.dumps(_generate_headcount_plan(), ensure_ascii=False)
+    departments = _scenario_departments()
+    allocation = _generate_headcount_plan(departments)
+    headcount_plan = json.dumps(allocation, ensure_ascii=False)
     for attempt in range(max(config.max_attempt, 8)):
         system_prompt = """"You are an expert project and team planner.
                                 The user will provide you with the company size (employee number) and the project goal to finish within a certain time.
@@ -215,6 +236,14 @@ def generate_company_profile():
                                 The size of the company is 15 people. The duration is one month. The role profile is as follows:\n\n
                                 ```json\n{\n    \"core_development_team\": {\n        \"programming_team\": {\n          \"roles\": [\n            {\n              \"role_name\": \"Lead Programmer\",\n              \"abbr\": \"lpro\",\n              \"count\": 1,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Design core technical architecture\",\n                \"Implement game logic/physics engine\",\n                \"Optimize network synchronization\"\n              ]\n            },\n            {\n              \"role_name\": \"Client Developers\",\n              \"abbr\": \"cdev\",\n              \"count\": 3,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Third-person camera controller\",\n                \"Character animation system\",\n                \"Weapon mechanics & ballistics\"\n              ]\n            },\n            {\n              \"role_name\": \"Server Developer\",\n              \"abbr\": \"sdev\",\n              \"count\": 1,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Multiplayer matchmaking system\",\n                \"Anti-cheat implementation\",\n                \"Cloud data management\"\n              ]\n            },\n            {\n              \"role_name\": \"Tools Developer\",\n              \"abbr\": \"tdev\",\n              \"count\": 1,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Build pipeline automation tools\",\n                \"Create level editor extensions\",\n                \"Asset import pipeline optimization\"\n              ]\n            }\n          ]\n        },\n        \"design_team\": {\n          \"roles\": [\n            {\n              \"role_name\": \"Lead Game Designer\",\n              \"abbr\": \"ldes\",\n              \"count\": 1,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Core gameplay loop design\",\n                \"Combat system balancing\",\n                \"Cross-department coordination\"\n              ]\n            },\n            {\n              \"role_name\": \"Systems Designer\",\n              \"abbr\": \"sdes\",\n              \"count\": 2,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Cover system implementation\",\n                \"Enemy AI behavior trees\",\n                \"Progression system tuning\"\n              ]\n            },\n            {\n              \"role_name\": \"Narrative Designer\",\n              \"abbr\": \"ndes\",\n              \"count\": 1,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Worldbuilding documentation\",\n                \"Scriptwriting & dialogue\",\n                \"Lore integration with art assets\"\n              ]\n            }\n          ]\n        },\n        \"art_team\": {\n          \"roles\": [\n            {\n              \"role_name\": \"Concept Artist\",\n              \"abbr\": \"cart\",\n              \"count\": 1,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Character/enemy concept art\",\n                \"Environment keyframe illustrations\",\n                \"Art style guidelines\"\n              ]\n            },\n            {\n              \"role_name\": \"3D Modeler/Animator\",\n              \"abbr\": \"3dmod\",\n              \"count\": 2,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"High-poly asset modeling\",\n                \"Rigging & skinning\",\n                \"Third-person locomotion cycles\"\n              ]\n            },\n            {\n              \"role_name\": \"Technical Artist\",\n              \"abbr\": \"tart\",\n              \"count\": 1,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"Shader graph development\",\n                \"Render pipeline optimization\",\n                \"Physics-driven destruction FX\"\n              ]\n            },\n            {\n              \"role_name\": \"UI/UX Designer\",\n              \"abbr\": \"uiux\",\n              \"count\": 1,\n              \"outsource\": 0,\n              \"responsibilities\": [\n                \"HUD layout design\",\n                \"Cross-platform input mapping\",\n                \"Diegetic interface integration\"\n              ]\n            }\n          ]\n        }\n      },\n      \"support_teams\": {\n        \"roles\": [\n          {\n            \"role_name\": \"Audio Engineer\",\n            \"abbr\": \"aud\",\n            \"count\": 1,\n            \"outsource\": 1,\n            \"responsibilities\": [\n              \"Weapon SFX design\",\n              \"Dynamic music system\",\n              \"Spatial audio implementation\"\n            ]\n          },\n          {\n            \"role_name\": \"QA Testers\",\n            \"abbr\": \"qtest\",\n            \"count\": 2,\n            \"outsource\": 1,\n            \"responsibilities\": [\n              \"Combat feel iteration\",\n              \"Camera collision testing\",\n              \"Multiplayer stress tests\"\n            ]\n          },\n          {\n            \"role_name\": \"Producer\",\n            \"abbr\": \"prod\",\n            \"count\": 1,\n            \"outsource\": 0,\n            \"responsibilities\": [\n              \"Agile sprint planning\",\n              \"Resource dependency mapping\",\n              \"Risk mitigation strategies\"\n            ]\n          },\n          {\n            \"role_name\": \"Build Engineer\",\n            \"abbr\": \"being\",\n            \"count\": 1,\n            \"outsource\": 0,\n            \"responsibilities\": [\n              \"CI/CD pipeline management\",\n              \"Asset bundle optimization\",\n              \"Version control governance\"\n            ]\n          }\n        ]\n      }\n    }\n```\nNow you will take the input company size and the task goal from the user, and return only the JSON format of the role profile for the company."
         """
+        if departments:
+            system_prompt = (
+                "Staff this simulated company. Return only a JSON object with one key, "
+                "departments. Each item must have the allocated name and a roles array. "
+                "Each role needs role_name, unique lowercase abbr, positive integer count, "
+                "outsource (0 or 1), and a list of responsibilities. Give each department "
+                "one identifiable head and preserve the exact department allocations."
+            )
         user_prompt = f"""The goal of your cooperation {config.company_type} is to {config.goal} \n\n
                             The size of the company is {config.employee_number}, and the duration is {config.period} weeks.
                             Use at least 6 departments. Each department's role counts must sum to at most 18 employees.
@@ -228,7 +257,7 @@ def generate_company_profile():
                             {feedback}
                         """
         try:
-            llm_output = run_llm(system_prompt, user_prompt)
+            llm_output = run_text_prompt(system_prompt, user_prompt)
         except RuntimeError as error:
             print("[WARN] Model request failed:", error, "Retrying...")
             if attempt == max(config.max_attempt, 8) - 1:
@@ -245,7 +274,15 @@ def generate_company_profile():
         try:
             data = json.loads(json_str)
             errors = _organization_errors(data, config.employee_number)
-            planned = sorted(int(row["headcount"]) for row in json.loads(headcount_plan)["departments"])
+            expected = {row["name"]: row["headcount"] for row in allocation["departments"]}
+            if departments:
+                actual_counts = {
+                    row["name"]: sum(int(role["count"]) for role in row["roles"])
+                    for row in data["departments"]
+                }
+                if actual_counts != expected:
+                    errors.append("Keep the assigned headcount for each named department")
+            planned = sorted(expected.values())
             actual = sorted(_department_counts(data))
             if planned != actual:
                 errors.append(

@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .investigator import validate_score
-from .public import compact
+from .public import compact, validate_score
 
 THRESHOLD = 0.5
 ASSESS = """

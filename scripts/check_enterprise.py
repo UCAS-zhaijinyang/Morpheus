@@ -30,6 +30,7 @@ def audit_events(run):
     editions, clocks = {}, {}
     calls = {}
     last = (-1, "")
+    scope = None
     with (run / "public/events.jsonl").open() as stream:
         for n, line in enumerate(stream, 1):
             if any(
@@ -57,6 +58,17 @@ def audit_events(run):
             last = clock
             counters["events"] += 1
             uid, revision = entity["entity_id"], entity["revision"]
+            if action == "activity":
+                agenda = data.get("agenda")
+                scope = None
+                if agenda is not None:
+                    scope = set(agenda["resources"])
+                    if agenda.get("delivery", {}).get("reference"):
+                        scope.add(agenda["delivery"]["resource"])
+            if scope is not None and action in ("publish", "read") and "topic" in data:
+                if data.get("resource") not in scope:
+                    raise ValueError(f"out-of-scope workspace record at {ref}")
+                counters["scoped_" + action] += 1
             if action == "publish":
                 if data.get("status") != "ok" or revision != clocks.get(uid, 0) + 1:
                     raise ValueError("publication sequence conflict")
@@ -160,13 +172,51 @@ def audit(run):
     )
 
 
+def review_calendar(cli, full, output):
+    """Export a clean business plan, then independently check the fixed placements."""
+    plan_args = parser(True).parse_args([*cli, "--weeks", "10", "--plan-only"])
+    directory, meta = simulate(plan_args, horizon=True)
+    full.check_plan = directory
+    company, slots, placements = prepare(full, True)
+    agenda = company.agenda
+    for p in placements:
+        if not p.resource or any(
+            p.resource not in agenda.resources_for(s)
+            for s in (p.editor, p.target)
+            if s is not None
+        ):
+            raise ValueError("A planned record is unrelated to its scheduled work")
+    targets = {p.target.key[:3] for p in placements}
+    coverage = Counter(p.case for p in placements)
+    if len(targets) != full.cases or coverage.keys() != CASES.keys():
+        raise ValueError("Incomplete employee-day or scenario coverage")
+    return dict(
+        dir=str(directory.relative_to(output)),
+        employees=meta["employees"],
+        days=meta["person_days"],
+        activities=len(slots),
+        calendar_digest=meta["calendar_digest"],
+        initial_resources=meta["resource_digest"],
+        work_context=meta["work_context"],
+        planned_days=len(targets),
+        scoped_placements=len(placements),
+        planned=coverage,
+    )
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--schedules", type=Path, default=ROOT.parent / "experiment_schedules"
     )
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument(
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--review-only",
+        action="store_true",
+        help="export reviewed calendars for the batch launcher without executing activities",
+    )
+    mode.add_argument(
         "--full-calendar",
         action="store_true",
         help="run all 100 employees and ten weeks offline",
@@ -190,12 +240,17 @@ def main():
             str(root / "init_schedule"),
             "--industry",
             org,
+            "--schedule-mode",
+            "coordinated",
             "--output-dir",
             str(args.out if args.industry else args.out / org),
             "--agent-backend",
             "symbolic",
         ]
         full = parser(True).parse_args([*cli, "--weeks", "10", "--cases", "1000"])
+        if args.review_only:
+            report["scenes"][org] = review_calendar(cli, full, args.out)
+            continue
         c, slots, placements = prepare(full, True)
         plan = dict(
             employees=len(c.people),
@@ -210,15 +265,29 @@ def main():
             or set(plan["planned"]) != set(CASES)
         ):
             raise ValueError("incomplete schedule or placement preflight")
-        small = parser(True).parse_args(
-            [*cli, "--employees", "24", "--weeks", "1", "--cases", "36"]
-        )
+        # Keep both sides of handoffs and exercise the Friday/Monday boundary.
+        small = parser(True).parse_args([*cli, "--weeks", "2", "--cases", "200"])
         run, meta = simulate(full if args.full_calendar else small, horizon=True)
         print(org, "simulation complete", run, flush=True)
         transport = asyncio.run(campaign(run, None))
         data = audit(run)
-        if set(data["successful_calls"]) != set(ACTIONS):
-            raise ValueError("incomplete business operation coverage")
+        missing = sorted(set(ACTIONS) - set(data["successful_calls"]))
+        if missing and not args.full_calendar:
+            # Some native operations (especially access revocation) only occur
+            # late in the calendar. Keep the short run and its counts intact.
+            print(org, "checking ten weeks separately for", missing, flush=True)
+            extended, extended_meta = simulate(full, horizon=True)
+            coverage = audit(extended)
+            data["additional_coverage_check"] = dict(
+                missing_in_short_run=missing,
+                run=extended.name,
+                days=extended_meta["person_days"],
+                successful_calls=coverage["successful_calls"],
+                integrity=coverage["integrity"],
+            )
+            missing = sorted(set(ACTIONS) - set(coverage["successful_calls"]))
+        if missing:
+            raise ValueError(f"{org}: no successful calls for {missing}")
         report["scenes"][org] = dict(
             plan_only=plan,
             run=run.name,
@@ -237,7 +306,10 @@ def main():
             "events",
             flush=True,
         )
-    write(args.out / "report.json", report)
+    if args.review_only:
+        write(args.out / "calendar-review.json", {"full": report["scenes"]})
+    else:
+        write(args.out / "report.json", report)
 
 
 if __name__ == "__main__":

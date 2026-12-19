@@ -1,9 +1,4 @@
-"""Strict backend pinning and bounded capture for native operations pilots.
-
-Retain the literal requested and served model IDs separately. The historical
-gateway and its archived replay protocol are untouched. One serial runner holds
-an exclusive directory lock. A resumed run validates every accepted exchange.
-"""
+"""Pin the requested and served model IDs and verify every captured exchange."""
 
 from __future__ import annotations
 

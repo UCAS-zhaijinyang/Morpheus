@@ -13,6 +13,7 @@ import re
 from tempfile import NamedTemporaryFile
 from collections import OrderedDict
 from typing import Any, Iterable
+from morpheus.planning.departments import department_name
 
 
 LEADER_HINTS = (
@@ -66,12 +67,15 @@ def load_role_department_map(company_config_path: str) -> dict[str, str]:
         if isinstance(node, dict):
             roles = node.get("roles")
             if isinstance(roles, list):
-                department = " / ".join(
-                    part for part in path if part not in {"roles", "core_development_team"}
+                department = department_name(node.get("name")) or " / ".join(
+                    part for part in path if part not in {"roles", "core_development_team", "departments"}
                 ) or "general"
                 for role in roles:
                     if isinstance(role, dict) and role.get("abbr"):
-                        role_map[str(role["abbr"])] = department
+                        abbr = str(role["abbr"])
+                        if abbr in role_map and role_map[abbr] != department:
+                            raise ValueError(f"Conflicting departments for role {abbr}")
+                        role_map[abbr] = department
             for key, value in node.items():
                 visit(value, path + [str(key)])
         elif isinstance(node, list):
@@ -83,7 +87,7 @@ def load_role_department_map(company_config_path: str) -> dict[str, str]:
 
 
 def _department_for_profile(profile: dict[str, Any], role_map: dict[str, str]) -> str:
-    department = _normalise(profile.get("department"))
+    department = department_name(profile.get("department"))
     if department:
         return department
     member_id = _normalise(profile.get("id"))
@@ -96,7 +100,11 @@ def _department_for_profile(profile: dict[str, Any], role_map: dict[str, str]) -
 
 def _leader_rank(member: dict[str, Any]) -> tuple[int, str]:
     role = _normalise(member.get("role")).lower()
-    return (0 if any(hint in role for hint in LEADER_HINTS) else 1, member["id"])
+    if re.search(r"\b(director|chief|head|lead)\b|负责人|总监", role):
+        return 0, member["id"]
+    if re.search(r"\bmanager\b|经理", role):
+        return 1, member["id"]
+    return (2 if any(hint in role for hint in LEADER_HINTS) else 3, member["id"])
 
 
 def build_hierarchy(

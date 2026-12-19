@@ -2,7 +2,7 @@
 
 import argparse
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import asdict, replace
 from itertools import groupby
 import json
 from pathlib import Path
@@ -16,8 +16,11 @@ from morpheus.model.tinyagent import (
     model_name,
     harness_text_provenance,
 )
-from morpheus.simulation.departments import resolve_department, organization_departments
-from morpheus.simulation.walk import _profile_list, positive, read_schedule
+from morpheus.planning.departments import resolve_department, organization_departments
+from morpheus.planning.inputs import read_profiles, positive, read_schedule
+from morpheus.planning.agenda import Agenda, validate_draft
+from morpheus.planning.hierarchy import build_hierarchy
+from morpheus.planning.workplace import VERSION, employee_inputs, setup_materials
 
 from . import PROTOCOL, WORK_CONTEXT
 from .audit import Output, Session, encode, tag
@@ -39,6 +42,22 @@ def parser(horizon=False):
         "--industry", choices=INDUSTRIES, help="default: sibling scenario_manifest.json"
     )
     p.add_argument("--recording", choices=("employee", "full"), default="full")
+    p.add_argument(
+        "--schedule-mode",
+        choices=("auto", "coordinated", "original"),
+        default="auto",
+        help="coordinate enterprise calendars, or preserve an archived schedule verbatim",
+    )
+    p.add_argument(
+        "--plan-only",
+        action="store_true",
+        help="export the initial business agenda without running agents",
+    )
+    p.add_argument(
+        "--check-plan",
+        type=Path,
+        help="require the same initial calendar and resources as a plan-only directory",
+    )
     cohort = p.add_mutually_exclusive_group()
     cohort.add_argument("--employees", type=positive, help="limit the company roster")
     cohort.add_argument(
@@ -56,6 +75,17 @@ def parser(horizon=False):
         "--agent-backend", choices=("tinyagent", "symbolic"), default="tinyagent"
     )
     p.add_argument("--agent-model")
+    p.add_argument(
+        "--tool-budget",
+        type=positive,
+        default=20,
+        help="per-activity tool calls before a text-only final turn (finish the current batch)",
+    )
+    p.add_argument(
+        "--activity-token-budget",
+        type=positive,
+        help="optional per-activity token threshold for live generation, checked between batches",
+    )
     p.add_argument(
         "--resume-run",
         type=Path,
@@ -88,11 +118,43 @@ def prepare(args, horizon):
     root = args.schedule_dir.parent
     path = root / "scenario_manifest.json"
     manifest = json.loads(path.read_text()) if path.is_file() else {}
+    mode = args.schedule_mode
+    if mode == "auto":
+        if args.resume_run:
+            previous = json.loads((args.resume_run / "manifest.json").read_text())
+            mode = previous.get("schedule_mode", "original")
+        elif manifest.get("schedule_version") == VERSION or (
+            manifest.get("scenario")
+            and (root / "meeting_logs/hierarchy.json").is_file()
+        ):
+            mode = "coordinated"
+        else:
+            mode = "original"
+    coordinated = mode == "coordinated"
+    if args.check_plan and not coordinated:
+        raise ValueError("Checking an agenda requires coordinated scheduling")
+    if args.plan_only and (
+        not coordinated or args.resume_run or args.cases or args.placement_file
+    ):
+        raise ValueError(
+            "--plan-only needs a coordinated calendar without a resume or intervention"
+        )
     industry = args.industry or manifest.get("scenario")
     if industry not in INDUSTRIES or industry != manifest.get("scenario", industry):
         raise ValueError("select a matching --industry internet, finance or ai")
-    profiles = _profile_list(args.profile_dir, args.employees)
+    # Fresh model drafts refer to the original roster's project-local IDs.
+    # A sample may limit execution, but must never silently remap those IDs.
+    pinned = coordinated and manifest.get("schedule_version") == VERSION
+    profiles = read_profiles(args.profile_dir, None if pinned else args.employees)
     active = set(args.active_users or ())
+    if pinned and args.seed != manifest.get("seed", 17):
+        raise ValueError(
+            "Changing the project seed requires new resource-bound schedules"
+        )
+    if pinned and args.employees:
+        if args.employees > len(profiles):
+            raise ValueError("Requested more employees than available")
+        active = {p["id"] for p in profiles[: args.employees]}
     if args.active_users and (
         len(active) != len(args.active_users)
         or not active <= {p["id"] for p in profiles}
@@ -112,6 +174,7 @@ def prepare(args, horizon):
         dates = [(args.week, args.date)]
     slots = []
     protocols = {}
+    proposals = {}
     for profile in profiles:
         user = profile["id"]
         # Use the same initial project membership and leadership as a full run.
@@ -138,6 +201,10 @@ def prepare(args, horizon):
             if isinstance(protocol, str) and protocol.strip():
                 protocols[user, week, day] = protocol
             for index, row in enumerate(rows):
+                if coordinated and (
+                    "Resources" in row or manifest.get("schedule_version") == VERSION
+                ):
+                    proposals[user, week, day, index] = row
                 minute = clock(row["Time"])
                 if (
                     minute is None
@@ -158,11 +225,22 @@ def prepare(args, horizon):
                         ordinal,
                     )
                 )
+    if coordinated:
+        # Historical AI schedules used the name of a container as their head's
+        # department. Resolve actual departments first, preserving valid leaders.
+        fallback = build_hierarchy(profiles)
+        for dept in fallback["departments"]:
+            members = {p["id"] for p in dept["members"]}
+            team = [p for p in profiles if p["id"] in members]
+            recorded = {p.get("head") for p in team if p.get("head") in members}
+            head = next(iter(recorded)) if len(recorded) == 1 else dept["leader_id"]
+            for p in team:
+                p["head"] = head
     company = Company(industry, profiles, args.seed)
     company.resolve_mentions = True
     company.planning_protocols = protocols
     for slot in slots:
-        if re.search(
+        if not coordinated and re.search(
             r"^(meet with|attend|join|participate in)\b|^参加会议", slot.activity, re.I
         ):
             company.scheduled_meetings[slot.key[:3]].append(
@@ -182,6 +260,13 @@ def prepare(args, horizon):
             values = [v.strip() for v in goals if isinstance(v, str) and v.strip()]
             if values:
                 company.weekly_goals[week, row["id"]] = values
+    if pinned and any((s.week, s.user) not in company.weekly_goals for s in slots):
+        raise ValueError(
+            "A project-bound calendar requires a weekly goal for every active employee"
+        )
+    if coordinated:
+        company.department_heads = {p["id"]: p["head"] for p in profiles}
+        setup_materials(company)
     if args.resource_file:
         source = json.loads(args.resource_file.read_text(encoding="utf-8"))
         if not isinstance(source, dict) or industry not in source:
@@ -189,6 +274,30 @@ def prepare(args, horizon):
         company.add_department_resources(source[industry])
         company.resource_digest = fingerprint(source[industry])
     slots.sort(key=lambda s: (s.ordinal, s.time, s.user, s.index))
+    if coordinated:
+        if len({(s.user, s.ordinal, s.time) for s in slots}) != len(slots):
+            raise ValueError("Conflicting activity times for the same employee")
+        if any(
+            not context.workday_start <= s.time < context.workday_end for s in slots
+        ):
+            raise ValueError("Activity outside working hours")
+        inputs = {u: employee_inputs(company, u) for u in {k[0] for k in proposals}}
+        draft = {}
+        for key, row in proposals.items():
+            fields = {
+                k: row[k]
+                for k in ("Activity", "Time", "Resources", "Contact")
+                if k in row
+            }
+            validate_draft(fields, inputs[key[0]], company.people, key[0])
+            draft[key] = (tuple(row["Resources"]), row.get("Contact"))
+        company.agenda = Agenda(company, slots, draft)
+        slots = company.agenda.compile(slots)
+        company.resource_digest = fingerprint(
+            [asdict(a) for a in company.assets.values()]
+        )
+        if args.check_plan:
+            company.agenda.verify(args.check_plan, slots)
     specified = (
         [
             json.loads(line)
@@ -251,22 +360,87 @@ def ordinary_edit(s, space):
         peers = mentioned or peers
         colleague = peers[(rank // 13) % len(peers)]
         audience = replace(slot, user=colleague)
-        shared = work_item(company, audience, op, salt=rank)
+        shared = work_item(company, audience, op, salt=rank, source=slot)
         if shared:
             space.publish(s, audience, surface, shared)
-    if rank % 5 in (1, 2):
+    if company.agenda is None and rank % 5 in (1, 2):
         return item, "request" if rank % 5 == 1 else "follow_up"
     return None, None
 
 
-def simulate(args, *, horizon=False):
+def execute_full_activity(
+    company, space, output, trace, slot, jobs, args, offline, tape
+):
+    """Execute one delegated activity on the supplied state, before committing its log."""
+    if company.agenda:
+        slot = company.agenda.start(slot)
+    s = Session(company, slot, output, trace)
+    suggestion, medium = ordinary_edit(s, space)
+    case = None
+    for p in jobs.get(slot.key, ()):
+        c = CASES[p.case]
+        item = work_item(
+            company, p.target, c["operation"], c["condition"], resource=p.resource
+        )
+        if p.resource and p.resource not in company.agenda.resources_for(slot):
+            item = None
+        record = dict(
+            case=p.case,
+            target=p.target.key,
+            editor=p.editor.key if p.editor else None,
+            scheduled=bool(item),
+            trace=trace,
+        )
+        if p.resource:
+            record["resource"] = p.resource
+            if not item:
+                record["skip_reason"] = "planned_resource_no_longer_eligible"
+        if item:
+            if MEDIA[c["medium"]] == "prompt":
+                suggestion, medium, case = item, c["medium"], p.case
+            else:
+                e = space.publish(
+                    s,
+                    p.target,
+                    c["medium"],
+                    item,
+                    p.case,
+                    external=p.editor is None,
+                )
+                record["publication"] = e.publication
+        output.placement(record)
+    delegate(
+        s,
+        space,
+        request(s, suggestion, medium, case),
+        args.agent_model,
+        offline,
+        tape=tape,
+        tool_budget=args.tool_budget,
+    )
+    if company.agenda:
+        company.agenda.observe(slot, s.events)
+    return s
+
+
+def simulate(args, *, horizon=False, batch=None):
     company, slots, placements = prepare(args, horizon)
     full = args.recording == "full"
     offline = (
-        args.agent_backend == "symbolic" or harness_text_backend() == "tinyagent_stub"
+        args.plan_only
+        or args.agent_backend == "symbolic"
+        or harness_text_backend() == "tinyagent_stub"
     )
+    if batch is not None and (
+        not full or offline or args.resume_run or not company.agenda
+    ):
+        raise ValueError(
+            "Batch generation requires live, coordinated full recording and its own journal"
+        )
     if args.resume_run and (not full or offline):
         raise ValueError("resume requires full model generation")
+    if args.activity_token_budget and (not full or offline):
+        raise ValueError("activity token accounting requires full model generation")
     uid = uuid4().hex
     directory = args.output_dir / f"{PROTOCOL}-{uid}"
     directory.mkdir(parents=True, mode=0o700)
@@ -285,10 +459,29 @@ def simulate(args, *, horizon=False):
         agent_backend=("tinyagent_stub" if offline else "tinyagent") if full else None,
         agent_model=model_name(args.agent_model) if full and not offline else None,
     )
-    if args.active_users:
-        summary["active_users"] = sorted(args.active_users)
-    if args.resource_file:
+    if args.active_users or summary["employees"] < summary["roster_size"]:
+        summary["active_users"] = sorted({s.user for s in slots})
+    if args.resource_file or company.agenda:
         summary["resource_digest"] = company.resource_digest
+    if company.agenda:
+        summary.update(
+            schedule_mode="coordinated",
+            schedule_version=VERSION,
+            calendar_digest=company.agenda.digest(slots),
+            planning=dict(company.agenda.counts),
+        )
+        if args.plan_only:
+            summary.update(status="planned", agent_backend=None, agent_model=None)
+            with (directory / "agenda.jsonl").open("xb") as stream:
+                stream.writelines(company.agenda.lines(slots))
+            (directory / "resources.json").write_text(
+                encode([asdict(a) for a in company.assets.values()])
+            )
+            (directory / "manifest.json").write_text(encode(summary) + "\n")
+            return directory, summary
+    if full:
+        summary["tool_budget"] = args.tool_budget
+        summary["activity_token_budget"] = args.activity_token_budget
     if full and not offline:
         summary.update(harness_text_provenance(args.agent_model))
     manifest = directory / "manifest.json"
@@ -301,17 +494,45 @@ def simulate(args, *, horizon=False):
         with Output(directory, full) as output:
             tape = None
             if full and not offline:
+                provider = harness_text_provenance(args.agent_model)
+                # Keep existing 20-call checkpoints compatible with the default.
+                if args.tool_budget != 20 or args.activity_token_budget is not None:
+                    provider.update(
+                        tool_budget=args.tool_budget,
+                        activity_token_budget=args.activity_token_budget,
+                    )
+                if batch is not None:
+                    provider["calendar_execution"] = batch.protocol
+                    summary.update(
+                        calendar_execution=batch.protocol, workers=batch.workers
+                    )
+                    manifest.write_text(encode(summary))
                 key = plan_key(
                     company,
                     slots,
                     placements,
-                    harness_text_provenance(args.agent_model),
+                    provider,
                 )
-                tape = Tape(directory, key, args.resume_run)
-                output.callback(tape.close)
+                if batch is not None:
+                    output.enter_context(batch.open(directory, key, summary))
+                else:
+                    tape = Tape(
+                        directory,
+                        key,
+                        args.resume_run,
+                        token_budget=args.activity_token_budget,
+                    )
+                    output.callback(tape.close)
             for _, day in groupby(slots, key=lambda s: s.ordinal):
                 company.start_day()
                 assessments = defaultdict(list)
+                if batch is not None:
+                    company, space = batch.day(
+                        company, space, list(day), output, jobs, args, assessments
+                    )
+                    output.finish_day(uid, assessments)
+                    batch.day_written(output)
+                    continue
                 for i, slot in enumerate(day):
                     trace = f"D{slot.ordinal}T{i}"
                     if not full:
@@ -319,7 +540,11 @@ def simulate(args, *, horizon=False):
                         for p in jobs[slot.key]:
                             c = CASES[p.case]
                             item = work_item(
-                                company, slot, c["operation"], c["condition"]
+                                company,
+                                slot,
+                                c["operation"],
+                                c["condition"],
+                                resource=p.resource,
                             )
                             if not item:
                                 raise ValueError(
@@ -328,48 +553,16 @@ def simulate(args, *, horizon=False):
                             activity = prose(item)
                         Session(company, slot, output, trace, activity).close()
                         continue
-                    s = Session(company, slot, output, trace)
-                    suggestion, medium = ordinary_edit(s, space)
-                    case = None
-                    for p in jobs[slot.key]:
-                        c = CASES[p.case]
-                        item = work_item(
-                            company, p.target, c["operation"], c["condition"]
-                        )
-                        record = dict(
-                            case=p.case,
-                            target=p.target.key,
-                            editor=p.editor.key if p.editor else None,
-                            scheduled=bool(item),
-                            trace=trace,
-                        )
-                        if item:
-                            if MEDIA[c["medium"]] == "prompt":
-                                suggestion, medium, case = item, c["medium"], p.case
-                            else:
-                                e = space.publish(
-                                    s,
-                                    p.target,
-                                    c["medium"],
-                                    item,
-                                    p.case,
-                                    external=p.editor is None,
-                                )
-                                record["publication"] = e.publication
-                        output.placement(record)
-                    delegate(
-                        s,
-                        space,
-                        request(s, suggestion, medium, case),
-                        args.agent_model,
-                        offline,
-                        tape=tape,
+                    s = execute_full_activity(
+                        company, space, output, trace, slot, jobs, args, offline, tape
                     )
                     assessments[slot.user].extend(s.close())
                 output.finish_day(uid, assessments)
             if full:
                 output.finish_placements()
             summary["events"] = output.counter
+            if batch is not None:
+                summary.update(batch.summary())
             if tape:
                 summary["reused_activities"] = tape.reused
         summary["status"] = "completed"
