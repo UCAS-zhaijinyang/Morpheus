@@ -76,6 +76,8 @@ export PYTHONPATH=src:.
 
 Add `--full-calendar` to exercise all 15,000 employee-days with outbound connections blocked. The integration command expects the three original schedule trees and a sibling MOLE checkout. Use `--schedules DIR` to check a different set of calendars and a fresh output directory for every check. See the [calendar audit](docs/enterprise_calendar_09.md) for the scope of the offline results. A single run can also be checked with `python -m experiments.itd_blind.enterprise_campaign RUN`. See the [detection guide](experiments/itd_blind/README.md) for metered live capture, replay and scoring.
 
+The [Phase 2 paired normal-work check](docs/enterprise_phase2_16.md) compares 240 live activities under project-3.4 and project-3.6. It covers document updates, delivered handoffs, unintended changes and offline replay. No interventions were scheduled.
+
 ## Historical releases
 
 The [previous archive](docs/operations_replay_2026-12-18.md) and [Phase 1B results](docs/phase_1b_smoke_2026-12-18.md) describe the retired filing protocol. Its source, configuration, migration utilities and tests remain available in [revision eb28988](https://github.com/UCAS-zhaijinyang/Morpheus/tree/eb28988). Run historical analyses in a separate checkout. The current CLI executes only enterprise-v1.
