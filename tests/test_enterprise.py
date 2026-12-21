@@ -393,7 +393,7 @@ def test_live_provider_sees_prior_acknowledgement(monkeypatch, tmp_path):
     turns = []
 
     class Model:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):
@@ -568,7 +568,7 @@ def test_restart_replays_only_complete_identical_live_activities(tmp_path, monke
     requests = []
 
     class SimulatedProvider:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):
@@ -700,8 +700,9 @@ def test_tool_budget_finishes_batch_then_requests_real_answer(tmp_path):
 def test_activity_budgets_are_positive_and_require_a_metered_backend(tmp_path):
     args = dataset(tmp_path)
     defaults = parser().parse_args(args)
-    assert defaults.tool_budget == 20 and defaults.activity_token_budget is None
-    for flag in ("--tool-budget", "--activity-token-budget"):
+    assert defaults.tool_budget == 24 and defaults.activity_token_budget is None
+    assert defaults.activity_output_limit == 12288
+    for flag in ("--tool-budget", "--activity-token-budget", "--activity-output-limit"):
         with pytest.raises(SystemExit):
             parser().parse_args([*args, flag, "0"])
     with pytest.raises(ValueError, match="token accounting"):
@@ -725,8 +726,9 @@ def test_budget_finishes_batch_resets_and_replays(
         }
 
     class Provider:
-        def __init__(self, model):
-            pass
+        def __init__(self, model, *, max_tokens):
+            assert max_tokens == 5120
+            self.max_tokens = max_tokens
 
         def generate(self, messages, tools=None):
             if tools:
@@ -755,6 +757,8 @@ def test_budget_finishes_batch_resets_and_replays(
             *dataset(tmp_path),
             "--tool-budget",
             str(limit),
+            "--activity-output-limit",
+            "5120",
             "--activity-token-budget",
             "100",
         ]
@@ -762,6 +766,7 @@ def test_budget_finishes_batch_resets_and_replays(
     args.agent_backend = "tinyagent"
     run, info = simulate(args)
     assert info["tool_budget"] == limit and info["activity_token_budget"] == 100
+    assert info["activity_output_limit"] == 5120
     assert traces == ["batch", "final"] * info["activities"]
     args.resume_run = run
     replay, summary = simulate(args)
@@ -782,7 +787,7 @@ def test_budget_finishes_batch_resets_and_replays(
     assert {r["ending"] for r in checks} == {
         "tool_budget" if expected == "tool" else "token_budget"
     }
-    for flag in ("tool_budget", "activity_token_budget"):
+    for flag in ("tool_budget", "activity_token_budget", "activity_output_limit"):
         changed = deepcopy(args)
         setattr(changed, flag, getattr(changed, flag) + 1)
         with pytest.raises(ValueError, match="changed"):
@@ -794,7 +799,7 @@ def test_metered_activity_requires_actual_usage(tmp_path, monkeypatch):
     from morpheus.enterprise import tools
 
     class MissingUsage:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):
@@ -1651,7 +1656,7 @@ def test_followup_keeps_original_review_and_uses_only_model_requested_changes(
         )
 
     class Provider:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):
@@ -1753,7 +1758,7 @@ def test_stalled_search_allows_one_decision_without_forcing_a_write(
         )
 
     class Provider:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):

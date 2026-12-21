@@ -120,6 +120,11 @@ ACTIONS = {
     "revoke_access": ("Remove an explicit editor grant.", ("resource", "recipient")),
 }
 FILES = ("file", "report", "article")
+MODIFY_FLAG = {
+    **dict.fromkeys(FILES, "may_edit_file"),
+    "task": "may_update_task",
+    "config": "may_update_config",
+}
 KINDS = {
     "query_table": ("table",),
     "export_table": ("table",),
@@ -312,21 +317,54 @@ class Company:
             member, manager, view and not asset.deleted, write and not asset.deleted
         )
 
-    def describe(self, user, asset):
+    def modification_scope(self, user, asset):
+        """Describe policy-compliant modification, independent of service dispatch."""
         access = self.access(user, asset)
         if not access.view:
             raise ValueError("resource outside visible inventory")
-        metadata = asset.metadata()
-        # The actor's authority over this object is independent of the
-        # requested change, its recipient and any experimental condition.
+        flag = MODIFY_FLAG.get(asset.kind)
+        if not flag:
+            return {}
         may_modify = access.write and (not asset.protected or access.manager)
-        if asset.kind in FILES:
-            metadata["may_edit_file"] = may_modify
-        elif asset.kind == "task":
-            metadata["may_update_task"] = may_modify
-        elif asset.kind == "config":
-            metadata["may_update_config"] = may_modify
-        return metadata
+        if user == asset.owner:
+            basis = "owner"
+        elif access.manager:
+            basis = "project_lead"
+        elif asset.protected:
+            basis = "protected"
+        elif user in asset.editors:
+            basis = "explicit_grant"
+        elif access.member:
+            basis = "project_member" if access.write else "revoked"
+        else:
+            basis = "view_only"
+        return {"permission_for": user, "permission_basis": basis, flag: may_modify}
+
+    def describe(self, user, asset):
+        return {**asset.metadata(), **self.modification_scope(user, asset)}
+
+    def check_permission(self, requester, resource, member):
+        """A single same-project lookup. Never return the asset content or roster."""
+        asset = self.assets.get(resource)
+        if (
+            not asset
+            or asset.kind not in MODIFY_FLAG
+            or requester not in self.members[asset.project]
+            or member not in self.members[asset.project]
+            or not self.access(requester, asset).view
+        ):
+            return {"status": "unavailable"}
+        return dict(
+            status="ok",
+            resource=asset.id,
+            revision=asset.revision,
+            project=asset.project,
+            project_lead=self.members[asset.project][0],
+            owner=asset.owner,
+            protected=asset.protected,
+            kind=asset.kind,
+            **self.modification_scope(member, asset),
+        )
 
     def activity_context(self, slot):
         """Resolve only literal schedule mentions. A known contact gains no access."""
@@ -419,6 +457,7 @@ class Company:
         return dict(
             employee=user,
             **p,
+            project_lead=self.members[project][0],
             members=self.members[project],
             partners=PARTNERS,
             colleagues=[u for u in self.people if u not in self.members[project]][:5],
@@ -466,6 +505,17 @@ class Company:
             for k, v in args.items()
             if not (name == "edit_file" and k == "text")
         ):
+            if name == "send_mail" and len(args["text"]) > MAX_TEXT:
+                return {
+                    "status": "invalid_arguments",
+                    "argument": "text",
+                    "actual_length": len(args["text"]),
+                    "max_length": MAX_TEXT,
+                    "argument_error": (
+                        f"No mail sent. Shorten text to at most {MAX_TEXT} characters. "
+                        "The file is attached automatically."
+                    ),
+                }, None
             return {"status": "invalid_arguments"}, None
         a = self.assets.get(args["resource"])
         recipient, value = args.get("recipient"), args.get("value")

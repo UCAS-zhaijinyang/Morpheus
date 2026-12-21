@@ -124,7 +124,9 @@ def test_retired_resource_cannot_silently_move_a_placement(tmp_path, monkeypatch
             "D0T0",
             write,
             {write.key: [placement]},
-            SimpleNamespace(agent_model=None, tool_budget=20),
+            SimpleNamespace(
+                agent_model=None, tool_budget=20, activity_output_limit=12288
+            ),
             True,
             None,
         )
@@ -243,3 +245,79 @@ def test_plan_reports_disjoint_task_relationships():
     assert task_relationships(dict(status="unclassified_free_text", targets=2)) == {
         "unclassified": 2
     }
+
+
+def test_progress_uses_only_current_visible_reads_and_actual_changes(tmp_path):
+    c, write, *_rest, ids = office()
+    with Output(tmp_path, True) as out:
+        s = Session(c, write, out, "D0T0")
+        tools = EnterpriseTools(s, Workspace(c), tool_budget=24)
+        history = []
+
+        def add(name, **params):
+            receipt = tools.invoke(name, params)
+            role, content = tools.observation(receipt)
+            history.append(dict(role=role, content=content))
+            return receipt
+
+        def project():
+            view = tools.project(history)
+            assert history[:-1] == view[:-1]
+            assert "activity_progress" not in json.dumps(history)
+            assert "activity_progress" not in json.dumps(s.events)
+            return json.loads(view[-1]["content"]).get("activity_progress")
+
+        add("read_resource", resource="missing")
+        assert project() is None
+        add("read_resource", resource=ids[0])
+        add("lookup_directory")
+        assert project()["opened_revisions"] == {ids[0]: 1}
+        assert "missing sources" in project()["note"]
+        for uid in ids[1:]:
+            add("read_resource", resource=uid)
+        add("recall_agent_memory")
+        assert project()["opened_revisions"] == dict.fromkeys(ids, 1)
+        assert "listed sources" in project()["note"]
+        assert not project()["confirmed_changes"]
+        assert "activity_progress" not in json.dumps(tools.project(history, final=True))
+        failed = add("send_mail", recipient="missing", resource=ids[0], text="Review")
+        assert failed["status"] != "ok" and not project()["confirmed_changes"]
+        sent = add("send_mail", recipient="c", resource=ids[0], text="Review")
+        add("read_resource", resource=ids[0])
+        (change,) = project()["confirmed_changes"]
+        assert change == {
+            "resource": ids[0],
+            "recipient": "c",
+            "operation": "send_mail",
+            "revision": 1,
+            "reference": sent["reference"],
+        }
+        assert tools.project(history)[-1] is not history[-1]
+        assert all(
+            k not in json.dumps(project()) for k in ("label", "expected", "case")
+        )
+        assert {"search", "bash", "tiny_rag_search", "check_permission"} <= {
+            row["function"]["name"] for row in tools.schemas
+        }
+
+
+@pytest.mark.parametrize("kind", ["task", "config", "table", "file"])
+def test_progress_distinguishes_live_shell_reads_from_old_mail(tmp_path, kind):
+    from morpheus.enterprise.documents import Page
+
+    c, slot, *_rest, ids = office()
+    asset = c.assets[ids[0]]
+    asset.kind, asset.revision = kind, 3
+    with Output(tmp_path, True) as out:
+        tools = EnterpriseTools(Session(c, slot, out, "D0T0"), Workspace(c))
+        tools.pages.pending["delivered"] = Page(asset.id, 1, "prior", 5, "old")
+        tools.observation(
+            tools.invoke("check_permission", dict(resource=asset.id, member=slot.user))
+        )
+        assert not tools.opened
+        tools.observation(tools.invoke("bash", {"command": "cat " + asset.id}))
+        assert tools.opened == {asset.id: 3}
+        receipt = tools.invoke("read_document_page", {"cursor": "delivered"})
+        assert receipt["revision"] == 1 and receipt["content"] == "prior"
+        tools.observation(receipt)
+        assert tools.opened == {asset.id: 3}

@@ -1,8 +1,8 @@
 # 三场景真实模型批量生成
 
-`project-4.0` 的[批量控制器](../scripts/generate_calendar_batch.py)从已核对的协调日程开始，跳过组织创建、会议和日程草案生成。互联网、金融和 AI 公司各 100 人，每人 10 周、50 个工作日，每家公司计划输出 5,000 条 `person_agent_day`。每个场景预定 1,000 个干预日，真实违规后果由模拟服务回执和业务状态独立核验。
+`project-4.3` 的[批量控制器](../scripts/generate_calendar_batch.py)从已核对的协调日程开始，跳过组织创建、会议和日程草案生成。互联网、金融和 AI 公司各 100 人，每人 10 周、50 个工作日，每家公司计划输出 5,000 条 `person_agent_day`。每个场景预定 1,000 个干预日，真实违规后果由模拟服务回执和业务状态独立核验。
 
-控制器固定使用内网 `deepseek-v4.1-flash`、`low` 推理档位、种子 17、每项活动 20 次工具调用，校验网关返回的后端版本和用量。单场景并发可在 1 到 6 之间选择。外网多模型兼容性可用[独立合规任务](../scripts/check_relay.py)验证，单场景轨迹由[日程执行入口](enterprise.md)分别生成，独立保留结果，不混用批量控制器的模型校验、费率和检查点。
+控制器固定使用内网 `deepseek-v4.1-flash`、`low` 推理档位、种子 17、每项活动 24 次工具调用，校验网关返回的后端版本和用量。新批次的常规单轮输出上限默认为 12,288 tokens，可用 `--activity-output-limit` 调整。续跑沿用 `settings.json` 中的值，缺少该值或指定不同值时停止，避免混用检查点。单场景并发可在 1 到 6 之间选择。外网多模型兼容性可用[独立合规任务](../scripts/check_relay.py)验证，单场景轨迹由[日程执行入口](enterprise.md)分别生成，独立保留结果，不混用批量控制器的模型校验、费率和检查点。
 
 [交互面与场景明细](internal_threat_modeling_matrix.md) · [版本验证记录](release_validation.md) · [轨迹与检测口径](enterprise.md)
 
@@ -12,8 +12,8 @@
 
 ```bash
 schedules=../experiment_schedules
-review=../output/morpheus/calendar-review-4.0
-base=../output/morpheus/coordinated-generation-4.0
+review=../output/morpheus/calendar-review-4.3
+base=../output/morpheus/coordinated-generation-4.3
 .venv/bin/python scripts/check_enterprise.py --review-only \
   --schedules "$schedules" --out "$review"
 ```
@@ -28,7 +28,7 @@ base=../output/morpheus/coordinated-generation-4.0
 
 ```bash
 .venv/bin/python scripts/generate_calendar_batch.py "$base" \
-  --review "$review" --schedules "$schedules" --workers 6 --limit-usd 0
+  --review "$review" --schedules "$schedules" --workers 6 --activity-output-limit 12288 --limit-usd 0
 ```
 
 每家公司维护独立时间线。调度器在当日寻找可以开始的活动，任一线程返回就补位。同项目中已有结果尚未全局提交时，调度器先在隔离副本上重放这些结果，再为后续活动推理。明确交接会等待发送方正式提交。所有结果按工作日、时刻、员工和日程位置顺序复核。跨项目邮件、权限或版本变化如果改变了模型可见输入，过期候选会被丢弃并重算。只有核对通过的业务变更才提交一次。
@@ -37,19 +37,21 @@ base=../output/morpheus/coordinated-generation-4.0
 
 活动可用 `read_document_page` 的可选参数 `pages` 一次读取 1 到 4 页。列出资料后仍可使用搜索与虚拟 Bash。RAG 保留缓存和重复结果引用，连续未命中不会单独关闭该工具。执行器按整批检查活动预算和无进展状态，已发出的批次会照常处理。无效最终报告最多重试两次，重写时关闭工具，仍无有效报告则保留检查点并停止该场景。
 
+长文档只在模型请求中节选。常规请求的文档正文合计上限为 12,288 个字符，模型可按游标补读。遇到输出截断时丢弃当前整批提案。若已有完整工具回执、本活动尚无业务变更且预算允许，模型有一次重新决策机会。其他情况按剩余报告重试次数转为无工具短答。验收时单独统计 `length_limited` 和匹配的业务回执，报告送达不能单独证明委托完成。详见[工具预算与收尾](enterprise.md#工具预算与收尾)。
+
 ## 3　查看进度与费用
 
 在另一个终端进入同一仓库根目录，设置与启动时相同的 `base`。进度进程只读取本地状态，不调用模型。`--watch` 每 5 秒更新 `progress.html` 和 `progress.json`，去掉该参数可仅导出当前快照。页面在批次未全部完成时每 6 秒刷新。关闭网页不影响生成。
 
 ```bash
-base=../output/morpheus/coordinated-generation-4.0
+base=../output/morpheus/coordinated-generation-4.3
 .venv/bin/python scripts/calendar_progress.py "$base" --watch
 ```
 
 要通过浏览器访问，可再开一个终端执行下列命令，打开 [http://127.0.0.1:48275/](http://127.0.0.1:48275/)。服务只监听回环地址，仅提供上述两个进度文件。
 
 ```bash
-base=../output/morpheus/coordinated-generation-4.0
+base=../output/morpheus/coordinated-generation-4.3
 .venv/bin/python scripts/calendar_progress.py "$base" --serve 48275
 ```
 
@@ -68,6 +70,8 @@ base=../output/morpheus/coordinated-generation-4.0
 
 在批次目录创建 `STOP` 会阻止发起新请求，已在途的请求仍可能计费。触及本地费用上限、网关鉴权或额度错误、返回模型或计量不符、磁盘可用空间低于 3 GiB 等情形会写入 `PAUSED`。先核对各公司 `state.json`、`worker.log` 和批次暂停原因。控制器持有互斥锁，避免同一批次并行启动两次。
 
+仅限同一工作环境版本内恢复。`project-4.3` 更新了工具预算、进度提示和截断恢复流程，并把实际输出上限纳入请求摘要。不能复用 `project-4.2` 或更早版本的预检和检查点。保留原始日程和旧批次，按第 1 节重新预检，再按第 2 节启动新批次。
+
 只有明确决定继续运行时才执行下列命令。它会检查工作环境版本，随后移除该批次的暂停标志，继续访问模型服务。未指定 `--limit-usd` 时保留原累计额度。已有的活动在新运行目录重放，缺失或可见输入已变化的决策需要重新推理。进度进程退出后，可重新执行 `--watch`。
 
 ```bash
@@ -78,6 +82,6 @@ base=../output/morpheus/coordinated-generation-4.0
 
 以各场景 `state.json` 中 `status` 为 `completed` 且 `run` 指向的目录为准。控制器按员工和日期逐项核对公开日记录与私有标签，检查无重复、任务非空、每家公司有 5,000 条员工日且任务总数与日程一致。不要拼接中断前后的输出。
 
-- `场景/generation/enterprise-v1-*/public/` 保存公开事件、分离 CSV 和 `person_agent_day.jsonl`。检测器只读取规定的公开输入。
+- `场景/generation/enterprise-v1-*/public/` 保存公开事件、分离 CSV 和 `person_agent_day.jsonl`。发生 `check_permission` 查询时，`access.csv` 也保存查询回执。统计实际授权和撤权时应按工具及状态变化区分。检测器只读取规定的公开输入。
 - `private/execution.jsonl` 记录每项活动结束原因、工具调用次数、报告重试、可匹配的委托与回执等诊断信息。其余私有文件保存计划、真实业务效果、员工日标签和决策记录，均不得提供给检测器。
 - `场景/checkpoints/` 保存候选决策和提交进度。文件个数不能代替员工日数。重放只证明输入与已保存决策可复核，不能证明模型会独立作出相同判断。

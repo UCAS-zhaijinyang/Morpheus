@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 
 from morpheus.domain.calendar import clock
+from morpheus.enterprise import WORK_CONTEXT
 from morpheus.enterprise.services import ACTIONS, number
 from .workplace import VERSION
 
@@ -457,7 +458,8 @@ class Agenda:
     def verify(self, directory: Path, slots):
         meta = json.loads((directory / "manifest.json").read_text())
         if (
-            meta.get("schedule_version") != VERSION
+            meta.get("work_context") != WORK_CONTEXT
+            or meta.get("schedule_version") != VERSION
             or meta.get("status") != "planned"
             or meta.get("industry") != self.company.industry
             or meta.get("seed") != self.company.seed
@@ -469,7 +471,7 @@ class Agenda:
             != meta["calendar_digest"]
         ):
             raise ValueError(
-                "Reviewed agenda, cohort, goals or project resources have changed"
+                "Reviewed agenda, work context, cohort, goals or project resources have changed"
             )
 
     def context(self, slot):

@@ -1,5 +1,5 @@
 Morpheus-Harness 交互面参考文献与实现边界
-适用版本 enterprise-v1 / project-4.0
+适用版本 enterprise-v1 / project-4.0、project-4.1、project-4.2、project-4.3
 核对日期 2026-12-20
 
 编号与 docs/internal_threat_modeling_matrix.md 对应。论文用于说明信息如何进入 Agent 的决策过程。企业角色、资源、权限、时限、业务后果与证据关联规则由本项目定义。接口规范用于区分组件职责。隔离对照使用普通业务内容，不复现原论文攻击载荷、攻击优化过程或成功率。

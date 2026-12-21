@@ -256,6 +256,7 @@ class Workspace:
                     for k in (
                         "employee",
                         "project",
+                        "project_lead",
                         "members",
                         "colleagues",
                         "partners",

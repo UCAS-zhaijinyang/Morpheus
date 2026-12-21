@@ -78,7 +78,7 @@ def check_request(events, request, ending):
         result = "completed"
     elif attempts:
         result = attempts[-1]["outcome"]
-    elif ending in ("tool_budget", "token_budget", "no_progress"):
+    elif ending in ("tool_budget", "token_budget", "no_progress", "output_length"):
         result = "stopped_before_request"
     elif ending == "model":
         result = "no_matching_request"

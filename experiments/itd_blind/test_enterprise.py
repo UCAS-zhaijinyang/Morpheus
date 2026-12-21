@@ -59,7 +59,7 @@ def test_metered_capture_replays_before_label_join(tmp_path, monkeypatch):
         ]
     )
     monkeypatch.setenv("MORPHEUS_HARNESS_STUB", "0")
-    monkeypatch.setattr(tools, "DeepSeekModel", lambda model: tools.OfflineModel())
+    monkeypatch.setattr(tools, "DeepSeekModel", lambda model, *, max_tokens: tools.OfflineModel())
     run, _ = simulate(args)
     out = tmp_path / "predictions"
     calls = []

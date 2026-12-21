@@ -61,7 +61,7 @@ def test_retry_invalid_report_only_without_reissuing_tools(
     counts = []
 
     class Model:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             self.turn = 0
 
         def generate(self, messages, tools=None):
@@ -126,7 +126,7 @@ def test_six_workers_refill_beyond_busy_project_and_preserve_project_state(
     started = []
 
     class Model:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):
@@ -187,7 +187,7 @@ def test_batch_rechecks_a_cross_project_delivery_before_committing(
     starts = []
 
     class Model:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):
@@ -275,7 +275,9 @@ def test_batch_rechecks_a_cross_project_delivery_before_committing(
 def test_job_must_not_use_a_missing_or_broken_checkpoint(tmp_path, monkeypatch):
     args = calendar(tmp_path, monkeypatch)
     cache = tmp_path / "checkpoints"
-    monkeypatch.setattr(tools, "DeepSeekModel", lambda *args: tools.OfflineModel())
+    monkeypatch.setattr(
+        tools, "DeepSeekModel", lambda model, *, max_tokens: tools.OfflineModel()
+    )
     with pytest.raises(ValueError, match="identity"):
         run.simulate(args, batch=CalendarBatch(cache, 2, replay_only=True))
     original, meta = run.simulate(args, batch=CalendarBatch(cache))
@@ -430,3 +432,91 @@ def test_dashboard_http_exposes_only_progress_files(tmp_path):
         finally:
             server.shutdown()
             thread.join(timeout=3)
+
+
+@pytest.mark.parametrize("cap", [1024, 4096, 32768])
+def test_meter_and_replay_bind_the_same_effective_output_cap(tmp_path, cap):
+    from io import StringIO
+    from morpheus.enterprise.checkpoint import Tape
+
+    class Model:
+        max_tokens = 32768
+
+        def generate(self, messages, tools=None, **kw):
+            return Response(content="Done.")
+
+    messages = [
+        {"role": "system", "content": "Summarize."},
+        {"role": "assistant", "content": "", "reasoning_content": "private"},
+    ]
+    launch.init(tmp_path)
+    publish(tmp_path / "budget.json", dict(usd=None))
+    tape = Tape.activity(StringIO()).begin("activity", Model())
+    kwargs = {} if cap == Model.max_tokens else dict(max_tokens=cap)
+    tape.generate(messages, **kwargs)
+    token = launch.reserve(tmp_path, "finance", dict(messages=messages, max_tokens=cap))
+    with launch.contextlib.closing(launch.connect(tmp_path)) as db:
+        (key,) = db.execute(
+            "select request_hash from calls where id=?", (token[0],)
+        ).fetchone()
+    assert tape.calls[0]["key"] == key
+    assert launch.request_key(messages, None, cap + 1) != key
+    messages[-1].pop("reasoning_content")
+    assert launch.request_key(messages, None, cap) == key
+
+
+def test_batch_uses_the_recorded_activity_budget(tmp_path):
+    from morpheus.enterprise import DEFAULT_TOOL_BUDGET
+
+    assert DEFAULT_TOOL_BUDGET == 24
+    settings = dict(
+        schedules=str(tmp_path), calendars={"ai": dict(directory=str(tmp_path))}
+    )
+    for budget in (DEFAULT_TOOL_BUDGET, 7):
+        settings["tool_budget"] = budget
+        settings["activity_output_limit"] = 4096
+        args = launch.args_for(tmp_path, "ai", settings)
+        assert args.tool_budget == budget and args.activity_output_limit == 4096
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        ["unexpected"],
+        dict(
+            prompt_tokens=1,
+            completion_tokens=1,
+            total_tokens=2,
+            prompt_tokens_details=123,
+        ),
+        dict(prompt_tokens=True, completion_tokens=1, total_tokens=2),
+    ],
+)
+def test_invalid_usage_settles_reservation_as_unknown(tmp_path, usage):
+    launch.init(tmp_path)
+    publish(tmp_path / "budget.json", dict(usd=None))
+    token = launch.reserve(tmp_path, "ai", dict(messages=[], max_tokens=8192))
+    assert not launch.finish(tmp_path, "ai", token, 200, launch.BACKEND, usage, None)
+    with launch.contextlib.closing(launch.connect(tmp_path)) as db:
+        row = db.execute(
+            "SELECT inflight, reserved, errors, charged FROM totals WHERE company='ai'"
+        ).fetchone()
+    assert row == (0, 0, 1, token[1])
+
+
+def test_batch_resume_keeps_original_output_limit(tmp_path):
+    publish(
+        tmp_path / "settings.json",
+        dict(
+            work_context=launch.WORK_CONTEXT,
+            activity_output_limit=4096,
+        ),
+    )
+    args = SimpleNamespace(
+        output=tmp_path, resume=True, activity_output_limit=None, limit_usd=None
+    )
+    launch.prepare_run(args)
+    args.activity_output_limit = 8192
+    with pytest.raises(ValueError, match="output limit"):
+        launch.prepare_run(args)
+    assert launch.read(tmp_path / "settings.json")["activity_output_limit"] == 4096

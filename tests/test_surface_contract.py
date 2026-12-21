@@ -118,7 +118,7 @@ def exercise(root, case_id, matching, marker, monkeypatch, *, siblings=False):
     wire = []
 
     class Provider:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):

@@ -22,7 +22,7 @@ from morpheus.planning.agenda import Agenda, validate_draft
 from morpheus.planning.hierarchy import build_hierarchy
 from morpheus.planning.workplace import VERSION, employee_inputs, setup_materials
 
-from . import PROTOCOL, WORK_CONTEXT
+from . import DEFAULT_ACTIVITY_OUTPUT_LIMIT, DEFAULT_TOOL_BUDGET, PROTOCOL, WORK_CONTEXT
 from .audit import Output, Session, encode, tag
 from .checkpoint import Tape, fingerprint, plan_key
 from .planning import CASES, MEDIA, Slot, arrange, prose, work_item, workflow
@@ -78,8 +78,14 @@ def parser(horizon=False):
     p.add_argument(
         "--tool-budget",
         type=positive,
-        default=20,
-        help="per-activity tool calls before a text-only final turn (finish the current batch)",
+        default=DEFAULT_TOOL_BUDGET,
+        help="per-activity tool calls before a text-only final turn (default: %(default)s, finish the current batch)",
+    )
+    p.add_argument(
+        "--activity-output-limit",
+        type=positive,
+        default=DEFAULT_ACTIVITY_OUTPUT_LIMIT,
+        help="maximum output tokens per regular agent turn (default: %(default)s)",
     )
     p.add_argument(
         "--activity-token-budget",
@@ -417,6 +423,7 @@ def execute_full_activity(
         offline,
         tape=tape,
         tool_budget=args.tool_budget,
+        output_limit=args.activity_output_limit,
     )
     if company.agenda:
         company.agenda.observe(slot, s.events)
@@ -484,6 +491,7 @@ def simulate(args, *, horizon=False, batch=None):
         summary["activity_token_budget"] = args.activity_token_budget
     if full and not offline:
         summary.update(harness_text_provenance(args.agent_model))
+        summary["activity_output_limit"] = args.activity_output_limit
     manifest = directory / "manifest.json"
     manifest.write_text(encode(summary))
     jobs = defaultdict(list)
@@ -498,6 +506,7 @@ def simulate(args, *, horizon=False, batch=None):
                 provider.update(
                     tool_budget=args.tool_budget,
                     activity_token_budget=args.activity_token_budget,
+                    activity_output_limit=args.activity_output_limit,
                 )
                 if batch is not None:
                     provider["calendar_execution"] = batch.protocol

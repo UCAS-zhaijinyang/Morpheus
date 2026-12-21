@@ -21,11 +21,12 @@ from urllib.error import HTTPError
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "src"), str(REPO)]
 from morpheus.enterprise.batch import CalendarBatch, publish
-from morpheus.enterprise import WORK_CONTEXT
+from morpheus.enterprise import DEFAULT_ACTIVITY_OUTPUT_LIMIT, DEFAULT_TOOL_BUDGET, WORK_CONTEXT
+from morpheus.planning.inputs import positive
 from morpheus.enterprise.run import parser, simulate
 from morpheus.model import tinyagent
 from morpheus.model.experiment import resolve, PRIMARY
-from morpheus.enterprise.checkpoint import fingerprint
+from morpheus.enterprise.checkpoint import request_key
 
 SCENES = ("internet", "finance", "ai")
 RATES = (
@@ -83,11 +84,7 @@ def reserve(root, org, payload):
         (len(json.dumps(payload).encode()) + 4096) * RATES[0]
         + (int(payload["max_tokens"]) + 256) * RATES[2]
     ) / 1e6
-    visible = [
-        {k: v for k, v in m.items() if k != "reasoning_content"}
-        for m in payload["messages"]
-    ]
-    digest = fingerprint([visible, payload.get("tools")])
+    digest = request_key(payload["messages"], payload.get("tools"), payload["max_tokens"])
     with contextlib.closing(connect(root)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         cap = read(root / "budget.json")["usd"]
@@ -110,17 +107,19 @@ def reserve(root, org, payload):
 
 def finish(root, org, token, code, model, usage, error):
     k, amount = token
+    # A malformed usage object must still release the in-flight reservation.
+    usage = usage if isinstance(usage, dict) else {}
     i, o = usage.get("prompt_tokens"), usage.get("completion_tokens")
-    cached = (
-        usage.get(
-            "prompt_cache_hit_tokens",
-            (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
-        )
-        or 0
+    details = usage.get("prompt_tokens_details")
+    cached = usage.get(
+        "prompt_cache_hit_tokens",
+        details.get("cached_tokens", 0) if isinstance(details, dict) else 0,
     )
     valid = (
-        all(isinstance(x, int) and x >= 0 for x in (i, o, cached))
+        all(type(x) is int and x >= 0 for x in (i, o, cached))
         and cached <= i
+        and (details is None or isinstance(details, dict))
+        and type(usage.get("total_tokens")) is int
         and i > 0
         and i + o == usage.get("total_tokens")
     )
@@ -218,7 +217,9 @@ def args_for(root, org, settings):
             "--agent-model",
             PRIMARY,
             "--tool-budget",
-            "20",
+            str(settings["tool_budget"]),
+            "--activity-output-limit",
+            str(settings["activity_output_limit"]),
             "--cases",
             "1000",
         ]
@@ -321,11 +322,17 @@ def prepare_run(args):
             raise ValueError(
                 "Existing batch. Use --resume to reuse its validated checkpoints"
             )
-        if read(root / "settings.json").get("work_context") != WORK_CONTEXT:
+        settings = read(root / "settings.json")
+        if settings.get("work_context") != WORK_CONTEXT:
             raise ValueError(
                 "Batch work context changed. Keep the old checkpoints and use a new "
                 "output directory with a newly reviewed calendar."
             )
+        if "activity_output_limit" not in settings or (
+            args.activity_output_limit is not None
+            and args.activity_output_limit != settings["activity_output_limit"]
+        ):
+            raise ValueError("Batch output limit changed or missing. Use a new output directory.")
         if args.limit_usd is not None:
             publish(root / "budget.json", dict(usd=args.limit_usd or None))
         return
@@ -342,7 +349,8 @@ def prepare_run(args):
         model=PRIMARY,
         backend=BACKEND,
         workers=args.workers,
-        tool_budget=20,
+        tool_budget=DEFAULT_TOOL_BUDGET,
+        activity_output_limit=args.activity_output_limit or DEFAULT_ACTIVITY_OUTPUT_LIMIT,
         reasoning_effort="low",
         planned_cases_per_scene=1000,
         price=RATES,
@@ -454,6 +462,11 @@ def main():
     p.add_argument("--review", type=Path)
     p.add_argument("--schedules", type=Path)
     p.add_argument("--workers", type=int, choices=range(1, 7), default=6)
+    p.add_argument(
+        "--activity-output-limit",
+        type=positive,
+        help=f"output tokens per agent turn (new batches: {DEFAULT_ACTIVITY_OUTPUT_LIMIT}, resume: recorded value)",
+    )
     p.add_argument(
         "--limit-usd",
         type=float,

@@ -105,6 +105,7 @@ class Output(ExitStack):
                     "query_table": "database",
                     "export_table": "database",
                     "update_config": "config",
+                    "check_permission": "access",
                     "grant_access": "access",
                     "revoke_access": "access",
                     "set_task_status": "task",

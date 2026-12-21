@@ -146,6 +146,14 @@ def test_projection_and_freezing_are_side_effect_free(tmp_path, monkeypatch):
             ),
             True,
         )
+    manifest = output / "manifest.json"
+    current = json.loads(manifest.read_text())
+    assert current["work_context"] == "project-4.3"
+    for old_version in ("project-4.0", "project-4.1", "project-4.2"):
+        write(manifest, dict(current, work_context=old_version))
+        with pytest.raises(ValueError, match="work context"):
+            run.prepare(args, True)
+    write(manifest, current)
     resources = output / "resources.json"
     saved = resources.read_bytes()
     resources.write_text("[]")
@@ -405,7 +413,7 @@ def test_resume_preserves_resolved_calendar(tmp_path, monkeypatch):
     from illustrated_agents import Response
 
     class LocalProvider:
-        def __init__(self, model):
+        def __init__(self, model, *, max_tokens):
             pass
 
         def generate(self, messages, tools=None):

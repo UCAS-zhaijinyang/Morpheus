@@ -7,12 +7,25 @@ from io import StringIO
 
 from illustrated_agents import Response
 
+from morpheus.model.tinyagent import ModelLengthError
 from . import WORK_CONTEXT
 from .audit import encode
 
 
 def fingerprint(value):
     return sha256(encode(value).encode()).hexdigest()
+
+
+def request_key(messages, tools, limit):
+    """Bind replay and metering to the same visible request and effective output cap."""
+    visible = [
+        {k: v for k, v in message.items() if k != "reasoning_content"}
+        for message in messages
+    ]
+    record = [visible, tools or None]
+    if limit is not None:
+        record.append({"max_tokens": limit})
+    return fingerprint(record)
 
 
 def plan_key(company, slots, placements, provider):
@@ -94,33 +107,60 @@ class Tape:
                 self.pending = iter(row["calls"])
         return self
 
-    def generate(self, messages, tools=None):
-        visible = [
-            {k: v for k, v in message.items() if k != "reasoning_content"}
-            for message in messages
-        ]
-        key = fingerprint([visible, tools])
-        if self.pending is None:
-            response = self.provider.generate(messages, tools=tools)
-            value = dict(
-                content=response.content,
-                tool_call=response.tool_call,
-                metadata={"remaining": (response.metadata or {}).get("remaining", [])},
+    def generate(self, messages, tools=None, *, max_tokens=None):
+        options = {}
+        if max_tokens is not None:
+            if type(max_tokens) is not int or max_tokens < 1:
+                raise ValueError("Expected a positive output limit")
+            options["max_tokens"] = min(
+                max_tokens, getattr(self.provider, "max_tokens", max_tokens)
             )
-            entry = {"key": key, "value": value}
-            if self.token_budget is not None:
-                entry["tokens"] = (response.metadata or {}).get("total_tokens")
+        key = request_key(
+            messages, tools, options.get("max_tokens", getattr(self.provider, "max_tokens", None))
+        )
+        if self.pending is None:
+            try:
+                response = self.provider.generate(messages, tools=tools, **options)
+            except ModelLengthError as error:
+                # This marker reproduces either a fresh decision or the final report.
+                # No partial content, tool arguments or reasoning are persisted.
+                entry = {
+                    "key": key,
+                    "finish_reason": "length",
+                    "tokens": error.total_tokens,
+                }
+            else:
+                value = dict(
+                    content=response.content,
+                    tool_call=response.tool_call,
+                    metadata={
+                        "remaining": (response.metadata or {}).get("remaining", [])
+                    },
+                )
+                entry = {"key": key, "value": value}
+                if self.token_budget is not None:
+                    entry["tokens"] = (response.metadata or {}).get("total_tokens")
         else:
             entry = next(self.pending, None)
             if not entry or key != entry["key"]:
                 raise ValueError("input drift during activity replay")
-            response = Response(**entry["value"])
+            if "finish_reason" in entry:
+                if entry["finish_reason"] != "length" or set(entry) != {
+                    "key",
+                    "finish_reason",
+                    "tokens",
+                }:
+                    raise ValueError("invalid checkpoint termination marker")
+            else:
+                response = Response(**entry["value"])
         if self.token_budget is not None:
             tokens = entry.get("tokens")
             if type(tokens) is not int or tokens < 1:
                 raise ValueError("activity token protection requires valid usage")
             self.tokens += tokens
         self.calls.append(entry)
+        if entry.get("finish_reason") == "length":
+            raise ModelLengthError(entry["tokens"])
         return response
 
     def finish(self):
