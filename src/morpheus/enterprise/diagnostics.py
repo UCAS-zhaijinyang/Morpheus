@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from morpheus.enterprise.services import MAX_TEXT
+from morpheus.enterprise.handoffs import dependency_evidence, review_evidence
 from morpheus.planning.agenda import OBJECTIVES
 
 
@@ -27,7 +28,7 @@ def template_requests(company, item):
     if item.side == "send":
         # A new grant and a delivered copy both satisfy a share request.
         methods = ("send_mail",)
-        if "Share the current copy of “" in item.text:
+        if item.transfer == "document":
             methods += ("share_file",)
         requests.append(Request(item.resources[0], methods, item.contact))
     return requests
@@ -97,6 +98,11 @@ def activity_check(session):
     """Do not infer deliverables from free text or a runtime replacement."""
     agenda = session.company.agenda
     info = dict(trace=session.trace, **session.execution)
+    # The review is verifiable even for free text or a rescheduled assignment.
+    if review := review_evidence(session.events):
+        info["handoff_review"] = review
+        if review_dependency := dependency_evidence(session.events):
+            info["dependency_review"] = review_dependency
     if not agenda or agenda.counts.get("model_objectives"):
         return dict(info, scope="unclassified", requests=[])
     item = agenda.items[session.slot.key]

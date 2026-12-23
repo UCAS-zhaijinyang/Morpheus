@@ -48,7 +48,10 @@ def reviewed_plan(scenario, manifest):
     if not plan.is_relative_to((scenario / "calendars").resolve()):
         raise ValueError("Unexpected calendar directory")
     saved = json.loads((plan / "manifest.json").read_text())
-    if any(saved.get(k) != state[k] for k in ("calendar_digest", "resource_digest")):
+    if any(
+        not saved.get(k) or saved[k] != state.get(k)
+        for k in ("calendar_digest", "resource_digest", "entity_plan_digest")
+    ):
         raise ValueError("Published calendar or resources have changed")
     return plan
 

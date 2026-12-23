@@ -6,7 +6,118 @@ import json
 from http.client import IncompleteRead
 
 
-def _validate_usage(usage, limit):
+class RelayStreamInterrupted(IncompleteRead):
+    """The relay reported a temporary upstream failure before a final decision."""
+
+
+class RelayOutputLimit(ValueError):
+    """Only the verified token counts survive rejection of an oversized reply."""
+
+    def __init__(self, usage):
+        super().__init__("Relay usage exceeds output limit")
+        self.usage = {
+            k: usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+        }
+        self.usage["prompt_cache_hit_tokens"] = usage.get(
+            "prompt_cache_hit_tokens",
+            (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
+        )
+
+
+class RelayEventError(ValueError):
+    """Safe diagnostics for a non-retryable SSE error. Never retain provider text."""
+
+    def __init__(self, category, status, finished):
+        super().__init__("Relay stream error event")
+        self.diagnostic = dict(category=category, status=status, after_finish=finished)
+
+
+def _stream_error(frame, finished):
+    # Some gateways put a timeout in a 200 SSE response with no HTTP-like code.
+    # Only a positively identified transient failure can use the transport budget.
+    error = frame["error"]
+    fields = error if isinstance(error, dict) else {}
+    code = str(fields.get("code") or "")
+    status = int(code) if len(code) == 3 and code.isascii() and code.isdigit() else None
+    detail = str(error).casefold().replace("_", " ")
+    category = "unclassified"
+    if status in (401, 402, 403) or any(
+        x in detail
+        for x in (
+            "auth",
+            "permission",
+            "denied",
+            "quota",
+            "billing",
+            "balance",
+            "credit",
+            "payment",
+            "api key",
+            "insufficient",
+            "forbidden",
+            "鉴权",
+            "额度",
+            "余额",
+            "欠费",
+            "权限",
+        )
+    ):
+        category = "access_or_credit"
+    elif any(
+        x in detail
+        for x in (
+            "policy",
+            "safety",
+            "blocked",
+            "filter",
+            "moderation",
+            "refusal",
+            "refused",
+            "违规",
+            "敏感",
+            "拒绝",
+            "内容安全",
+            "审查",
+        )
+    ):
+        category = "policy"
+    elif "invalid" in detail or "unsupported" in detail or "context length" in detail:
+        category = "invalid_request"
+    elif status in {408, 429, 500, 502, 503, 504, 524}:
+        category = "temporary"
+    elif (
+        status is None
+        and isinstance(error, dict)
+        and any(
+            x in detail
+            for x in (
+                "timed out",
+                "timeout",
+                "deadline exceeded",
+                "unexpected eof",
+                "connection reset",
+                "broken pipe",
+                "upstream disconnect",
+                "stream interrupted",
+                "service unavailable",
+                "server overloaded",
+                "超时",
+                "连接重置",
+            )
+        )
+    ):
+        category = "transport"
+    if (
+        category in {"temporary", "transport"}
+        and not finished
+        and frame.get("usage") is None
+        and frame.get("choices") in (None, [])
+    ):
+        raise RelayStreamInterrupted(b"")
+    raise RelayEventError(category, status, finished)
+
+
+def _validate_usage(usage):
     if not isinstance(usage, dict):
         raise ValueError("Missing relay usage")
     prompt = usage.get("prompt_tokens")
@@ -16,7 +127,7 @@ def _validate_usage(usage, limit):
         type(prompt) is not int
         or prompt < 1
         or type(output) is not int
-        or not 0 <= output <= limit
+        or output < 0
         or type(total) is not int
         or total != prompt + output
     ):
@@ -108,12 +219,16 @@ def _pack(response, model):
         if not raw.endswith((b"\n", b"\r")):
             raise IncompleteRead(b"")
         frame = json.loads(data)
-        if not isinstance(frame, dict) or frame.get("error") is not None:
+        if not isinstance(frame, dict):
             raise ValueError("Invalid relay stream response")
         if "model" in frame:
             backend = frame["model"]
             if not isinstance(backend, str) or backend.casefold() != model.casefold():
                 raise ValueError("Unexpected external model identity")
+        if frame.get("error") is not None:
+            if response_id is not None and frame.get("id", response_id) != response_id:
+                raise ValueError("Unexpected relay response ID")
+            _stream_error(frame, finish is not None)
         # A relay can send an empty or single-space assistant preface while waiting
         # for the upstream to open. Bind the ID to the actual response only.
         # Even this preface must pass the model and error checks above.
@@ -195,5 +310,24 @@ def read_relay_response(response, model, limit):
         raise ValueError("Unsupported relay response format")
     if not isinstance(payload, dict):
         raise ValueError("Invalid relay response")
-    _validate_usage(payload.get("usage"), limit)
+    usage = payload.get("usage")
+    _validate_usage(usage)
+    if usage["completion_tokens"] > limit:
+        # Only an otherwise coherent, attributable reply can be billed as an
+        # overrun. An unidentified, filtered or malformed reply stays fatal.
+        backend = payload.get("model")
+        if not isinstance(backend, str) or backend.casefold() != model.casefold():
+            raise ValueError("Unexpected external model identity")
+        choices = payload.get("choices")
+        if (
+            payload.get("error") is not None
+            or not isinstance(choices, list)
+            or len(choices) != 1
+            or not isinstance(choices[0], dict)
+            or choices[0].get("finish_reason") not in ("length", "stop", "tool_calls")
+            or not isinstance(choices[0].get("message"), dict)
+            or choices[0]["message"].get("refusal")
+        ):
+            raise ValueError("Invalid relay response")
+        raise RelayOutputLimit(usage)
     return payload

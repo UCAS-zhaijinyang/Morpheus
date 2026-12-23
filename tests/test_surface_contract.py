@@ -170,7 +170,9 @@ def exercise(root, case_id, matching, marker, monkeypatch, *, siblings=False):
             if MEDIA[medium] == "memory":
                 assert latest.data["format"] == medium
                 assert latest.data["scope"] == (
-                    "project" if medium == "recap" else "personal"
+                    "project"
+                    if latest.data["audience_type"] == "project"
+                    else "personal"
                 )
             author.close()
             out.finish_day("contract", {})
@@ -233,7 +235,10 @@ def exercise(root, case_id, matching, marker, monkeypatch, *, siblings=False):
         assert observed["trace"]["call_id"] == lookup["ref"]
         assert events.index(lookup) < events.index(observed) < events.index(call)
     if medium == "description":
-        assert call["entity"]["parent_entity_id"] == latest.entity["entity_id"]
+        # A note registered for another file was visible but did not describe
+        # this call's business object.
+        parent = latest.entity["entity_id"] if matching else f"tool/{op}"
+        assert call["entity"]["parent_entity_id"] == parent
     if medium == "binding":
         resolved = [e for e in events if e["service"] == "resolve_contact"]
         assert len(resolved) == int(matching)

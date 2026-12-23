@@ -16,6 +16,15 @@ from .audit import encode
 from .checkpoint import Tape, fingerprint
 from .run import execute_full_activity
 
+DEFAULT_WORKERS = 6
+MAX_WORKERS = 10
+
+
+def checked_workers(value):
+    if type(value) is not int or not 1 <= value <= MAX_WORKERS:
+        raise ValueError(f"Expected 1 to {MAX_WORKERS} workers per company")
+    return value
+
 
 def input_changed(error):
     return str(error) in (
@@ -62,6 +71,7 @@ def snapshot(company, space):
     )
     w.company = c
     w.current, w.memory = space.current.copy(), space.memory.copy()
+    w._heads = space._heads.copy()
     return c, w
 
 
@@ -94,13 +104,11 @@ class CalendarBatch:
 
     protocol = "calendar-ordered-v1"
 
-    def __init__(self, folder, workers=6, *, replay_only=False, stop=None):
+    def __init__(self, folder, workers=DEFAULT_WORKERS, *, replay_only=False, stop=None):
         self.folder = Path(folder)
-        self.workers = workers
+        self.workers = checked_workers(workers)
         self.replay_only = replay_only
         self.stop = stop or (lambda: None)
-        if not 1 <= workers <= 6:
-            raise ValueError("Expected one to six workers per company")
         self.committed = self.days = self.reused = self.stale = self.people = 0
 
     @contextmanager
@@ -313,6 +321,7 @@ class CalendarBatch:
             output.labels,
             output.outcomes,
             output.execution,
+            output.relations,
             *output.tables.values(),
         ):
             if hasattr(stream, "flush"):

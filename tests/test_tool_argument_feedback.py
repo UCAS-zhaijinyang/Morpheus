@@ -7,7 +7,7 @@ import pytest
 from morpheus.enterprise.audit import Session
 from morpheus.enterprise.batch import Buffer
 from morpheus.enterprise.planning import Slot
-from morpheus.enterprise.services import MAX_TEXT, Company
+from morpheus.enterprise.services import MAX_TEXT, RESOURCE_LOOKUPS, Company
 from morpheus.enterprise.tools import LOOKUPS, EnterpriseTools
 from morpheus.enterprise.workspace import Workspace
 
@@ -29,6 +29,12 @@ def test_empty_lookup_schema_and_correction_are_explicit(tools):
     for name, (_, fields) in LOOKUPS.items():
         if not fields:
             assert "Pass {}" in schemas[name]["description"]
+            if name in RESOURCE_LOOKUPS:
+                schema = schemas[name]["parameters"]
+                assert not schema["required"] and not schema["additionalProperties"]
+                assert set(schema["properties"]) == {"resource"}
+                assert schema["properties"]["resource"]["type"] == "string"
+                continue
             assert schemas[name]["parameters"] == {
                 "type": "object",
                 "properties": {},

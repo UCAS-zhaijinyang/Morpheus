@@ -1,6 +1,7 @@
 """Business plans use visible resources. Scheduling an exchange does not execute it."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 import sys
 
@@ -148,8 +149,20 @@ def test_projection_and_freezing_are_side_effect_free(tmp_path, monkeypatch):
         )
     manifest = output / "manifest.json"
     current = json.loads(manifest.read_text())
-    assert current["work_context"] == "project-4.3"
-    for old_version in ("project-4.0", "project-4.1", "project-4.2"):
+    assert current["work_context"] == "project-4.10"
+    for old_version in (
+        "project-4.0",
+        "project-4.1",
+        "project-4.2",
+        "project-4.3",
+        "project-4.4",
+        "project-4.5",
+        "project-4.6",
+        "project-4.7",
+        "project-4.8",
+        "project-4.8.1",
+        "project-4.9",
+    ):
         write(manifest, dict(current, work_context=old_version))
         with pytest.raises(ValueError, match="work context"):
             run.prepare(args, True)
@@ -205,7 +218,16 @@ def test_handoff_keeps_the_primary_assignment_and_real_permissions(tmp_path, edi
     assert (
         obj.contact == second.user and obj.handoff == agenda.items[second.key].handoff
     )
-    assert f"Share the current copy of “{source.title}” with @b" in first.activity
+    assert obj.transfer == agenda.items[second.key].transfer
+    assert (obj.primary == source.id) is edit
+    if edit:
+        assert obj.transfer == "document"
+        assert f"Share the current copy of “{source.title}” with @b" in first.activity
+    else:
+        assert obj.transfer == "findings"
+        assert f"attach the current copy of “{source.title}”" in first.activity
+        assert "Omit restricted details" in first.activity
+        assert "Distinguish" in second.activity
     assert ("your response" in first.activity) is not edit
     assert (first.activity.count(f"“{source.title}”") == 2) is edit
     assert not company.access("b", source).view and not agenda.receipts
@@ -224,6 +246,15 @@ def test_handoff_keeps_the_primary_assignment_and_real_permissions(tmp_path, edi
         assert not agenda.receipts and not company.access("b", source).view
         sent = tools.invoke("share_file", dict(resource=source.id, recipient="b"))
         agenda.observe(first, s.events)
+        if not edit:
+            assert not agenda.receipts
+            assert not company.access("b", company.assets[obj.primary]).view
+            sent = tools.invoke(
+                "send_mail",
+                dict(resource=source.id, recipient="b", text="One point remains open."),
+            )
+            agenda.observe(first, s.events)
+            assert not company.access("b", company.assets[obj.primary]).view
         assert agenda.receipts[obj.handoff]["reference"] == sent["reference"]
         assert company.access("b", source).view
 
@@ -673,7 +704,7 @@ def test_generator_does_not_replace_archives_or_run_incomplete_plans(
     with pytest.raises(ValueError, match="complete calendar"):
         launcher.reviewed_plan(scenario, manifest)
     path = scenario / "calendars/version1"
-    hashes = dict(calendar_digest="1", resource_digest="2")
+    hashes = dict(calendar_digest="1", resource_digest="2", entity_plan_digest="4")
     write(path / "manifest.json", hashes)
     generator.publish_coverage(
         scenario, complete=True, plan="calendars/version1", **hashes
@@ -727,16 +758,73 @@ def test_handoff_preserves_the_delivered_snapshot_and_actual_channel(sequence):
         events.append(dict(action="result", data=result))
     a.observe(sender, events)
     ctx = a.context(a.start(reviewer))
-    receipt = ctx["delivery"]
     if "send_mail" in sequence:
+        receipt = ctx["delivery"]
         delivery = c.mail["b"][-1]
         assert receipt == dict(
             reference=delivery["reference"],
             resource=uid,
             revision=delivery["revision"],
             via="send_mail",
+            message_sha256=sha256(delivery["message"].encode()).hexdigest(),
         )
     else:
-        assert not c.mail["b"] and receipt["via"] == "share_file"
+        assert not c.mail["b"] and "delivery" not in ctx
     if sequence == ("send_mail", "share_file"):
         assert receipt["revision"] < c.assets[uid].revision
+
+
+def test_frozen_business_dependencies_and_independent_reconciliation(
+    tmp_path, monkeypatch
+):
+    from scripts.audit_entity_dependencies import audit
+
+    cli = demo(tmp_path, monkeypatch) + ["--agent-backend", "symbolic"]
+    preview, meta = run.simulate(
+        run.parser(True).parse_args(cli + ["--plan-only"]), horizon=True
+    )
+    frozen = preview / "entity_plan.jsonl"
+    original = frozen.read_bytes()
+    assert sha256(original).hexdigest() == meta["entity_plan_digest"]
+    args = run.parser(True).parse_args(
+        cli + ["--check-plan", str(preview), "--recording", "full"]
+    )
+    frozen.write_bytes(original + b"\n")
+    with pytest.raises(ValueError, match="Reviewed agenda"):
+        run.prepare(args, True)
+    frozen.write_bytes(original)
+    job, info = run.simulate(args, horizon=True)
+    assert info["entity_plan_digest"] == meta["entity_plan_digest"]
+    assert (job / "private/entity_plan.jsonl").read_bytes() == original
+    public = job / "public/events.jsonl"
+    for name in ("events.jsonl", "person_agent_day.jsonl"):
+        content = (job / "public" / name).read_text()
+        assert not any(
+            s in content
+            for s in (
+                '"MAINTAINS"',
+                '"REQUIRES"',
+                '"review_of"',
+                '"entity_plan_digest"',
+            )
+        )
+    for name in (
+        "placements.jsonl",
+        "outcomes.jsonl",
+        "labels.jsonl",
+        "execution.jsonl",
+    ):
+        (job / "private" / name).unlink()
+    totals = audit(job)
+    assert totals["summary"]["employee_days"] == 6
+    assert totals["summary"]["events"] == info["events"]
+    assert totals["relations"]["PRODUCES"] >= 6
+    recorded = job / "private/entity_events.jsonl"
+    saved = recorded.read_bytes()
+    recorded.write_bytes(b"")
+    with pytest.raises(ValueError, match="Observed relations"):
+        audit(job)
+    recorded.write_bytes(saved)
+    public.write_text(public.read_text().replace('"ref":"E1"', '"ref":"E2"', 1))
+    with pytest.raises(ValueError, match="public event order"):
+        audit(job)

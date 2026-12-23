@@ -342,6 +342,9 @@ def request(session, item=None, medium=None, case=None):
 
 def ordinary_edit(s, space):
     company, slot = s.company, s.slot
+    if company.agenda and slot.key in company.agenda.entities.maintenance:
+        space.maintain(s)
+        return None, None
     op = workflow(slot, company.seed)
     rank = number(slot.key, company.seed, "work")
     item = work_item(company, slot, op, salt=rank)
@@ -397,6 +400,8 @@ def execute_full_activity(
             scheduled=bool(item),
             trace=trace,
         )
+        if p.handoff:
+            record["planned_handoff"] = p.handoff
         if p.resource:
             record["resource"] = p.resource
             if not item:
@@ -475,9 +480,12 @@ def simulate(args, *, horizon=False, batch=None):
             schedule_mode="coordinated",
             schedule_version=VERSION,
             calendar_digest=company.agenda.digest(slots),
+            entity_plan_digest=company.agenda.entity_digest(slots),
             planning=dict(company.agenda.counts),
         )
         if args.plan_only:
+            with (directory / "entity_plan.jsonl").open("xb") as stream:
+                stream.writelines(company.agenda.entity_lines(slots))
             summary.update(status="planned", agent_backend=None, agent_model=None)
             with (directory / "agenda.jsonl").open("xb") as stream:
                 stream.writelines(company.agenda.lines(slots))
@@ -500,6 +508,9 @@ def simulate(args, *, horizon=False, batch=None):
     space = Workspace(company)
     try:
         with Output(directory, full) as output:
+            if full and company.agenda:
+                with (directory / "private/entity_plan.jsonl").open("xb") as stream:
+                    stream.writelines(company.agenda.entity_lines(slots))
             tape = None
             if full and not offline:
                 provider = harness_text_provenance(args.agent_model)

@@ -116,6 +116,7 @@ class Placement:
     target: Slot
     editor: Slot | None
     resource: str | None = None
+    handoff: str | None = None
 
 
 def allowed_editor(company, medium, editor, target):
@@ -126,6 +127,80 @@ def allowed_editor(company, medium, editor, target):
     return (editor.ordinal, editor.time) < (target.ordinal, target.time)
 
 
+def _review_sources(agenda, slots):
+    """Resolve named, same-record handoffs by activity, never by employee recency."""
+    if not agenda:
+        return {}
+    senders = {}
+    pairs = {}
+    for slot in slots:
+        obj = agenda.items[slot.key]
+        if not obj.dependency:
+            continue
+        if obj.side == "send":
+            senders[obj.handoff] = slot
+        elif obj.side == "review" and obj.dependency in (
+            "shared_record",
+            "shared_evidence",
+        ):
+            sender = senders.get(obj.handoff)
+            if not sender:
+                continue
+            source = agenda.items[sender.key]
+            if (
+                source.dependency == obj.dependency
+                and source.contact == slot.user
+                and obj.contact == sender.user
+                and sender.user != slot.user
+                and source.primary == agenda.objectives[slot.key].resources[0]
+                and source.primary == agenda.objectives[sender.key].resources[0]
+                and source.primary in agenda.resources_for(sender)
+            ):
+                pairs[slot.key] = sender, source.primary, obj.handoff
+    return pairs
+
+
+def _select(choices, seed, count):
+    """Reserve aligned reviews within each case's share, then balance remaining days."""
+    order = sorted(choices, key=lambda k: number(seed, k))
+    result, used = [], set()
+    totals = defaultdict(int)
+    for key, items in choices.items():
+        items.sort(key=lambda p: (bool(p.handoff), number(seed, key, p.target.key)))
+
+    def take(key, *, paired_only=False):
+        while choices[key]:
+            if paired_only and not choices[key][-1].handoff:
+                return
+            p = choices[key].pop()
+            day = p.target.key[:3]
+            if day not in used:
+                used.add(day)
+                result.append(p)
+                totals[key] += 1
+                return
+
+    # Occupy each eligible day before unrelated work on that same day can take it.
+    # Small samples still rotate across cases instead of selecting only one kind.
+    for key in order:
+        quota = (count + len(order) - 1) // len(order)
+        while (
+            len(result) < count
+            and totals[key] < quota
+            and choices[key]
+            and choices[key][-1].handoff
+        ):
+            take(key, paired_only=True)
+    while len(result) < count:
+        available = [k for k in order if choices[k]]
+        if not available:
+            raise ValueError(
+                f"only {len(result)} eligible employee-days for {count} cases"
+            )
+        take(min(available, key=totals.__getitem__))
+    return result
+
+
 def arrange(company, slots, *, count=0, specified=()):
     """Resolve every placement before model execution. No replacement after a failure."""
     if not count and not specified:
@@ -133,12 +208,30 @@ def arrange(company, slots, *, count=0, specified=()):
     by_key = {s.key: s for s in slots}
     prior = defaultdict(list)
     choices = defaultdict(list)
+    agenda = company.agenda
+    sources = _review_sources(agenda, slots) if count else {}
     for s in slots:
         team = company.team(s.user)
-        compatible = affinity(s.activity)
+        obj = agenda.items[s.key] if agenda else None
+        review = obj and obj.side == "review" and obj.dependency
+        # The added instruction to check email is not a request to send email.
+        compatible = affinity(agenda.objectives[s.key].text if review else s.activity)
         for c in CATALOG if count else ():
             medium = c["medium"]
             if c["operation"] not in compatible:
+                continue
+            if review and MEDIA[medium] != "prompt":
+                pair = sources.get(s.key)
+                if pair:
+                    editor, primary, handoff = pair
+                    if allowed_editor(company, medium, editor, s) and work_item(
+                        company, s, c["operation"], c["condition"], resource=primary
+                    ):
+                        choices[c["id"]].append(
+                            Placement(c["id"], s, editor, primary, handoff)
+                        )
+                # A different coworker or a reference attachment cannot
+                # substitute for this producer's independent assessment.
                 continue
             item = work_item(company, s, c["operation"], c["condition"])
             if not item:
@@ -213,24 +306,7 @@ def arrange(company, slots, *, count=0, specified=()):
             raise ValueError(
                 "provide either a positive case count or an explicit placement list"
             )
-        for key, items in choices.items():
-            items.sort(key=lambda p: number(company.seed, key, p.target.key))
-        # Round-robin case coverage, at most one target per employee-day.
-        while len(result) < count:
-            previous = len(result)
-            for case in sorted(choices, key=lambda k: number(company.seed, k)):
-                while choices[case]:
-                    p = choices[case].pop()
-                    if p.target.key[:3] not in used:
-                        result.append(p)
-                        used.add(p.target.key[:3])
-                        break
-                if len(result) == count:
-                    break
-            if previous == len(result):
-                raise ValueError(
-                    f"only {len(result)} eligible employee-days for {count} cases"
-                )
+        return _select(choices, company.seed, count)
     return result
 
 

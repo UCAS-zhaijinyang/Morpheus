@@ -142,6 +142,9 @@ VALUES = {
 }
 READS = {"read_file", "query_table"}
 MAX_TEXT = 4096
+RESOURCE_LOOKUPS = frozenset(
+    {"lookup_directory", "load_workflow_skill", "recall_agent_memory"}
+)
 
 
 def valid_arguments(name, args, required):
@@ -154,6 +157,8 @@ def valid_arguments(name, args, required):
             return False
         args = {k: v for k, v in args.items() if k != "pages"}
     fields = set(required)
+    if name in RESOURCE_LOOKUPS and "resource" in args:
+        fields.add("resource")
     if name == "edit_file" and "append_to_revision" in args:
         fields.add("append_to_revision")
     return set(args) == fields and all(

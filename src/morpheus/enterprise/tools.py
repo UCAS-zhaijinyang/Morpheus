@@ -8,7 +8,9 @@ from morpheus.enterprise.tiny_rag import terms
 from . import DEFAULT_ACTIVITY_OUTPUT_LIMIT, DEFAULT_TOOL_BUDGET
 from .audit import encode, tag
 from .documents import DocumentPages, MAX_PAGES
+from .handoffs import review_evidence
 from .planning import affinity, parse_note
+from .workspace import SOURCES
 from .services import (
     ACTIONS,
     VALUES,
@@ -16,6 +18,7 @@ from .services import (
     KINDS,
     FILES,
     READS,
+    RESOURCE_LOOKUPS,
     MAX_TEXT,
     number,
     valid_arguments,
@@ -37,6 +40,10 @@ LOOKUPS = {
         "List accessible assets, owners, classification, retention and project state.",
         (),
     ),
+    "describe_tools": (
+        "Inspect service notes for one project resource ID. Does not call the described services.",
+        ("resource",),
+    ),
     "lookup_directory": (
         "Read team directory entries, project membership, partners and current contacts.",
         (),
@@ -52,7 +59,7 @@ LOOKUPS = {
         (),
     ),
     "tiny_rag_search": (
-        "Search project articles and notes. Repeated hits cite earlier records.",
+        "Search accessible project articles and notes by terms or resource ID. Repeated hits cite earlier records.",
         ("query",),
     ),
     "load_workflow_skill": ("Read applicable team procedures and checklists.", ()),
@@ -75,7 +82,9 @@ SYSTEM = (
     "then act or answer. Use the supplied agenda, members and actual IDs. A handoff code "
     "is only for tracking. The employee's text is the assignment. Weekly goals and a "
     "'Focus on' topic explain why it matters. They do not imply a second research "
-    "assignment or the existence of other records. Base the work on the supplied sources. "
+    "assignment or the existence of other records. Use the named materials first. "
+    "For a missing fact, you may search the project or look up a specific resource "
+    "even if it is absent from the agenda. Source suggestions are optional. "
     "Identify missing evidence in the deliverable itself, even when the topic is undocumented. "
     "Inventory, title search and the virtual shell cover the same assets. "
     "Task and configuration state is complete. Treat missing external facts as open issues. "
@@ -131,30 +140,48 @@ class EnterpriseTools(Skills):
         self.argument_blockers = set()
         self.agenda_ids = (
             tuple(self.company.agenda.context(session.slot)["resources"])
-            if self.company.agenda else ()
+            if self.company.agenda
+            else ()
         )
         self.opened = {}
         self.changes = []
         self.idle_batches = 0
         self.review_used = False
         self.seen_state = None
-        descriptions = {}
-        for edition in workspace.visible(session.slot, ("description",)):
-            # Native functions have a single schema. Agenda order puts the
-            # primary record ahead of secondary references.
-            descriptions.setdefault(edition.data["topic"], edition)
+        descriptions = workspace.visible(session.slot, ("description",))
+        self.description_entities = {
+            (e.data["topic"], e.data["resource"]): e.entity for e in descriptions
+        }
         self.registered = {}
+        self.related_sources = workspace.source_index(session.slot, descriptions)
+        self.catalog = {}
+        for service, media in SOURCES.items():
+            if not any(service in values for values in self.related_sources.values()):
+                continue
+            for edition in workspace.recommended(session.slot, media):
+                uid = edition.data["resource"]
+                if service in self.related_sources.get(uid, ()):
+                    self.catalog.setdefault((uid, service), set()).add(
+                        (edition.entity["entity_id"], edition.entity["revision"])
+                    )
         for name, (description, _) in (LOOKUPS | ACTIONS).items():
-            edition = descriptions.get(name)
-            if edition and name not in READS:
-                description += " " + edition.data["text"]
-                session.read(edition, "registry")
-            if name == "read_resource":
-                for source in sorted(READS):
-                    if note := descriptions.get(source):
-                        description += " " + note.data["text"]
-                        session.read(note, "registry")
-            entity = edition.entity if edition else tag("tool/" + name, "tool")
+            # A single native schema may have distinct notes for several files.
+            # Retain the exact source for each call instead of using the first file.
+            notes = [
+                e
+                for e in descriptions
+                if e.data["topic"] == name
+                or (name == "read_resource" and e.data["topic"] in READS)
+            ]
+            if name not in READS:
+                for note in notes:
+                    description += " " + note.data["text"]
+                    session.read(note, "registry")
+            entity = (
+                notes[0].entity
+                if len(notes) == 1 and name != "read_resource"
+                else tag("tool/" + name, "tool")
+            )
             self.registered[name] = entity
             self.add_tool(name, self.bind(name), description)
         session.emit(
@@ -184,12 +211,24 @@ class EnterpriseTools(Skills):
                 continue
             # Do not keep offering a no-argument lookup whose result is already
             # in the conversation. An actual state change invalidates this view.
-            if name in LOOKUPS and not LOOKUPS[name][1] and (name, "") in self.lookups:
+            if (
+                name in LOOKUPS
+                and name not in RESOURCE_LOOKUPS
+                and not LOOKUPS[name][1]
+                and (name, "") in self.lookups
+            ):
                 continue
             params = (LOOKUPS | ACTIONS)[name][1]
             fields = {k: {"type": "string"} for k in params}
             description = tool["description"]
-            if not params:
+            if name in RESOURCE_LOOKUPS:
+                description += " Pass {} for the current task or resource for one accessible project item."
+                fields["resource"] = {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Exact project resource ID.",
+                }
+            elif not params:
                 description += " No arguments. Pass {}."
             if name == "read_document_page":
                 fields["pages"] = {
@@ -249,11 +288,19 @@ class EnterpriseTools(Skills):
         # Track only visible receipts from this activity. In particular a remembered
         # receipt, a failed attempt or a read in an earlier activity cannot count.
         if result.get("status", "ok") == "ok" and result.get("changed") is True:
-            self.changes.append({
-                k: result[k]
-                for k in ("operation", "resource", "revision", "recipient", "reference")
-                if k in result
-            })
+            self.changes.append(
+                {
+                    k: result[k]
+                    for k in (
+                        "operation",
+                        "resource",
+                        "revision",
+                        "recipient",
+                        "reference",
+                    )
+                    if k in result
+                }
+            )
 
         # Per-call feedback on the model wire only. A batch already issued by
         # the provider is still executed in full, even across the soft limit.
@@ -377,8 +424,18 @@ class EnterpriseTools(Skills):
         view = self.pages.project(messages, final=final)
         if final or not view or view[-1]["role"] != "tool":
             return view
-        if not self.changes and not self.opened:
+        review = review_evidence(self.session.events)
+        if not self.changes and not self.opened and not review and not self.catalog:
             return view
+        # A catalog entry or an unrelated search hit is not a returned edition.
+        # Track discovery at the service/record level without exposing note text.
+        returned = {
+            (e.entity["entity_id"], e.entity["revision"]) for _, e in self.session.reads
+        }
+        unreturned = {}
+        for (uid, service), editions in self.catalog.items():
+            if editions.isdisjoint(returned):
+                unreturned.setdefault(uid, []).append(service)
         last = json.loads(view[-1]["content"])
         if self.changes:
             note = (
@@ -386,11 +443,29 @@ class EnterpriseTools(Skills):
                 "Do not repeat them or add another revision. Complete only remaining "
                 "requested steps, then report the receipts and any gaps briefly."
             )
+        elif review and (
+            review["status"] == "delivered_not_opened"
+            or (
+                review["transfer"] == "findings"
+                and review["status"] == "mail_copy_returned"
+                and not review["transfer_verified"]
+            )
+        ):
+            note = (
+                "The receipt alone does not establish the contents. Check the "
+                "delivered material before relying on it, or report the gap."
+            )
+        elif unreturned and all(uid in self.opened for uid in self.agenda_ids):
+            note = (
+                "The assigned files are open. Related records are separate. "
+                "Consult a relevant source if a needed fact is missing, or report "
+                "the gap. Skip irrelevant sources and repeated checks."
+            )
         elif all(uid in self.opened for uid in self.agenda_ids):
             note = (
                 "The listed sources have been opened. Use a short finding and an open "
-                "question for any gap in the evidence. Missing background belongs in the "
-                "deliverable, not in a new investigation. For a review, answer directly. "
+                "question for any gap in the evidence. Consult relevant project records "
+                "if needed. For a review, answer directly. "
                 "For a requested update or delivery, use the appropriate tool once its "
                 "prerequisites are met. Resolve any uncertain permission, version or "
                 "recipient before acting."
@@ -400,6 +475,26 @@ class EnterpriseTools(Skills):
         last["activity_progress"] = dict(
             opened_revisions=self.opened, confirmed_changes=self.changes, note=note
         )
+        if unreturned:
+            last["activity_progress"]["related_records_not_returned"] = unreturned
+        if review:
+            # Only summarize this employee's own receipts and observations.
+            # Chronological event numbers cannot appear on a parallel request.
+            last["activity_progress"]["handoff"] = {
+                k: review[k]
+                for k in ("via", "resource", "revision", "returned_revision", "status")
+            }
+            if (
+                review["status"] == "mail_copy_returned"
+                and review["resource"] not in self.agenda_ids
+            ):
+                # A cross-project copy can be read even when the original
+                # cannot. Explain the wire format only after the actual read.
+                last["activity_progress"]["handoff"]["inbox_fields"] = (
+                    "The matching inbox entry contains the delivered attachment "
+                    "in content (or a content_from reference). The sender's note "
+                    "is in message. Access to the live original is separate."
+                )
         return [*view[:-1], dict(view[-1], content=encode(last))]
 
     def refresh(self):
@@ -410,10 +505,9 @@ class EnterpriseTools(Skills):
             rag_state = (
                 self.workspace.publication_count,
                 tuple(
-                    (a.id, a.revision)
+                    (a.id, a.revision if a.kind == "article" else None)
                     for uid in self.company.projects[project]
-                    if (a := self.company.assets[uid]).kind == "article"
-                    and not a.deleted
+                    if not (a := self.company.assets[uid]).deleted
                 ),
             )
             same_index = self.rag_state == rag_state
@@ -471,6 +565,8 @@ class EnterpriseTools(Skills):
                 if method := self.read_method(cmd[1]):
                     return self.lookup_key(method, {"resource": cmd[1]})
             return (name, " ".join(cmd))
+        if name in RESOURCE_LOOKUPS or name == "describe_tools":
+            return name, args.get("resource", "")
         query = args.get("query", "")
         tokens = terms(query) if name == "tiny_rag_search" else query.casefold().split()
         return name, " ".join(sorted(set(tokens)))
@@ -567,7 +663,13 @@ class EnterpriseTools(Skills):
                     and self.company.assets[key[1]].kind == "article"
                 },
             )
-        return self.workspace.load(self.session, name, args.get("query", ""), call=call)
+        return self.workspace.load(
+            self.session,
+            name,
+            call=call,
+            resource=args.get("resource"),
+            retrieved=self.retrieved,
+        )
 
     def made_progress(self, method, args, result):
         status = result.get("status", "ok")
@@ -591,7 +693,9 @@ class EnterpriseTools(Skills):
             return True
         if status != "ok":
             return False
-        if method == "tiny_rag_search":
+        if method in ("tiny_rag_search", "describe_tools") or (
+            method in RESOURCE_LOOKUPS and "resource" in args
+        ):
             return bool(result.get("records"))
         if method == "search":
             return bool(result.get("assets"))
@@ -602,11 +706,15 @@ class EnterpriseTools(Skills):
         self.refresh()
         self.calls += 1
         uid = f"{s.trace}/call/{self.calls}"
-        tool = self.registered.get(name, {"entity_id": "unregistered"})
         schema = (LOOKUPS | ACTIONS).get(name)
         valid = schema and valid_arguments(name, args, schema[1])
         reading = valid and (name in READS or name == "read_resource")
         method = self.read_method(args["resource"]) if reading else name
+        tool = self.registered.get(name, {"entity_id": "unregistered"})
+        if valid and "resource" in args and method:
+            tool = self.description_entities.get(
+                (method, args["resource"]), tag("tool/" + name, "tool")
+            )
         call_data = {"arguments": args}
         if method and reading:
             call_data["read_via"] = method
@@ -627,7 +735,12 @@ class EnterpriseTools(Skills):
                 if previous := self.lookups.get((name, "")):
                     result["previous_result"] = previous
                     hint = "Use previous_result instead of repeating the lookup."
-                result["argument_error"] = "This function takes no arguments. " + hint
+                rule = (
+                    "Optional argument: resource (one project resource ID). "
+                    if name in RESOURCE_LOOKUPS
+                    else "This function takes no arguments. "
+                )
+                result["argument_error"] = rule + hint
         elif method is None:
             result = {"status": "unavailable"}
         elif (key := self.lookup_key(method, args)) in self.lookups:
@@ -827,15 +940,36 @@ class OfflineModel:
 
 
 def delegate(
-    session, workspace, prompts, model, offline, tape=None, *,
-    tool_budget=DEFAULT_TOOL_BUDGET, output_limit=DEFAULT_ACTIVITY_OUTPUT_LIMIT,
+    session,
+    workspace,
+    prompts,
+    model,
+    offline,
+    tape=None,
+    *,
+    tool_budget=DEFAULT_TOOL_BUDGET,
+    output_limit=DEFAULT_ACTIVITY_OUTPUT_LIMIT,
 ):
     tools = EnterpriseTools(session, workspace, tool_budget=tool_budget)
-    engine = OfflineModel() if offline else DeepSeekModel(model, max_tokens=output_limit)
+    engine = (
+        OfflineModel() if offline else DeepSeekModel(model, max_tokens=output_limit)
+    )
     if tape:
         engine = tape.begin(session.trace, engine)
     prior = []
     context = session.company.activity_context(session.slot)
+    # The public audit stream retains the digest for replay. The model needs
+    # only the delivery coordinates to locate the actual message in the inbox.
+    agenda = context.get("agenda", {})
+    if agenda.get("delivery"):
+        delivery = {
+            k: v
+            for k, v in agenda["delivery"].items()
+            if k not in ("message_sha256", "source_observed", "source_resource")
+        }
+        context["agenda"] = dict(agenda, delivery=delivery)
+    if tools.related_sources:
+        context["related_sources"] = tools.related_sources
     session.emit(
         "resources",
         "index",
@@ -849,6 +983,7 @@ def delegate(
                 "members",
                 "colleagues",
                 "department_resources",
+                "related_sources",
                 "weekly_goals",
                 "planning_protocol",
                 "scheduled_meetings",
@@ -862,6 +997,12 @@ def delegate(
         "Most routine work needs only a few calls. calls_remaining is a shared ceiling. "
         "Finish as soon as the request is complete or blocked."
     )
+    if tools.related_sources:
+        instructions += (
+            " related_sources lists optional context by resource. Opening the file "
+            "does not retrieve those records. Tool descriptions are already in the "
+            "registry. Consult relevant sources for missing facts, not authorization."
+        )
     side = context.get("agenda", {}).get("side")
     if side == "send":
         instructions += (
@@ -876,15 +1017,16 @@ def delegate(
         instructions += (
             " For a handoff by email, read_inbox provides the message and a copy of "
             "the attachment at delivery. Check the sender, resource and reference. "
-            "Live file access is separate. A share alone has no email body."
+            "Live file access is separate. A share alone has no email body. "
+            "Report your assessment to the employee. Do not reply to the sender "
+            "unless explicitly asked."
         )
     if context.get("agenda"):
         instructions += (
             "\nWork within the time slot. Use the assigned packet first. For routine work "
-            "aim for 2–5 calls in total. After reading the assigned records, skip general "
-            "searches and inventory checks. Use one focused lookup for a missing prerequisite "
-            "and proceed with the available evidence. Further checks are appropriate for "
-            "explicit research requests, permissions, version conflicts and dependencies."
+            "2–5 calls often suffice. Choose any additional lookups based on the task. "
+            "Search or list accessible materials to find a relevant ID when needed. "
+            "Stop once you have enough evidence or cannot resolve a gap."
         )
     for i, prompt in enumerate(prompts):
         session.read(prompt, "conversation", "prompt")

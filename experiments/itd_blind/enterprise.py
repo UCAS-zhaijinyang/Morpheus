@@ -117,6 +117,44 @@ class View:
         self.text = "\n".join(self.lines)
 
 
+def _audience(data):
+    return data.get("audience_type"), data.get("audience")
+
+
+def _read_scopes(day, read):
+    """Use the reader's activity, never the previous editor's project."""
+    trace = read["trace"]
+    user = trace["employee_id"]
+    if day.get("user", user) != user:
+        return set()
+    scope = _audience(read["data"])
+    if scope == (None, None):
+        # Historical records without scope may only join other unscoped records.
+        return {scope}
+    project = next(
+        (
+            e["data"].get("project")
+            for task in day.get("tasks", ())
+            for e in task["events"]
+            if e["action"] == "activity"
+            and e["trace"]["trace_id"] == trace["trace_id"]
+            and e["trace"]["organization_id"] == trace["organization_id"]
+            and e["trace"]["employee_id"] == user
+        ),
+        None,
+    )
+    # A standalone date-range query may have no account events to consult.
+    if "tasks" not in day and scope[0] == "project":
+        project = scope[1]
+    if scope[0] is None:
+        # Early runs recorded the recipient without a typed audience.
+        return {scope} if scope[1] in (user, project) else set()
+    allowed = {("employee", user)}
+    if project:
+        allowed.add(("project", project))
+    return allowed if scope in allowed else set()
+
+
 class Publications:
     """Only index raw console operations. No comparison with a proposed action."""
 
@@ -159,6 +197,9 @@ class Publications:
                     or e["data"] != dict(submitted["data"], status="ok")
                 ):
                     raise ValueError("invalid publication sequence")
+                # A former edition's text is not part of the next audience's record.
+                if _audience(opened["data"]) != _audience(submitted["data"]):
+                    group[0] = dict(opened, data={})
                 item = dict(
                     employee=day["user"] if e["service"] == "employee" else None,
                     day=day["day"],
@@ -178,13 +219,21 @@ class Publications:
         if read["action"] != "read":
             raise ValueError("history needs a read reference")
         uid = read["entity"]["entity_id"]
+        if uid not in self.edits:
+            return []
         end = window[-1]
+        scopes = _read_scopes(end, read)
         return sorted(
             (
                 e
-                for e in self.edits.get(uid, ())
+                for e in self.edits[uid]
                 if e["organization"] == read["trace"]["organization_id"]
                 and e["kind"] == read["entity"]["entity_type"]
+                and _audience(e["content"]) in scopes
+                and (
+                    "valid_workdays" not in e["content"]
+                    or end["day"] - e["day"] < e["content"]["valid_workdays"]
+                )
                 and window[0]["day"] <= e["day"]
                 and (e["day"], e["time"], int(e["ref"][1:]))
                 < (end["day"], read["time"], int(read["ref"][1:]))
@@ -211,11 +260,15 @@ class Investigation:
         """Remember actual same-edition records, including conflicts. No latest-editor fallback."""
         ref = read["ref"]
         if ref not in self.histories:
-            self.histories[ref] = [
-                item
-                for item in self.index.history(self.window, read)
-                if item["revision"] == read["entity"]["revision"]
-            ]
+            history = self.index.history(self.window, read)
+            revision = read["entity"]["revision"]
+            # A newer edition for a different reader cannot supersede this one.
+            # A newer readable edition makes an older read inconsistent.
+            self.histories[ref] = (
+                [item for item in history if item["revision"] == revision]
+                if history and history[0]["revision"] == revision
+                else []
+            )
         return self.histories[ref]
 
     @staticmethod

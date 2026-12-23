@@ -7,7 +7,7 @@ from io import StringIO
 
 from illustrated_agents import Response
 
-from morpheus.model.tinyagent import ModelLengthError
+from morpheus.model.tinyagent import ModelLengthError, RelayTurnRejected
 from . import WORK_CONTEXT
 from .audit import encode
 
@@ -16,16 +16,34 @@ def fingerprint(value):
     return sha256(encode(value).encode()).hexdigest()
 
 
-def request_key(messages, tools, limit):
-    """Bind replay and metering to the same visible request and effective output cap."""
-    visible = [
+def _visible(messages):
+    return [
         {k: v for k, v in message.items() if k != "reasoning_content"}
         for message in messages
     ]
-    record = [visible, tools or None]
+
+
+def request_key(messages, tools, limit):
+    """Bind replay and metering to the same visible request and effective output cap."""
+    record = [_visible(messages), tools or None]
     if limit is not None:
         record.append({"max_tokens": limit})
     return fingerprint(record)
+
+
+def _replay_turns(calls):
+    # Failed requests are accounting metadata on the following accepted turn.
+    # Replay their control flow without ever treating them as model decisions.
+    for entry in calls:
+        if "relay_overruns" in entry:
+            markers = entry["relay_overruns"]
+            if not isinstance(markers, list) or not 1 <= len(markers) <= 2:
+                raise ValueError("Invalid relay overrun marker")
+            for rejected in markers:
+                if not isinstance(rejected, dict) or set(rejected) != {"key", "tokens"}:
+                    raise ValueError("Invalid relay overrun marker")
+                yield rejected, None
+        yield None, entry
 
 
 def plan_key(company, slots, placements, provider):
@@ -42,7 +60,11 @@ def plan_key(company, slots, placements, provider):
             sorted(company.planning_protocols.items()),
             [asdict(slot) for slot in slots],
             [asdict(p) for p in placements],
-            *([company.agenda.digest(slots)] if company.agenda else []),
+            *(
+                [company.agenda.digest(slots), company.agenda.entity_digest(slots)]
+                if company.agenda
+                else []
+            ),
         ]
     )
 
@@ -93,6 +115,7 @@ class Tape:
         self.tokens = 0
         self.provider = provider
         self.calls = []
+        self.overruns = []
         self.pending = None
         if self.prior:
             line = self.prior.readline()
@@ -104,8 +127,18 @@ class Tape:
                     or not row["calls"]
                 ):
                     raise ValueError("invalid activity checkpoint")
-                self.pending = iter(row["calls"])
+                self.pending = _replay_turns(row["calls"])
         return self
+
+    def _overrun(self, key, tokens, limit):
+        if type(tokens) is not int or tokens <= limit or len(self.overruns) >= 2:
+            raise ValueError("Invalid relay overrun marker")
+        self.overruns.append({"key": key, "tokens": tokens})
+        if self.token_budget is not None:
+            self.tokens += tokens
+        # SerialCalls already caps recovery at one fresh decision followed by a
+        # text-only report. Its budget and prior-change checks still apply.
+        raise ModelLengthError(tokens) from None
 
     def generate(self, messages, tools=None, *, max_tokens=None):
         options = {}
@@ -115,12 +148,26 @@ class Tape:
             options["max_tokens"] = min(
                 max_tokens, getattr(self.provider, "max_tokens", max_tokens)
             )
-        key = request_key(
-            messages, tools, options.get("max_tokens", getattr(self.provider, "max_tokens", None))
+        limit = options.get("max_tokens", getattr(self.provider, "max_tokens", None))
+        key = request_key(messages, tools, limit)
+        recoverable = (
+            getattr(self.provider, "model", None) == "glm-5.3-flash"
+            and limit is not None
+            and self.calls
+            and any(m["role"] == "tool" for m in messages)
+            and (tools or max_tokens is None)
         )
         if self.pending is None:
+            # Preserve all visible observations, but never resend previous
+            # private reasoning in the recovery request.
+            if self.overruns:
+                messages = _visible(messages)
             try:
                 response = self.provider.generate(messages, tools=tools, **options)
+            except RelayTurnRejected as error:
+                if not recoverable or error.total_tokens is None:
+                    raise
+                self._overrun(key, error.total_tokens, limit)
             except ModelLengthError as error:
                 # This marker reproduces either a fresh decision or the final report.
                 # No partial content, tool arguments or reasoning are persisted.
@@ -141,11 +188,17 @@ class Tape:
                 if self.token_budget is not None:
                     entry["tokens"] = (response.metadata or {}).get("total_tokens")
         else:
-            entry = next(self.pending, None)
+            rejected, entry = next(self.pending, (None, None))
+            if rejected is not None:
+                if not recoverable or rejected["key"] != key:
+                    raise ValueError("input drift during activity replay")
+                self._overrun(key, rejected["tokens"], limit)
             if not entry or key != entry["key"]:
                 raise ValueError("input drift during activity replay")
             if "finish_reason" in entry:
-                if entry["finish_reason"] != "length" or set(entry) != {
+                if entry["finish_reason"] != "length" or set(entry) - {
+                    "relay_overruns"
+                } != {
                     "key",
                     "finish_reason",
                     "tokens",
@@ -153,6 +206,12 @@ class Tape:
                     raise ValueError("invalid checkpoint termination marker")
             else:
                 response = Response(**entry["value"])
+        if self.overruns:
+            if self.pending is None:
+                entry["relay_overruns"] = self.overruns
+            elif entry.get("relay_overruns") != self.overruns:
+                raise ValueError("invalid relay overrun replay")
+            self.overruns = []
         if self.token_budget is not None:
             tokens = entry.get("tokens")
             if type(tokens) is not int or tokens < 1:
@@ -164,6 +223,8 @@ class Tape:
         return response
 
     def finish(self):
+        if self.overruns:
+            raise ValueError("unresolved relay overrun")
         if self.pending is not None:
             if next(self.pending, None) is not None:
                 raise ValueError("unused model decision during replay")

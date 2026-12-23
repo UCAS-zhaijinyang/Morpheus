@@ -1,10 +1,11 @@
-"""Run the reviewed company calendars against the internal TinyAgent model."""
+"""Run the reviewed company calendars with a single pinned TinyAgent model."""
 
 # ruff: noqa: E402
 import argparse
 import contextlib
 import fcntl
 from hashlib import sha256
+from http.client import IncompleteRead, RemoteDisconnected
 import io
 import json
 import math
@@ -16,15 +17,28 @@ import subprocess
 import sys
 import time
 import traceback
-from urllib.error import HTTPError
+from ssl import SSLCertVerificationError, SSLEOFError
+from urllib.error import HTTPError, URLError
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "src"), str(REPO)]
-from morpheus.enterprise.batch import CalendarBatch, publish
-from morpheus.enterprise import DEFAULT_ACTIVITY_OUTPUT_LIMIT, DEFAULT_TOOL_BUDGET, WORK_CONTEXT
+from morpheus.enterprise.batch import (
+    DEFAULT_WORKERS,
+    MAX_WORKERS,
+    CalendarBatch,
+    checked_workers,
+    publish,
+    snapshot,
+)
+from morpheus.enterprise import (
+    DEFAULT_ACTIVITY_OUTPUT_LIMIT,
+    DEFAULT_TOOL_BUDGET,
+    WORK_CONTEXT,
+)
 from morpheus.planning.inputs import positive
 from morpheus.enterprise.run import parser, simulate
 from morpheus.model import tinyagent
+from morpheus.model.stream import RelayEventError, RelayOutputLimit, read_relay_response
 from morpheus.model.experiment import resolve, PRIMARY
 from morpheus.enterprise.checkpoint import request_key
 
@@ -37,6 +51,23 @@ RATES = (
 BACKEND = "deepseek-v4.1-flash-1214"
 
 
+# Stable group USD per million input, cache read and output tokens.
+# Keep one model per checkpoint tree, meter and worker process.
+EXTERNAL_RATES = {
+    "glm-5.3-flash": (0.0602409639, 0.0173192771, 0.2108433735),
+    "gpt-6-luna": (0.02, 0.002, 0.10),
+    "gemini-3.5-flash-lite": (0.045, 0.0045, 0.3749985),
+}
+
+
+def profile(model):
+    if model == PRIMARY:
+        return BACKEND, RATES, SCENES
+    if model not in EXTERNAL_RATES:
+        raise ValueError("Unsupported batch model")
+    return model, EXTERNAL_RATES[model], ("internet",)
+
+
 def read(p):
     return json.loads(p.read_text())
 
@@ -45,7 +76,7 @@ def connect(root):
     return sqlite3.connect(root / "meter.sqlite", timeout=45)
 
 
-def init(root):
+def init(root, scenes=SCENES):
     with contextlib.closing(connect(root)) as db, db:
         db.execute("pragma journal_mode=WAL")
         db.executescript("""
@@ -61,7 +92,7 @@ def init(root):
         """)
         db.executemany(
             "INSERT OR IGNORE INTO totals(company) VALUES (?)",
-            [(org,) for org in SCENES],
+            [(org,) for org in scenes],
         )
 
 
@@ -78,13 +109,15 @@ def stopping(root):
         raise Pause("storage")
 
 
-def reserve(root, org, payload):
+def reserve(root, org, payload, rates=RATES):
     stopping(root)
     amount = (
-        (len(json.dumps(payload).encode()) + 4096) * RATES[0]
-        + (int(payload["max_tokens"]) + 256) * RATES[2]
+        (len(json.dumps(payload).encode()) + 4096) * rates[0]
+        + (int(payload["max_tokens"]) + 256) * rates[2]
     ) / 1e6
-    digest = request_key(payload["messages"], payload.get("tools"), payload["max_tokens"])
+    digest = request_key(
+        payload["messages"], payload.get("tools"), payload["max_tokens"]
+    )
     with contextlib.closing(connect(root)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         cap = read(root / "budget.json")["usd"]
@@ -105,7 +138,7 @@ def reserve(root, org, payload):
     return k, amount
 
 
-def finish(root, org, token, code, model, usage, error):
+def finish(root, org, token, code, model, usage, error, rates=RATES, backend=BACKEND):
     k, amount = token
     # A malformed usage object must still release the in-flight reservation.
     usage = usage if isinstance(usage, dict) else {}
@@ -125,9 +158,15 @@ def finish(root, org, token, code, model, usage, error):
     )
     if not valid:
         i = o = cached = 0
-    observed = ((i - cached) * RATES[0] + cached * RATES[1] + o * RATES[2]) / 1e6
-    charged = (i * RATES[0] + o * RATES[2]) / 1e6 if valid else amount
-    success = int(valid and code == 200 and not error and model == BACKEND)
+    observed = ((i - cached) * rates[0] + cached * rates[1] + o * rates[2]) / 1e6
+    charged = (i * rates[0] + o * rates[2]) / 1e6 if valid else amount
+    success = int(
+        valid
+        and code == 200
+        and not error
+        and isinstance(model, str)
+        and model.casefold() == backend.casefold()
+    )
     with contextlib.closing(connect(root)) as db, db:
         now = time.time()
         db.execute(
@@ -144,49 +183,421 @@ def finish(root, org, token, code, model, usage, error):
     return success
 
 
-def metered(root, org, raw):
-    route = resolve(PRIMARY, "generation")
+def bad_request_category(exc, *, luna_followup=False):
+    """Retain a coarse diagnostic only. A gateway may echo credentials or prompts."""
+    try:
+        body = json.loads(exc.read(8192))
+    except (ValueError, OSError, IncompleteRead, RecursionError):
+        return "unclassified"
+    error = body.get("error", body) if isinstance(body, dict) else {}
+    if not isinstance(error, dict):
+        return "unclassified"
+    fields = " ".join(
+        v.lower()
+        for k in ("type", "code", "param", "message")
+        if isinstance(v := error.get(k), str)
+    )
+    for category, terms in (
+        (
+            "policy",
+            (
+                "content_filter",
+                "content_policy",
+                "safety",
+                "moderation",
+                "policy",
+                "sensitive",
+                "blocked",
+                "refusal",
+            ),
+        ),
+        (
+            "context",
+            (
+                "context_length",
+                "context length",
+                "too many tokens",
+                "token limit",
+                "context window",
+                "too long",
+                "too large",
+            ),
+        ),
+        ("tools", ("tool_call", "tool call", "function_call", "tool message")),
+        (
+            "access",
+            (
+                "quota",
+                "billing",
+                "api key",
+                "api_key",
+                "permission",
+                "authentication",
+                "unauthorized",
+                "forbidden",
+                "balance",
+            ),
+        ),
+    ):
+        if any(term in fields for term in terms):
+            return category
+    # A follow-up with model-generated history can be rebuilt from a clean
+    # simulation snapshot. An explicitly rejected configuration cannot.
+    param = error.get("param")
+    if (
+        luna_followup
+        and isinstance(param, str)
+        and (param == "messages" or param.startswith(("messages[", "messages.")))
+    ):
+        return "followup"
+    if error.get("param") or any(
+        term in fields for term in ("invalid parameter", "unsupported", "required")
+    ):
+        return "parameter"
+    if any(
+        term in fields for term in ("upstream", "timeout", "overloaded", "server_error")
+    ):
+        return "upstream"
+    if (
+        error.get("type") in ("invalid_request", "invalid_request_error")
+        and error.get("code") in (None, "", "invalid_request", "invalid_request_error")
+        and isinstance(error.get("message", ""), str)
+        and error.get("message", "").strip().lower().rstrip(".")
+        in ("", "invalid request", "bad request", "invalid_request_error")
+    ):
+        return "generic"
+    if "invalid_request" in fields:
+        return "followup" if luna_followup else "parameter"
+    return "unclassified"
+
+
+def gateway_denial(exc):
+    """Keep only a fixed category, even when the relay echoes the prompt or key."""
+    try:
+        body = json.loads(exc.read(8192))
+    except (ValueError, OSError, IncompleteRead, RecursionError):
+        return "unclassified"
+    error = body.get("error", body) if isinstance(body, dict) else {}
+    if not isinstance(error, dict):
+        return "unclassified"
+    fields = " ".join(
+        value.casefold().replace("_", " ")
+        for key in ("type", "code", "message")
+        if isinstance(value := error.get(key), str)
+    )
+    for category, hints in (
+        (
+            "credit",
+            (
+                "insufficient quota",
+                "insufficient user quota",
+                "insufficient balance",
+                "insufficient credit",
+                "insufficient funds",
+                "quota exhausted",
+                "余额不足",
+                "额度不足",
+                "预扣费失败",
+            ),
+        ),
+        (
+            "policy",
+            (
+                "policy",
+                "content filter",
+                "moderation",
+                "safety",
+                "blocked",
+                "refusal",
+                "内容安全",
+                "敏感",
+                "违规",
+            ),
+        ),
+        (
+            "access",
+            (
+                "api key",
+                "authentication",
+                "unauthorized",
+                "permission",
+                "invalid token",
+                "denied",
+                "forbidden",
+                "quota",
+                "credit",
+                "billing",
+                "balance",
+                "无权",
+                "权限",
+                "令牌",
+                "额度",
+                "余额",
+            ),
+        ),
+        ("rate", ("rate limit", "too many requests", "too many concurrent", "限流")),
+        ("service", ("service unavailable", "overloaded", "upstream timeout")),
+    ):
+        if any(hint in fields for hint in hints):
+            return category
+    return "unclassified"
+
+
+def rejection_reason(exc):
+    """Expose only a fixed reason code, never provider-supplied text."""
+    if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)):
+        return "relay_encoding"
+    return {
+        "Unexpected external model identity": "relay_model",
+        "Unexpected relay response ID": "relay_identity",
+        "Missing relay usage": "relay_missing_usage",
+        "Invalid relay usage": "relay_usage",
+        "Invalid relay cache usage": "relay_cache_usage",
+        "Conflicting relay usage": "relay_usage_conflict",
+        "Relay stream error event": "relay_error_event",
+        "Incomplete relay stream decision": "relay_incomplete",
+        "Missing provider choices": "relay_missing_choice",
+    }.get(str(exc), "relay_format")
+
+
+def record_rejection(root, reason, token, streaming, *, diagnostic=None):
+    # Keep the first validation failure. Other in-flight requests can finish
+    # after a stop, and must not conceal an authentication or budget pause.
+    record = dict(
+        reason=reason, when=time.time(), request_id=token[0], stream=streaming
+    )
+    if diagnostic:
+        record["detail"] = diagnostic
+    if not (root / "PAUSED").exists() and not (root / "STOP").exists():
+        publish(root / "PAUSED", record)
+    print(f"Rejected reply {token[0]}: {reason}, stream={streaming}", flush=True)
+
+
+class RejectedFollowup(RuntimeError):
+    """A rejected Luna follow-up. Never retry the same history or whole calendar."""
+
+
+class RejectedDraft(tinyagent.RelayTurnRejected):
+    """Discard the draft without dispatching or checkpointing the rejected reply."""
+
+    def __init__(self, root, token, streaming, total_tokens=None):
+        super().__init__(total_tokens)
+        self.root, self.token, self.streaming = root, token, streaming
+
+    def pause(self):
+        record_rejection(self.root, "relay_output_limit", self.token, self.streaming)
+
+
+def metered(root, org, raw, selected=PRIMARY):
+    route = resolve(selected, "generation")
+    backend, rates, scenes = profile(selected)
+    external = selected in EXTERNAL_RATES
+    if org not in scenes:
+        raise ValueError("Unexpected company for model")
 
     @contextlib.contextmanager
     def send(request, **kwargs):
         payload = json.loads(request.data)
         if (
             request.full_url != route.endpoint
-            or payload.get("model") != PRIMARY
+            or payload.get("model") != selected
+            or request.get_header("Authorization") != route.headers()["Authorization"]
+            or payload.get("temperature") != 0
             or payload.get("reasoning_effort") != "low"
         ):
             raise ValueError("Unexpected generation route or reasoning effort")
-        token = reserve(root, org, payload)
+        token = reserve(root, org, payload, rates)
         code = model = error = None
         usage = {}
         try:
             with raw(request, **kwargs) as r:
                 code = r.status
-                body = r.read()
-            reply = json.loads(body)
+                if external:
+                    reply = read_relay_response(r, selected, payload["max_tokens"])
+                    body = json.dumps(reply).encode()
+                else:
+                    body = r.read()
+                    reply = json.loads(body)
             model = reply.get("model")
             usage = reply.get("usage") or {}
             if not reply.get("choices"):
                 raise ValueError("Missing provider choices")
         except HTTPError as e:
             code, error = e.code, "HTTPError"
-            if code in (401, 402, 403):
-                publish(
-                    root / "PAUSED",
-                    dict(reason="gateway_" + str(code), when=time.time()),
+            if external and code == 400:
+                followup = selected == "gpt-6-luna" and any(
+                    msg.get("role") == "tool" for msg in payload["messages"]
                 )
+                error = "HTTP400_" + bad_request_category(e, luna_followup=followup)
+                e.relay_category = error
+                print(error, flush=True)
+                if error == "HTTP400_followup":
+                    e.close()
+                    print(f"Rejected follow-up request {token[0]}", flush=True)
+                    raise RejectedFollowup("Model API returned HTTP 400") from None
+            if code in (401, 402, 403):
+                info = dict(
+                    reason="gateway_" + str(code), when=time.time(), request_id=token[0]
+                )
+                if external and code == 403:
+                    info["category"] = gateway_denial(e)
+                    retry_after = e.headers.get("Retry-After") if e.headers else None
+                    if retry_after is not None:
+                        # Do not shorten an unknown or date-form provider cooldown.
+                        value = retry_after.strip()
+                        info["retry_after"] = (
+                            int(value)
+                            if value.isascii() and value.isdigit() and len(value) <= 9
+                            else None
+                        )
+                    error = "HTTP403_" + info["category"]
+                if not (root / "PAUSED").exists() and not (root / "STOP").exists():
+                    publish(root / "PAUSED", info)
             raise
-        except Exception as e:
+        except RelayOutputLimit as e:
+            model, usage, error = selected, e.usage, "relay_output_limit"
+            if code != 200:
+                record_rejection(root, error, token, bool(payload.get("stream")))
+                raise
+            print(
+                f"Discarded reply {token[0]}: {usage['completion_tokens']} "
+                f"output tokens exceed {payload['max_tokens']}",
+                flush=True,
+            )
+            raise RejectedDraft(
+                root, token, bool(payload.get("stream")), usage["total_tokens"]
+            ) from None
+        except SSLCertVerificationError as e:
+            # This TLS failure also inherits ValueError. It is not a bad
+            # relay payload, even if the transport didn't wrap it in URLError.
             error = type(e).__name__
             raise
+        except ValueError as e:
+            error = rejection_reason(e) if external else "model_or_usage"
+            record_rejection(
+                root,
+                error,
+                token,
+                bool(payload.get("stream")),
+                diagnostic=e.diagnostic if isinstance(e, RelayEventError) else None,
+            )
+            raise
+        except Exception as e:
+            error = type(getattr(e, "reason", e)).__name__
+            raise
         finally:
-            ok = finish(root, org, token, code, model, usage, error)
+            ok = finish(root, org, token, code, model, usage, error, rates, backend)
         if not ok:
-            publish(root / "PAUSED", dict(reason="model_or_usage", when=time.time()))
-            raise Pause("model_or_usage")
+            reason = "relay_model" if external else "model_or_usage"
+            record_rejection(root, reason, token, bool(payload.get("stream")))
+            raise Pause(reason)
         yield io.BytesIO(body)
 
-    return send
+    if not external:
+        return send
+
+    @contextlib.contextmanager
+    def retry(request, **kwargs):
+        # RemoteDisconnected subclasses ConnectionResetError. Let TinyAgent
+        # switch to streaming on the first lost reply, not after six JSON calls.
+        # Only retry a broken stream from its beginning. Never join fragments
+        # across attempts or retry errors raised by the caller after yield.
+        streaming = bool(json.loads(request.data).get("stream"))
+        with contextlib.ExitStack() as stack:
+            for attempt in range(6):
+                try:
+                    body = stack.enter_context(send(request, **kwargs))
+                    break
+                except HTTPError as exc:
+                    if (
+                        selected != "gpt-6-luna"
+                        or attempt != 0
+                        or exc.code != 400
+                        or getattr(exc, "relay_category", None) != "HTTP400_generic"
+                    ):
+                        raise
+                    # Reuse this exact serialized decision once. The failed
+                    # attempt is metered and cannot have dispatched any tools.
+                    exc.close()
+                    stopping(root)
+                    time.sleep(2)
+                except (
+                    URLError,
+                    SSLEOFError,
+                    ConnectionResetError,
+                    IncompleteRead,
+                    TimeoutError,
+                ) as exc:
+                    cause = getattr(exc, "reason", exc)
+                    if isinstance(
+                        cause, (RemoteDisconnected, IncompleteRead, TimeoutError)
+                    ):
+                        if not streaming or attempt >= 1:
+                            if cause is not exc:
+                                raise cause from exc
+                            raise
+                    elif (
+                        not isinstance(cause, (SSLEOFError, ConnectionResetError))
+                        or attempt == 5
+                    ):
+                        raise
+                    stopping(root)
+                    time.sleep(min(2**attempt, 10))
+            yield body
+
+    return retry
+
+
+class RelayCalendarBatch(CalendarBatch):
+    """Recover one isolated draft after a dropped or over-limit reply."""
+
+    def __init__(self, *args, on_drain=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.on_drain = on_drain
+
+    def day(self, *args, **kwargs):
+        try:
+            return super().day(*args, **kwargs)
+        except tinyagent.RelayUnavailable:
+            # The executor still owns other drafts. Signal the failed ordered
+            # slot before waiting for those threads, without authorizing a restart.
+            if self.on_drain:
+                self.on_drain()
+            raise
+
+    def propose(self, company, space, slot, trace, jobs, args, path):
+        # Each attempt must start at the same business state, including drafts
+        # inherited from this project. Never reuse mutations from a failed run.
+        delays = (5, 15)
+        rebuilt = False
+        for attempt in range(len(delays) + 1):
+            self.stop()
+            view = snapshot(company, space)
+            try:
+                return super().propose(*view, slot, trace, jobs, args, path)
+            except (tinyagent.RelayUnavailable, RejectedDraft, RejectedFollowup) as exc:
+                if attempt == len(delays) or (
+                    isinstance(exc, RejectedFollowup) and rebuilt
+                ):
+                    if isinstance(exc, RejectedDraft):
+                        exc.pause()
+                    else:
+                        print(
+                            f"{type(exc).__name__}: retries exhausted for {trace}",
+                            flush=True,
+                        )
+                    raise
+                if isinstance(exc, RejectedFollowup):
+                    rebuilt = True
+                self.stop()
+                print(
+                    f"{type(exc).__name__}: retrying uncommitted {trace} "
+                    f"({attempt + 1}/{len(delays)}) after {delays[attempt]}s",
+                    flush=True,
+                )
+                for _ in range(delays[attempt]):
+                    time.sleep(1)
+                    self.stop()
 
 
 def args_for(root, org, settings):
@@ -215,7 +626,7 @@ def args_for(root, org, settings):
             "--agent-backend",
             "tinyagent",
             "--agent-model",
-            PRIMARY,
+            settings.get("model", PRIMARY),
             "--tool-budget",
             str(settings["tool_budget"]),
             "--activity-output-limit",
@@ -238,24 +649,46 @@ def worker(root, org):
 
     state("verifying")
     try:
+        model = settings["model"]
+        backend, rates, scenes = profile(model)
+        expected = "internal" if model == PRIMARY else "modelflare"
         if (
             tinyagent.harness_text_backend() != "tinyagent"
-            or tinyagent.harness_text_provenance(PRIMARY)["agent_provider"]
-            != "internal"
+            or tinyagent.harness_text_provenance(model)["agent_provider"] != expected
+            or backend != settings["backend"]
+            or tuple(settings["price"]) != rates
+            or org not in scenes
+            or set(settings["calendars"]) != set(scenes)
         ):
-            raise ValueError("Expected live internal TinyAgent")
+            raise ValueError("Batch model, calendar or rates changed")
         spec = settings["calendars"][org]
         manifest = read(Path(spec["directory"]) / "manifest.json")
         if any(
             manifest[k] != spec[k]
-            for k in ("activities", "calendar_digest", "resource_digest", "person_days")
+            for k in (
+                "activities",
+                "calendar_digest",
+                "resource_digest",
+                "entity_plan_digest",
+                "person_days",
+            )
         ):
             raise ValueError("Reviewed schedule has changed")
-        tinyagent.urlopen = metered(root, org, tinyagent.urlopen)
+        tinyagent.urlopen = metered(root, org, tinyagent.urlopen, model)
         args = args_for(root, org, settings)
-        batch = CalendarBatch(
-            place / "checkpoints", settings["workers"], stop=lambda: stopping(root)
-        )
+        batch_args = (place / "checkpoints", settings["workers"])
+
+        def check_stop():
+            stopping(root)
+
+        if model in EXTERNAL_RATES:
+            batch = RelayCalendarBatch(
+                *batch_args,
+                stop=check_stop,
+                on_drain=lambda: state("draining", error="RelayUnavailable"),
+            )
+        else:
+            batch = CalendarBatch(*batch_args, stop=check_stop)
         state("generating")
         directory, meta = simulate(args, horizon=True, batch=batch)
         state("validating", run=str(directory))
@@ -297,6 +730,7 @@ def worker(root, org):
             if isinstance(e, (ValueError, RuntimeError)) and str(e).startswith(
                 (
                     "Model API returned HTTP",
+                    "Model API connection failed",
                     "Incomplete model response",
                     "TinyAgent did",
                     "Unexecuted tool",
@@ -317,6 +751,9 @@ def worker(root, org):
 
 def prepare_run(args):
     root = args.output.resolve()
+    workers = getattr(args, "workers", None)
+    if workers is not None:
+        checked_workers(workers)
     if (root / "settings.json").exists():
         if not args.resume:
             raise ValueError(
@@ -332,7 +769,23 @@ def prepare_run(args):
             args.activity_output_limit is not None
             and args.activity_output_limit != settings["activity_output_limit"]
         ):
-            raise ValueError("Batch output limit changed or missing. Use a new output directory.")
+            raise ValueError(
+                "Batch output limit changed or missing. Use a new output directory."
+            )
+        saved = settings.get("model", PRIMARY)
+        if getattr(args, "model", None) not in (None, saved):
+            raise ValueError("Batch model changed. Use a new output directory.")
+        backend, rates, scenes = profile(saved)
+        if (
+            settings.get("backend", backend) != backend
+            or tuple(settings.get("price", rates)) != rates
+            or set(settings.get("calendars", scenes)) != set(scenes)
+        ):
+            raise ValueError("Inconsistent batch profile")
+        # The controller holds the batch lock. Concurrency changes scheduling
+        # only; the model, input identity and ordered replay checks stay fixed.
+        if workers is not None and workers != settings["workers"]:
+            publish(root / "settings.json", {**settings, "workers": workers})
         if args.limit_usd is not None:
             publish(root / "budget.json", dict(usd=args.limit_usd or None))
         return
@@ -342,21 +795,24 @@ def prepare_run(args):
         )
     review = args.review.resolve()
     data = read(review / "calendar-review.json")["full"]
+    model = getattr(args, "model", None) or PRIMARY
+    backend, rates, scenes = profile(model)
     settings = dict(
         created=time.time(),
         work_context=WORK_CONTEXT,
         schedules=str(args.schedules.resolve()),
-        model=PRIMARY,
-        backend=BACKEND,
-        workers=args.workers,
+        model=model,
+        backend=backend,
+        workers=DEFAULT_WORKERS if workers is None else workers,
         tool_budget=DEFAULT_TOOL_BUDGET,
-        activity_output_limit=args.activity_output_limit or DEFAULT_ACTIVITY_OUTPUT_LIMIT,
+        activity_output_limit=args.activity_output_limit
+        or DEFAULT_ACTIVITY_OUTPUT_LIMIT,
         reasoning_effort="low",
         planned_cases_per_scene=1000,
-        price=RATES,
+        price=rates,
         calendars={},
     )
-    for org in SCENES:
+    for org in scenes:
         plan = review / data[org]["dir"]
         m = read(plan / "manifest.json")
         if (
@@ -367,11 +823,14 @@ def prepare_run(args):
             or m["employees"] != 100
             or m["calendar_digest"] != data[org]["calendar_digest"]
             or m["resource_digest"] != data[org]["initial_resources"]
+            or not m.get("entity_plan_digest")
+            or m["entity_plan_digest"] != data[org].get("entity_plan_digest")
         ):
             raise ValueError("Calendar preflight failed")
         for file, key in [
             ("agenda.jsonl", "calendar_digest"),
             ("resources.json", "resource_digest"),
+            ("entity_plan.jsonl", "entity_plan_digest"),
         ]:
             if sha256((plan / file).read_bytes()).hexdigest() != m[key]:
                 raise ValueError("Invalid calendar file digest")
@@ -385,6 +844,7 @@ def prepare_run(args):
                     "person_days",
                     "calendar_digest",
                     "resource_digest",
+                    "entity_plan_digest",
                 )
             },
         }
@@ -392,16 +852,116 @@ def prepare_run(args):
     publish(root / "settings.json", settings)
 
 
+def transport_failure(root, model):
+    """Return the exact failed controller's timestamp, never a pause or a live run."""
+    if model not in EXTERNAL_RATES or any(
+        (root / f).exists() for f in ("STOP", "PAUSED")
+    ):
+        return None
+    control = read(root / "controller.json")
+    state = read(root / "internet/state.json")
+    if (
+        control.get("running") is not False
+        or control.get("results") != {"internet": 1}
+        or state.get("status") != "failed"
+        or state.get("error") not in {"RelayUnavailable", "RelayCertificateError"}
+        or read(root / "settings.json").get("model") != model
+        or not (root / "internet/checkpoints/identity.json").is_file()
+    ):
+        return None
+    return control.get("finished")
+
+
+GATEWAY_COOLDOWN = 600
+
+
+def temporary_gateway_failure(root, model):
+    """Match a stopped worker to a metered, explicitly temporary 403 only."""
+    if (
+        model not in EXTERNAL_RATES
+        or (root / "STOP").exists()
+        or not (root / "PAUSED").is_file()
+    ):
+        return None
+    pause = read(root / "PAUSED")
+    category = pause.get("category")
+    if pause.get("reason") != "gateway_403" or category not in ("rate", "service"):
+        return None
+    control = read(root / "controller.json")
+    state = read(root / "internet/state.json")
+    finished = control.get("finished")
+    if (
+        control.get("running") is not False
+        or control.get("results") != {"internet": 2}
+        or state.get("status") != "paused"
+        or read(root / "settings.json").get("model") != model
+        or not (root / "internet/checkpoints/identity.json").is_file()
+        or not isinstance(finished, (int, float))
+        or not isinstance(pause.get("when"), (int, float))
+        or not 0 <= finished - pause["when"] <= 600
+        or type(pause.get("request_id")) is not int
+        or type(pause.get("retry_after", 0)) is not int
+        or time.time() < pause["when"] + pause.get("retry_after", 0)
+    ):
+        return None
+    uri = (root / "meter.sqlite").as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
+        event = db.execute(
+            "SELECT http,error,finished FROM calls WHERE id=?", (pause["request_id"],)
+        ).fetchone()
+        if (
+            not event
+            or event[:2] != (403, "HTTP403_" + category)
+            or event[2] is None
+            or not pause["when"] <= event[2] <= finished
+        ):
+            return None
+        # Ignore successful in-flight replies. Another denial, a failed validation
+        # or an unsettled request makes this incident unsafe to resume unattended.
+        if db.execute(
+            """SELECT 1 FROM calls WHERE finished IS NULL OR
+               (finished >= ? AND error IS NOT NULL AND
+                error NOT IN ('HTTP403_rate','HTTP403_service')) LIMIT 1""",
+            (pause["when"] - 1,),
+        ).fetchone():
+            return None
+    return finished
+
+
 def supervise(args):
     root = args.output.resolve()
     root.mkdir(exist_ok=True, parents=True, mode=0o700)
     with (root / "controller.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        recovery = getattr(args, "recover_transport", None)
+        gateway = getattr(args, "recover_gateway", None)
+        if gateway is not None:
+            if (
+                temporary_gateway_failure(root, args.model) != gateway
+                or time.time() - gateway < GATEWAY_COOLDOWN
+            ):
+                raise Pause("Gateway incident no longer eligible for recovery")
+            args.resume = True
+        if recovery is not None:
+            # Recheck under the same lock used to launch the worker. A stale
+            # recovery request must not undo a manual stop or a later pause.
+            if transport_failure(root, args.model) != recovery:
+                raise Pause("Transport failure no longer eligible for recovery")
+            stopping(root)
+            args.resume = True
         prepare_run(args)
-        init(root)
+        scenes = tuple(read(root / "settings.json")["calendars"])
+        init(root, scenes)
+        if args.prepare_only:
+            return 0
         if args.resume:
-            for flag in ("STOP", "PAUSED"):
-                (root / flag).unlink(missing_ok=True)
+            if gateway is not None:
+                if temporary_gateway_failure(root, args.model) != gateway:
+                    raise Pause("Gateway incident changed before launch")
+                (root / "PAUSED").rename(root / f"gateway-pause-{gateway}.json")
+            elif recovery is None:
+                for flag in ("STOP", "PAUSED"):
+                    (root / flag).unlink(missing_ok=True)
             with contextlib.closing(connect(root)) as db, db:
                 # Preserve the upper estimate on requests interrupted before accounting.
                 db.execute(
@@ -417,7 +977,7 @@ def supervise(args):
             dict(pid=os.getpid(), started=time.time(), running=True),
         )
         children = {}
-        for org in SCENES:
+        for org in scenes:
             status = root / org / "state.json"
             if status.exists() and read(status).get("status") == "completed":
                 continue
@@ -460,8 +1020,23 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
     p.add_argument("--review", type=Path)
+    p.add_argument(
+        "--model",
+        choices=(PRIMARY, *EXTERNAL_RATES),
+        help="External models run the Internet calendar only, one directory per model",
+    )
+    p.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="Initialize a new batch without making model requests",
+    )
     p.add_argument("--schedules", type=Path)
-    p.add_argument("--workers", type=int, choices=range(1, 7), default=6)
+    p.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, MAX_WORKERS + 1),
+        help=f"parallel activities per company (new: {DEFAULT_WORKERS}, resume: saved value)",
+    )
     p.add_argument(
         "--activity-output-limit",
         type=positive,
@@ -474,11 +1049,25 @@ def main():
     )
     p.add_argument("--company", choices=SCENES, help=argparse.SUPPRESS)
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--recover-transport", type=float, help=argparse.SUPPRESS)
+    p.add_argument("--recover-gateway", type=float, help=argparse.SUPPRESS)
     args = p.parse_args()
+    if (args.recover_transport is not None or args.recover_gateway is not None) and (
+        args.resume
+        or args.company
+        or args.prepare_only
+        or args.limit_usd is not None
+        or args.workers is not None
+        or args.model not in EXTERNAL_RATES
+        or (args.recover_transport is not None and args.recover_gateway is not None)
+    ):
+        p.error("Automatic recovery requires an unchanged external batch")
     if args.limit_usd is not None and (
         not math.isfinite(args.limit_usd) or args.limit_usd < 0
     ):
         p.error("Budget must be finite and nonnegative")
+    if args.prepare_only and (args.company or args.resume):
+        p.error("--prepare-only requires a new batch")
     if args.company:
         return worker(args.output.resolve(), args.company)
     return supervise(args)

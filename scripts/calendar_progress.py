@@ -17,6 +17,7 @@ ACCENTS = {"internet": "#007e71", "finance": "#4260b9", "ai": "#9a5c17"}
 STATES = {
     "verifying": "核对日程",
     "generating": "生成中",
+    "draining": "断线后等待并行活动结束",
     "validating": "核对完整性",
     "completed": "已完成",
     "paused": "已暂停",
@@ -32,7 +33,19 @@ WHY = {
     "gateway_401": "网关认证未通过",
     "gateway_402": "网关报告额度不足",
     "gateway_403": "网关拒绝了请求，请核查余额或授权",
-    "model_or_usage": "服务模型或用量与配置不符",
+    "model_or_usage": "模型回复未通过校验，旧记录未细分原因",
+    "relay_model": "返回的模型标识与配置不符",
+    "relay_identity": "同一次回复的流式响应编号不一致",
+    "relay_missing_usage": "网关未返回有效用量记录",
+    "relay_usage": "网关的 token 计数不一致",
+    "relay_cache_usage": "缓存用量与输入不符",
+    "relay_usage_conflict": "流式回复中的两份用量记录冲突",
+    "relay_output_limit": "网关报告的输出超过请求上限",
+    "relay_error_event": "网关在回复中返回错误事件",
+    "relay_incomplete": "流式回复缺少模型标识或有效结束标记",
+    "relay_missing_choice": "网关没有返回可用的决策",
+    "relay_encoding": "回复的 JSON 或字符编码无效",
+    "relay_format": "网关回复格式未通过校验",
 }
 
 
@@ -144,7 +157,7 @@ def collect(root):
         edge = int(now // 60)
         recent = list(
             db.execute(
-                "SELECT cast(finished/60 as integer) minute,count(*) n FROM calls WHERE finished>=? AND http=200 AND input>0 GROUP BY 1",
+                "SELECT cast(finished/60 as integer) minute,count(*) n FROM calls WHERE finished>=? AND http=200 AND error IS NULL AND input>0 GROUP BY 1",
                 ((edge - 29) * 60,),
             )
         )
@@ -167,7 +180,7 @@ def collect(root):
         active = state not in ("completed", "failed", "paused") and alive(
             data.get("pid")
         )
-        if state in ("verifying", "generating", "validating"):
+        if state in ("verifying", "generating", "validating", "draining"):
             if not active:
                 state = "failed"
             elif reason:
@@ -176,7 +189,9 @@ def collect(root):
                 "recover_until", 0
             ):
                 state = "recovering"
-            elif now - max(info["latest"] or 0, data.get("updated", now)) > 185:
+            elif state != "draining" and now - max(
+                info["latest"] or 0, data.get("updated", now)
+            ) > 185:
                 state = "lag"
         if not active:
             info["inflight"] = 0
@@ -238,15 +253,15 @@ def collect(root):
     if all(
         sample.get(org, {}).get("committed", 0) > 0
         and sample[org].get("estimated_usd", 0) > 0
-        for org in NAMES
+        for org in stats
     ):
         projection = {
-            "sample": sum(sample[org]["committed"] for org in NAMES),
+            "sample": sum(sample[org]["committed"] for org in stats),
             "usd": sum(
                 stats[org]["activities"]
                 * sample[org]["estimated_usd"]
                 / sample[org]["committed"]
-                for org in NAMES
+                for org in stats
             ),
         }
     return dict(
@@ -283,6 +298,7 @@ def render(data):
     reason = data["why"]
     done = all(s["status"] == "completed" for s in src.values())
     failed = any(s["status"] == "failed" for s in src.values())
+    draining = any(s["status"] == "draining" for s in src.values())
     status = (
         "已完成"
         if done
@@ -290,17 +306,19 @@ def render(data):
         if reason
         else "部分任务中断"
         if failed
+        else STATES["draining"]
+        if draining
         else "正在生成"
         if data["running"]
-        else "等待恢复"
+        else "等待恢复" if t["attempts"] else "等待启动"
     )
     badge = (
         "badge bad" if failed or reason or not data["running"] and not done else "badge"
     )
     limit = f"${cap:,.2f}" if cap is not None else "无本地上限"
     cards = []
-    for org, name in NAMES.items():
-        s = src[org]
+    for org, s in src.items():
+        name = NAMES[org]
         d = s["written_days"] // 100
         task = s["committed"]
         total = s["activities"]
@@ -339,6 +357,8 @@ def render(data):
     )
     if failed:
         warning += '<div class="notice">有场景中断。保留已核对的检查点，其他场景单独显示。</div>'
+    if draining and not reason:
+        warning += '<div class="notice">当前活动的网络重试次数已用完。正在等待其他并行活动结束并保存草稿，进程退出前不会启动第二个批次。</div>'
     used = t["charged"] + t["reserved"]
     pct = bar(used, cap) if cap else ""
     estimate = data.get("projection")
@@ -346,7 +366,7 @@ def render(data):
     if estimate and not done:
         short = "预计会在全量完成前暂停。" if cap and estimate["usd"] > cap else ""
         note = (
-            f'<p class="notice">按三场景首批 {estimate["sample"]:,} 项已核对活动的'
+            f'<p class="notice">按首批 {estimate["sample"]:,} 项已核对活动的'
             f"平均费用分别外推，全量约 ${estimate['usd']:,.0f}。{short}"
             "仅作预算参考，后续任务复杂度和缓存命中率会变化。</p>"
         )
@@ -354,11 +374,11 @@ def render(data):
     refresh = '<meta http-equiv="refresh" content="6">' if not done else ""
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>{fraction(t["committed"], t["activities"])} · Morpheus 生成进度</title><style>{CSS}</style></head>
 <body><main><nav><span class="brand"><span class="mark"><i></i><i></i><i></i></span>MORPHEUS</span><span>{last}　北京时间　·　{"每 6 秒刷新" if not done else "最终记录"}</span></nav>
-<header><div><h1>三场景数据集生成进度</h1><p class="sub">完整人机轨迹　/　{escape(data["model"])} · {escape(data["effort"])}　/　每场景 100 人 × 50 个工作日</p></div><span class="{badge}" id="state">{status}</span></header>
+<header><div><h1>{"三场景" if len(src) == 3 else "互联网"}数据集生成进度</h1><p class="sub">完整人机轨迹　/　{escape(data["model"])} · {escape(data["effort"])}　/　每场景 100 人 × 50 个工作日</p></div><span class="{badge}" id="state">{status}</span></header>
 <div id="stale" class="notice" hidden>页面数据已超过 45 秒未更新，请以最后更新时间为准。</div>{warning}
 <div class="hero"><div class="hero-grid"><div><div class="sub">按日程顺序核对并写入的活动</div><div class="between"><div class="big">{t["committed"]:,} <span>/ {t["activities"]:,}</span></div><span class="pct">{fraction(t["committed"], t["activities"])}</span></div>
 {bar(t["committed"], t["activities"])}<div class="between"><small>剩余 {t["activities"] - t["committed"]:,} 项</small><small>批次已启动 {duration(when - data["created"])}</small></div></div>
-<div class="four"><div><small>已写入员工日</small><b>{t["written_days"]:,} / 15,000</b></div><div><small>当前请求并发</small><b>{t["inflight"]} / {t["capacity"]}</b></div><div><small>已完成全部活动的员工日</small><b>{t["complete_employees"]:,}</b></div><div><small>累计模型响应</small><b>{t["responses"]:,}</b></div></div></div></div>
+<div class="four"><div><small>已写入员工日</small><b>{t["written_days"]:,} / {t["target"]:,}</b></div><div><small>当前请求并发</small><b>{t["inflight"]} / {t["capacity"]}</b></div><div><small>已完成全部活动的员工日</small><b>{t["complete_employees"]:,}</b></div><div><small>累计模型响应</small><b>{t["responses"]:,}</b></div></div></div></div>
 <div class="between"><h2>分场景进度</h2><small>每格为全公司 1 个工作日，实心表示已写入</small></div><section class="cards">{"".join(cards)}</section>
 <section class="detail"><article class="box"><div class="between"><h2>模型响应</h2><small>最近 30 分钟 · 次 / 分钟</small></div>
 <div class="chart">{columns}</div><div class="between chart-labels sub"><span>{stamp((int(when // 60) - 29) * 60, "%H:%M")}</span><span>峰值 {max(trend):,} 次</span><span>当前分钟 {trend[-1]:,} 次</span></div>

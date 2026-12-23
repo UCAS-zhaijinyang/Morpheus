@@ -17,6 +17,7 @@ ALTERNATIVES = ("glm-5.3-flash", "minimax-m3.1-flash")
 EVALUATORS = (PRIMARY, *ALTERNATIVES)
 EXTERNAL_MODELS = (
     *ALTERNATIVES,
+    "gpt-6-luna",
     "glm-5.4",
     "gemini-3.5-flash-lite",
     "kimi-k3",

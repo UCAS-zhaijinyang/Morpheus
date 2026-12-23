@@ -13,6 +13,7 @@ import re
 import time
 from http.client import IncompleteRead, RemoteDisconnected
 from pathlib import Path
+from ssl import SSLCertVerificationError, SSLEOFError
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -125,6 +126,22 @@ def _native_calls(calls):
         function = dict(fn, arguments=raw if isinstance(raw, str) else encoded)
         result.append(dict(call, type="function", function=function))
     return result
+
+
+class RelayUnavailable(RuntimeError):
+    """A temporary relay failure exhausted this decision's transport retries."""
+
+
+class RelayCertificateError(RelayUnavailable):
+    """The relay failed TLS verification. Never accept an unverified response."""
+
+
+class RelayTurnRejected(RuntimeError):
+    """A metered relay overrun. No text or proposed calls survive rejection."""
+
+    def __init__(self, total_tokens=None):
+        super().__init__("relay_output_limit")
+        self.total_tokens = total_tokens
 
 
 class ModelLengthError(ValueError):
@@ -245,15 +262,24 @@ class DeepSeekModel:
             except HTTPError as exc:
                 exc.close()
                 if exc.code not in retryable or attempt >= max_attempts - 1:
+                    if external and exc.code in retryable:
+                        raise RelayUnavailable(f"Model API returned HTTP {exc.code}") from None
                     raise RuntimeError(f"Model API returned HTTP {exc.code}") from None
                 # A 403 from the gateway has been a short upstream refusal, not a bad key.
                 delay = 120 if exc.code == 403 else 60
                 time.sleep(min(delay, 2 ** attempt))
             except (URLError, TimeoutError, OSError, IncompleteRead) as exc:
                 if attempt == connection_attempts - 1:
-                    raise RuntimeError(
-                        f"Model API connection failed ({type(exc).__name__})"
-                    ) from None
+                    error = f"Model API connection failed ({type(exc).__name__})"
+                    cause = getattr(exc, "reason", exc)
+                    if external and isinstance(cause, SSLCertVerificationError):
+                        raise RelayCertificateError("Relay TLS verification failed") from None
+                    if external and isinstance(
+                        cause,
+                        (TimeoutError, ConnectionError, SSLEOFError, IncompleteRead),
+                    ):
+                        raise RelayUnavailable(error) from None
+                    raise RuntimeError(error) from None
                 # Keep the same request and retry count. Only a stalled response
                 # on ModelFlare warrants negotiating a different wire format.
                 if external and not streaming and isinstance(

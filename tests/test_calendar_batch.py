@@ -107,21 +107,132 @@ def test_retry_invalid_report_only_without_reissuing_tools(
     assert len(counts) == 12
 
 
-def test_six_workers_refill_beyond_busy_project_and_preserve_project_state(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("failure", ["connection", "oversized", "followup"])
+def test_relay_restarts_only_failed_draft_from_clean_state(
+    tmp_path, monkeypatch, failure
+):
+    from morpheus.enterprise import batch
+
+    args = calendar(tmp_path, monkeypatch)
+    cache = tmp_path / "checkpoints"
+    original = batch.activity
+    proposals = []
+
+    class Model:
+        def __init__(self, model, *, max_tokens):
+            pass
+
+        def generate(self, messages, tools=None):
+            return Response(content="Reviewed.")
+
+    def interrupted(company, space, slot, trace, *args):
+        assert "failed" not in company.mail and "failed" not in space.current
+        if len(args) == 3:
+            proposals.append(trace)
+            if trace == "D0T1" and proposals.count(trace) == 1:
+                company.mail["failed"].append("discard")
+                space.current["failed"] = "discard"
+                if failure == "followup":
+                    raise launch.RejectedFollowup("Model API returned HTTP 400")
+                if failure == "oversized":
+                    raise launch.RejectedDraft(tmp_path, (1, 0), True)
+                raise launch.tinyagent.RelayUnavailable("interrupted")
+        return original(company, space, slot, trace, *args)
+
+    monkeypatch.setattr(batch, "activity", interrupted)
+    monkeypatch.setattr(tools, "DeepSeekModel", Model)
+    monkeypatch.setattr(launch.time, "sleep", lambda _: None)
+    saved, meta = run.simulate(args, batch=launch.RelayCalendarBatch(cache, 1))
+    assert proposals == ["D0T0", "D0T1", "D0T1", "D0T2"]
+    assert meta["committed"] == 3 and not (tmp_path / "PAUSED").exists()
+    replay, _ = run.simulate(args, batch=CalendarBatch(cache, 1, replay_only=True))
+    for path in ("public/events.jsonl", "private/decisions.jsonl"):
+        assert (saved / path).read_bytes() == (replay / path).read_bytes()
+
+
+@pytest.mark.parametrize("interleaved", [False, True])
+def test_rejected_followup_cannot_loop_or_trigger_calendar_restart(
+    tmp_path, monkeypatch, interleaved
+):
+    args = calendar(tmp_path, monkeypatch)
+    cache = tmp_path / "checkpoints"
+    attempts = []
+
+    def reject(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 2 and interleaved:
+            raise launch.tinyagent.RelayUnavailable("dropped connection")
+        raise launch.RejectedFollowup("Model API returned HTTP 400")
+
+    monkeypatch.setattr(tools, "DeepSeekModel", reject)
+    monkeypatch.setattr(launch.time, "sleep", lambda seconds: None)
+    batch = launch.RelayCalendarBatch(
+        cache, 1, on_drain=lambda: pytest.fail("not a network failure")
+    )
+    with pytest.raises(launch.RejectedFollowup):
+        run.simulate(args, batch=batch)
+    assert len(attempts) == 2 + int(interleaved)
+    assert not list(cache.glob("day_*/*.json"))
+    assert not (tmp_path / "PAUSED").exists()
+
+
+@pytest.mark.parametrize("stop", [False, True])
+@pytest.mark.parametrize("oversized", [False, True])
+def test_relay_draft_retry_is_bounded_and_respects_stop(
+    tmp_path, monkeypatch, stop, oversized
+):
+    args = calendar(tmp_path, monkeypatch)
+    cache = tmp_path / "checkpoints"
+    attempts = []
+
+    def unavailable(*args, **kwargs):
+        attempts.append(1)
+        if oversized:
+            raise launch.RejectedDraft(tmp_path, (len(attempts), 0), True)
+        raise launch.tinyagent.RelayUnavailable("interrupted")
+
+    def backoff(seconds):
+        if stop:
+            (tmp_path / "STOP").touch()
+
+    monkeypatch.setattr(tools, "DeepSeekModel", unavailable)
+    monkeypatch.setattr(launch.time, "sleep", backoff)
+    drains = []
+    batch = launch.RelayCalendarBatch(
+        cache,
+        1,
+        stop=lambda: launch.stopping(tmp_path),
+        on_drain=lambda: drains.append(len(attempts)),
+    )
+    terminal = launch.RejectedDraft if oversized else launch.tinyagent.RelayUnavailable
+    with pytest.raises(launch.Pause if stop else terminal):
+        run.simulate(args, batch=batch)
+    assert len(attempts) == (1 if stop else 3)
+    assert drains == ([3] if not stop and not oversized else [])
+    assert not list(cache.glob("day_*/*.json"))
+    if oversized and not stop:
+        paused = launch.read(tmp_path / "PAUSED")
+        assert paused["reason"] == "relay_output_limit" and paused["request_id"] == 3
+    else:
+        assert not (tmp_path / "PAUSED").exists()
+
+
+@pytest.mark.parametrize("workers", [6, 10])
+def test_workers_refill_beyond_busy_project_and_preserve_project_state(
+    tmp_path, monkeypatch, workers
 ):
     args = calendar(tmp_path, monkeypatch)
     # The first 19 slots belong to just one project. A slow first activity
-    # must not keep the five other ready projects or their successors idle.
-    for n, u in enumerate("abcdefg"):
+    # must not keep the other ready projects or their successors idle.
+    for n, u in enumerate("abcdefghijk"[: workers + 1]):
         (args.profile_dir / f"{u}.jsonc").write_text(
             json.dumps(dict(id=u, department="b" if u == "g" else u))
         )
-        times = [f"10:{i:02}" for i in range(19)] if u == "a" else [f"11:0{n}"]
+        times = [f"10:{i:02}" for i in range(19)] if u == "a" else [f"11:{n:02}"]
         (args.schedule_dir / f"week_1/{u}_week_1_Monday.json").write_text(
             json.dumps([dict(Time=t, Activity="Review the report.") for t in times])
         )
-    first_wave = Barrier(6, timeout=6)
+    first_wave = Barrier(workers, timeout=6)
     second_wave = Event()
     started = []
 
@@ -170,8 +281,8 @@ def test_six_workers_refill_beyond_busy_project_and_preserve_project_state(
 
     monkeypatch.setattr(tools, "DeepSeekModel", Model)
     cache = tmp_path / "checkpoints"
-    saved, meta = run.simulate(args, batch=CalendarBatch(cache, 6))
-    assert meta["committed"] == len(started) == 25
+    saved, meta = run.simulate(args, batch=CalendarBatch(cache, workers))
+    assert meta["committed"] == len(started) == 19 + workers
     assert meta["invalidated"] == 0
     replay, _ = run.simulate(args, batch=CalendarBatch(cache, 1, replay_only=True))
     for path in ("public/events.jsonl", "public/person_agent_day.jsonl"):
@@ -389,8 +500,9 @@ def test_rejects_unreviewed_schedule_and_stub_batch(tmp_path, monkeypatch):
     args.agent_backend = "symbolic"
     with pytest.raises(ValueError, match="live"):
         run.simulate(args, batch=CalendarBatch(tmp_path / "cache"))
-    with pytest.raises(ValueError, match="one to six"):
-        CalendarBatch(tmp_path, 7)
+    for invalid in (0, 11, True, 1.5):
+        with pytest.raises(ValueError, match="1 to 10"):
+            CalendarBatch(tmp_path, invalid)
     with pytest.raises(ValueError, match="reviewed calendar"):
         launch.prepare_run(
             SimpleNamespace(output=tmp_path, review=None, schedules=None, resume=False)
@@ -520,3 +632,168 @@ def test_batch_resume_keeps_original_output_limit(tmp_path):
     with pytest.raises(ValueError, match="output limit"):
         launch.prepare_run(args)
     assert launch.read(tmp_path / "settings.json")["activity_output_limit"] == 4096
+
+
+@pytest.mark.parametrize("model", tuple(launch.EXTERNAL_RATES))
+def test_relay_batch_retries_decision_before_dispatch_and_accounts_once(
+    tmp_path, monkeypatch, model
+):
+    import io
+    from ssl import SSLEOFError
+    from urllib.error import URLError
+    from morpheus.model.experiment import Route
+
+    route = Route(
+        model, "modelflare", "https://modelflare.dev/v1/chat/completions", "fixture"
+    )
+    monkeypatch.setattr(launch, "resolve", lambda *args: route)
+    monkeypatch.setattr(launch.tinyagent, "resolve", lambda *args: route)
+    monkeypatch.setattr(launch.time, "sleep", lambda _: None)
+    launch.init(tmp_path, ("internet",))
+    publish(tmp_path / "budget.json", {"usd": None})
+    attempts = []
+
+    def raw(req, **kwargs):
+        attempts.append(req.data)
+        if len(attempts) <= 4:
+            raise URLError(SSLEOFError())
+        result = dict(
+            model=model,
+            choices=[
+                dict(
+                    finish_reason="tool_calls",
+                    message=dict(
+                        role="assistant",
+                        tool_calls=[
+                            dict(
+                                id="one",
+                                type="function",
+                                function=dict(name="lookup_directory", arguments="{}"),
+                            )
+                        ],
+                    ),
+                )
+            ],
+            usage=dict(
+                prompt_tokens=200,
+                completion_tokens=20,
+                total_tokens=220,
+                prompt_tokens_details=dict(cached_tokens=80),
+            ),
+        )
+        body = io.BytesIO(json.dumps(result).encode())
+        body.status = 200
+        return body
+
+    monkeypatch.setattr(
+        launch.tinyagent, "urlopen", launch.metered(tmp_path, "internet", raw, model)
+    )
+    reply = launch.tinyagent.DeepSeekModel(model).generate(
+        [dict(role="user", content="Check directory")]
+    )
+    assert reply.tool_call["id"] == "one" and not reply.metadata.get("remaining")
+    assert len(attempts) == 5 and len(set(attempts)) == 1
+    with launch.contextlib.closing(launch.connect(tmp_path)) as db:
+        row = db.execute(
+            "select attempts,errors,responses,inflight,estimate from totals"
+        ).fetchone()
+    assert row[:4] == (5, 4, 1, 0)
+    a, b, c = launch.EXTERNAL_RATES[model]
+    assert row[4] == pytest.approx((120 * a + 80 * b + 20 * c) / 1e6)
+
+
+def test_relay_batch_pauses_on_payment_failure(tmp_path, monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    from morpheus.model.experiment import Route
+
+    model = "gpt-6-luna"
+    route = Route(
+        model, "modelflare", "https://modelflare.dev/v1/chat/completions", "fixture"
+    )
+    monkeypatch.setattr(launch, "resolve", lambda *args: route)
+    monkeypatch.setattr(launch.tinyagent, "resolve", lambda *args: route)
+    launch.init(tmp_path, ("internet",))
+    publish(tmp_path / "budget.json", {"usd": None})
+
+    def raw(req, **kwargs):
+        raise HTTPError(req.full_url, 402, "quota", {}, io.BytesIO())
+
+    monkeypatch.setattr(
+        launch.tinyagent, "urlopen", launch.metered(tmp_path, "internet", raw, model)
+    )
+    with pytest.raises(RuntimeError, match="402"):
+        launch.tinyagent.DeepSeekModel(model).generate([])
+    assert launch.read(tmp_path / "PAUSED")["reason"] == "gateway_402"
+    with launch.contextlib.closing(launch.connect(tmp_path)) as db:
+        assert db.execute("select attempts,errors,inflight from totals").fetchone() == (
+            1,
+            1,
+            0,
+        )
+
+
+def test_relay_calendar_status_and_model_isolation(tmp_path):
+    model = "gpt-6-luna"
+    launch.init(tmp_path, ("internet",))
+    publish(
+        tmp_path / "settings.json",
+        dict(
+            work_context=launch.WORK_CONTEXT,
+            activity_output_limit=12288,
+            model=model,
+            backend=model,
+            price=launch.EXTERNAL_RATES[model],
+            workers=6,
+            created=1,
+            reasoning_effort="low",
+            calendars={"internet": dict(activities=19971, person_days=5000)},
+        ),
+    )
+    publish(tmp_path / "budget.json", dict(usd=None))
+    page = render(collect(tmp_path))
+    assert "5,000" in page and "15,000" not in page and "等待启动" in page
+    with pytest.raises(ValueError, match="model changed"):
+        launch.prepare_run(
+            SimpleNamespace(
+                output=tmp_path,
+                resume=True,
+                activity_output_limit=None,
+                limit_usd=20,
+                model="glm-5.3-flash",
+            )
+        )
+    assert launch.read(tmp_path / "budget.json") == dict(usd=None)
+
+
+def test_explicit_worker_change_persists_on_resume_without_changing_batch(tmp_path, monkeypatch):
+    model = "gemini-3.5-flash-lite"
+    settings = dict(
+        work_context=launch.WORK_CONTEXT,
+        activity_output_limit=12288,
+        model=model,
+        backend=model,
+        price=list(launch.EXTERNAL_RATES[model]),
+        workers=6,
+        calendars={"internet": {"calendar_digest": "unchanged"}},
+    )
+    publish(tmp_path / "settings.json", settings)
+    publish(tmp_path / "budget.json", {"usd": 15.0})
+    argv = ["batch", str(tmp_path), "--resume", "--model", model]
+    monkeypatch.setattr(launch, "supervise", launch.prepare_run)
+
+    for flags in (["--workers", "10"], []):
+        monkeypatch.setattr(sys, "argv", argv + flags)
+        launch.main()
+        assert launch.read(tmp_path / "settings.json") == {**settings, "workers": 10}
+        assert launch.read(tmp_path / "budget.json") == {"usd": 15.0}
+
+    for flags in (
+        ["--resume", "--workers", "11"],
+        ["--recover-transport", "1000", "--workers", "6"],
+        ["--recover-gateway", "1000", "--workers", "6"],
+    ):
+        monkeypatch.setattr(sys, "argv", ["batch", str(tmp_path), "--model", model, *flags])
+        with pytest.raises(SystemExit):
+            launch.main()
+        assert launch.read(tmp_path / "settings.json")["workers"] == 10

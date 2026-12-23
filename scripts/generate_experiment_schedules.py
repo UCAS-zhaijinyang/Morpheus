@@ -243,6 +243,7 @@ def run_scenario(name: str) -> int:
         plan=Path(plan["output"]).relative_to(root).as_posix(),
         calendar_digest=plan["calendar_digest"],
         resource_digest=plan["resource_digest"],
+        entity_plan_digest=plan["entity_plan_digest"],
     )
     publish_coverage(root, **published)
     print(name, json.dumps(published))

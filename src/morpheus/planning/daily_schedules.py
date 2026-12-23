@@ -171,7 +171,11 @@ def generate_daily_plan(
     agent = f"employee-agent-{user}"
     schema = (
         "Each block needs a Resources list of one to three exact IDs from the supplied "
-        "materials. State the business subject and desired deliverable in Activity. "
+        "materials. Put the indispensable business record first, then only relevant "
+        "supporting sources. State which fact, comparison or decision the employee needs "
+        "and the desired deliverable in Activity. Allow independent use of shared records "
+        "without scheduling a meeting or asking their maintainer for a reply. "
+        "When information is uncertain, allow the reviewer to identify gaps. "
         "Do not include IDs, @mentions, tool syntax, tool sequences, prefilled answers, "
         "claims of work done or unlisted assets in the prose. Use only editable material "
         "for proposed document revisions. If an asynchronous review would help, add "

@@ -198,6 +198,7 @@ def test_original_task_overlap_is_independent_of_the_materials_list():
         ),
         resources=(attachment, doc),
         side="send",
+        transfer="document",
     )
     cases = [
         job,

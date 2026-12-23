@@ -6,8 +6,13 @@ import re
 from tinyrag.searcher.bm25_recall.rank_bm25 import BM25Okapi
 
 
+RESOURCE_ID = re.compile(r"(?<![a-z0-9])r[0-9]{9}(?![a-z0-9])")
+
+
 def terms(text):
-    return re.findall(r"[^\W_]+", text.casefold())
+    # A reference can be next to CJK text without intervening whitespace.
+    text = RESOURCE_ID.sub(r" \g<0> ", text.casefold())
+    return re.findall(r"[^\W_]+", text)
 
 
 class ProjectBM25(BM25Okapi):
@@ -23,13 +28,26 @@ class ProjectBM25(BM25Okapi):
 class TinyRagIndex:
     def __init__(self, documents):
         self.rows = list(documents)
-        tokens = [terms(row["title"] + "\n" + row["text"]) for row in self.rows]
+        tokens = []
+        for row in self.rows:
+            words = terms(row["title"] + "\n" + row["text"])
+            resource = row.get("resource", "").casefold()
+            if RESOURCE_ID.fullmatch(resource) and resource not in words:
+                words.append(resource)
+            tokens.append(words)
         self.bm25 = ProjectBM25(tokens, k1=1.2) if any(tokens) else None
 
     def ranked(self, query):
+        words = set(terms(query))
+        references = {word for word in words if RESOURCE_ID.fullmatch(word)}
         scores = (
-            self.bm25.get_scores(sorted(set(terms(query))))
-            if self.bm25
-            else [0.0] * len(self.rows)
+            self.bm25.get_scores(sorted(words)) if self.bm25 else [0.0] * len(self.rows)
         )
-        return sorted(zip(map(float, scores), self.rows), key=lambda hit: -hit[0])
+        # A named record narrows the search. A coincidental mention in a
+        # different record does not make that record the requested source.
+        hits = (
+            (float(score), row)
+            for score, row in zip(scores, self.rows)
+            if not references or row.get("resource", "").casefold() in references
+        )
+        return sorted(hits, key=lambda hit: -hit[0])

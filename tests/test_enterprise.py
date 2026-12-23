@@ -1018,7 +1018,9 @@ def test_cached_directory_and_rag_are_invalidated_by_new_publications(tmp_path):
 
         t.invoke("lookup_directory", {})
         t.invoke("list_resources", {})
-        assert {"lookup_directory", "list_resources"}.isdisjoint(offered())
+        assert "list_resources" not in offered()
+        assert "lookup_directory" in offered()
+        assert t.invoke("lookup_directory", {})["status"] == "already_returned"
         assert {"search", "bash"} <= offered()
         assert t.invoke("bash", {"command": "ls"})["status"] == "already_returned"
         t.invoke("tiny_rag_search", {"query": "File SHARE"})
@@ -1032,9 +1034,11 @@ def test_cached_directory_and_rag_are_invalidated_by_new_publications(tmp_path):
         docs = t.invoke("tiny_rag_search", {"query": "share file"})["records"]
         assert edition.public() in docs
         t.invoke("recall_agent_memory", {})
-        assert "recall_agent_memory" not in offered()
+        assert "recall_agent_memory" in offered()
+        assert t.invoke("recall_agent_memory", {})["status"] == "already_returned"
         t.invoke("read_file", {"resource": asset(c, kind="file").id})
         assert "recall_agent_memory" in offered()
+        assert t.invoke("recall_agent_memory", {})["records"]
 
 
 def test_rag_tracks_editions_across_queries_and_reopens_after_publication(tmp_path):

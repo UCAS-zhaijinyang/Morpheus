@@ -9,7 +9,7 @@ import pytest
 from morpheus.enterprise.checkpoint import Tape
 from morpheus.model import experiment, tinyagent
 
-EXTRA = ("glm-5.4", "gemini-3.5-flash-lite", "kimi-k3", "deepseek-v4-flash")
+EXTRA = ("glm-5.4", "gemini-3.5-flash-lite", "kimi-k3", "deepseek-v4-flash", "gpt-6-luna")
 MODEL = EXTRA[0]
 
 

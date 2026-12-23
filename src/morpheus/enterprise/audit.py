@@ -8,6 +8,7 @@ import json
 from morpheus.domain.calendar import DAYS
 from morpheus.recording.schema import EntityTag, TraceTag, StateLabel
 from .diagnostics import activity_check
+from .relations import ObservedRelations
 
 
 def encode(obj):
@@ -57,6 +58,10 @@ class Output(ExitStack):
         if full:
             private = root / "private"
             private.mkdir(mode=0o700)
+            self.observed = ObservedRelations()
+            self.relations = self.enter_context(
+                (private / "entity_events.jsonl").open("x")
+            )
             self.labels = self.enter_context((private / "labels.jsonl").open("x"))
             self.outcomes = self.enter_context((private / "outcomes.jsonl").open("x"))
             self.execution = self.enter_context((private / "execution.jsonl").open("x"))
@@ -136,6 +141,9 @@ class Output(ExitStack):
             )
         )
         if self.full:
+            # This path only sees committed sessions, never speculative batch proposals.
+            for edge in self.observed.observe(events):
+                self.relations.write(encode(edge) + "\n")
             if session.execution is not None:
                 self.execution.write(encode(activity_check(session)) + "\n")
             for item in session.effects:

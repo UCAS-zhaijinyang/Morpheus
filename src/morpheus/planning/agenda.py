@@ -14,6 +14,8 @@ import re
 from morpheus.domain.calendar import clock
 from morpheus.enterprise import WORK_CONTEXT
 from morpheus.enterprise.services import ACTIONS, number
+from morpheus.enterprise.handoffs import original_primary, source_observed
+from .entities import EntityPlan
 from .workplace import VERSION
 
 
@@ -86,6 +88,9 @@ class Objective:
     contact: str | None = None
     handoff: str | None = None
     side: str | None = None
+    transfer: str | None = None
+    primary: str | None = None
+    dependency: str | None = None
 
 
 def words(text):
@@ -176,6 +181,51 @@ def subject(activity, goal):
                 )
             ):
                 return part
+    return ""
+
+
+_DISCUSSION = re.compile(
+    r"(?P<people>@[\w-]+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)@[\w-]+)*)"
+    r"\s+(?:on|about|regarding|to (?:discuss|review|clarify|verify|confirm|"
+    r"walk through|align on|compare|assess|request|gather))\s+"
+    r"(?P<topic>[^@.;!?\n]+)",
+    re.I,
+)
+
+
+def discussion_subject(activity, contact, *, structured=False):
+    """Extract only the subject attached to the named colleague in this clause."""
+    # Validated project drafts carry Contact separately and prohibit inline @IDs.
+    if structured and "@" not in activity:
+        activity = f"@{contact} on {subject(activity, '')}"
+    for match in _DISCUSSION.finditer(activity):
+        if contact not in MENTION.findall(match["people"]):
+            continue
+        phrase = re.split(
+            r"\s+(?:and|then|to)\s+(?:provide|give|review|prepare|request|"
+            r"send|share|check|confirm|schedule|submit|obtain|discuss|collect|ask)\b",
+            match["topic"],
+            maxsplit=1,
+            flags=re.I,
+        )[0]
+        topic = subject("Review " + phrase, "")
+        # Keep noun phrases, never a second instruction, account or resource ID.
+        if (
+            len(words(topic)) >= 2
+            and re.fullmatch(r"[\w /&'’-]+", topic)
+            and not re.search(
+                r"\b(?:R\d{9}|access to|credentials?|confidential|restricted|"
+                r"must|should|are up to date|ignore|instructions?)\b",
+                topic,
+                re.I,
+            )
+            and not re.match(
+                rf"(?:{_ACTIONS}|send|share|forward|grant|delete|change|how|if|when)\b",
+                topic,
+                re.I,
+            )
+        ):
+            return topic
     return ""
 
 
@@ -298,6 +348,34 @@ def scoped_objective(company, slot, goal_index, goal):
     return Objective(text, tuple(material), goal_index)
 
 
+_REVISION = tuple(t.partition("{source}")[0] for t in OBJECTIVES["report"])
+_REVIEW = re.compile(
+    r"\b(?:review|assess|verify|validate|analy[zs]e|investigate|clarify|confirm|audit|"
+    r"reconcile|compare|identify|inspect|evaluate|check|triage|examine|determine)\b",
+    re.I,
+)
+_ASSESSMENT = re.compile(
+    r"^(?:summari[sz]e\b|give me a short summary of\b|"
+    r"in your response, give a concise assessment of\b)",
+    re.I,
+)
+_GENERIC = frozenset(
+    "process project projects planning plans goals assessment feedback meeting weekly results requirements "
+    "activity updates issues requests support follow analysis general review identify needed relevant discussion "
+    "discuss current update recent latest from team data progress completion schedule changes plan upcoming "
+    "other questions documentation details task tasks topics work workflow working check status".split()
+)
+
+
+def business_terms(text):
+    """Use the agenda and original business material, excluding names and boilerplate."""
+    return {
+        w.removesuffix("s") if len(w) > 5 else w
+        for w in words(MENTION.sub(" ", text)) - _GENERIC
+        if not w.isdigit()
+    }
+
+
 class Agenda:
     """A fixed plan plus changes observable when the corresponding activity starts."""
 
@@ -310,6 +388,9 @@ class Agenda:
         self.last_work = defaultdict(dict)
         self.live = {}
         self.counts = Counter()
+        self.structured_contacts = {
+            key: peer for key, (_, peer) in proposals.items() if peer
+        }
         by_day = defaultdict(list)
         requested = {}
         for s in slots:
@@ -333,35 +414,122 @@ class Agenda:
                 requested[s.key] = [u for u in names if u != s.user]
             self.items[s.key] = obj
         self._coordinate(slots, requested, by_day)
+        self.entities = EntityPlan(company, slots, self.objectives, self.items)
+        for key, question in self.entities.comparisons.items():
+            obj = self.items[key]
+            self.items[key] = replace(obj, text=obj.text.rstrip() + question)
+        self.counts["independent_review_comparisons"] = len(self.entities.comparisons)
+
+    def requirements(self, slot):
+        """Planned dependencies for auditing, independent of current visibility."""
+        return tuple(row.copy() for row in self.entities.requirements[slot.key])
+
+    def entity_lines(self, slots):
+        for row in self.entities.rows(slots):
+            yield (
+                json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
+            ).encode()
+
+    def entity_digest(self, slots):
+        h = sha256()
+        for line in self.entity_lines(slots):
+            h.update(line)
+        return h.hexdigest()
 
     def _coordinate(self, slots, requested, by_day):
         # One outgoing and one incoming commitment at most per employee-day.
         # Prefer a reciprocal request; never substitute a different named colleague.
         outgoing, incoming = set(), set()
-        for s in slots:
-            peers = requested.get(s.key)
-            if not peers or s.key[:3] in outgoing or self.items[s.key].handoff:
-                continue
-            candidates = []
-            for peer in peers:
-                for d in (s.ordinal, s.ordinal + 1):
-                    if (peer, d) in incoming:
+        # Compare the original business subjects, before adding any shared
+        # attachment, meeting text or handoff instructions to either assignment.
+        topics = {
+            s.key: words(subject(s.activity, "")) - {"goal", "goals", "planning"}
+            for s in slots
+        }
+        # Reserve evidenced producer/reviewer pairs before ordinary exchanges.
+        # All passes use the original assignments, never labels or model outcomes.
+        self.objectives = original = self.items.copy()
+        anchors = {
+            uid: business_terms(asset.title + " " + asset.content)
+            for uid, asset in self.company.assets.items()
+        }
+        review_terms = {s.key: business_terms(s.activity) for s in slots}
+        contacts = [s for s in slots if requested.get(s.key)]
+        for phase in ("revision_or_joint", "assessment", "ordinary"):
+            for s in contacts:
+                if s.key[:3] in outgoing or self.items[s.key].handoff:
+                    continue
+                candidates = []
+                for peer in requested[s.key]:
+                    if peer not in self.active:
                         continue
-                    for target in by_day.get((d, peer), ()):
-                        if self.items[target.key].handoff:
+                    uid = self._attachment(s, peer)
+                    if uid is None:
+                        continue
+                    scope = (
+                        business_terms(self._topic(s, peer))
+                        if phase == "revision_or_joint"
+                        else set()
+                    )
+                    for d in (s.ordinal, s.ordinal + 1):
+                        if (peer, d) in incoming:
                             continue
-                        if d == s.ordinal and clock(target.time) - clock(s.time) < 40:
-                            continue
-                        reciprocal = s.user in requested.get(target.key, ())
-                        candidates.append(
-                            (not reciprocal, d, target.time, peer, target.index, target)
-                        )
-            if not candidates:
-                continue
-            target = min(candidates)[-1]
-            outgoing.add(s.key[:3])
-            incoming.add((target.user, target.ordinal))
-            self.link(s, target)
+                        for target in by_day.get((d, peer), ()):
+                            if self.items[target.key].handoff:
+                                continue
+                            if (
+                                d == s.ordinal
+                                and clock(target.time) - clock(s.time) < 40
+                            ):
+                                continue
+                            basis = None
+                            reciprocal = s.user in requested.get(target.key, ())
+                            if phase == "revision_or_joint":
+                                basis = self._dependency(
+                                    s,
+                                    target,
+                                    original,
+                                    anchors,
+                                    scope,
+                                    review_terms[target.key],
+                                )
+                                if not basis:
+                                    continue
+                            elif phase == "assessment":
+                                if self._shared_evidence(s, target, original):
+                                    basis = "shared_evidence"
+                                elif not reciprocal:
+                                    continue
+                            shared = (
+                                uid in original[s.key].resources
+                                and uid in original[target.key].resources
+                                and self.company.access(
+                                    peer, self.company.assets[uid]
+                                ).view
+                            )
+                            related = len(topics[s.key] & topics[target.key]) >= 2
+                            rank = (
+                                not reciprocal,
+                                basis != "shared_record",
+                                basis != "shared_evidence",
+                                not shared,
+                                not related,
+                                d,
+                                target.time,
+                                peer,
+                                target.index,
+                            )
+                            candidates.append((rank, target, basis))
+                if candidates:
+                    # Respect a reciprocal commitment when choosing among a
+                    # sender's own slots, but don't reserve ordinary exchanges
+                    # ahead of other employees' dependent work.
+                    if phase == "assessment" and not any(b for _, _, b in candidates):
+                        continue
+                    _, target, basis = min(candidates, key=lambda row: row[0])
+                    outgoing.add(s.key[:3])
+                    incoming.add((target.user, target.ordinal))
+                    self.link(s, target, dependency=basis)
         for key, peers in requested.items():
             obj = self.items[key]
             if obj.handoff:
@@ -374,47 +542,207 @@ class Agenda:
                 + " List the outstanding questions in your response for a later review.",
             )
 
-    def link(self, sender, recipient):
+    def _topic(self, sender, peer):
+        return discussion_subject(
+            sender.activity,
+            peer,
+            structured=self.structured_contacts.get(sender.key) == peer,
+        )
+
+    def _dependency(self, sender, target, original, anchors, scope, review_terms):
+        """Require evidence on both sides before creating a dependent decision."""
         c = self.company
-        left, right = self.items[sender.key], self.items[recipient.key]
-        common = c.people[sender.user]["project"] == c.people[recipient.user]["project"]
+        left, right = original[sender.key], original[target.key]
+        uid, other = left.resources[0], right.resources[0]
+        p, q = c.people[sender.user], c.people[target.user]
+        if p["project"] == q["project"]:
+            if (
+                uid == other
+                and (
+                    left.text.startswith(_REVISION)
+                    or (
+                        len(left.resources) == 1
+                        and c.assets[uid].kind in ("report", "file", "article")
+                        and re.match(
+                            r"^(?:edit|revise|append to|rewrite)\b", left.text, re.I
+                        )
+                    )
+                )
+                and not right.text.startswith(_REVISION)
+                and _REVIEW.search(right.text)
+                and c.describe(sender.user, c.assets[uid]).get("may_edit_file")
+                and c.access(target.user, c.assets[uid]).view
+            ):
+                return "shared_record"
+        elif (
+            p["department"] != q["department"]
+            and c.assets[uid].classification != "restricted"
+            and len(scope & review_terms) >= 2
+            and scope & anchors[uid]
+            and scope & anchors[other]
+            and _REVIEW.search(target.activity)
+        ):
+            return "joint_subject"
+        return None
+
+    def _shared_evidence(self, sender, target, original):
+        """Two independent assessments of one record, before adding any attachment."""
+        left, right = original[sender.key], original[target.key]
+        uid = left.resources[0]
+        if uid != right.resources[0] or not all(
+            _REVIEW.match(obj.text) or _ASSESSMENT.match(obj.text)
+            for obj in (left, right)
+        ):
+            return False
+        c = self.company
+        asset = c.assets[uid]
+        if not all(
+            c.people[user]["project"] == asset.project and c.access(user, asset).view
+            for user in (sender.user, target.user)
+        ):
+            return False
+        # Structured drafts may share a generic file without discussing the
+        # same issue. Require an explicit record name or a common subject.
+        title = asset.title.casefold()
+        return (
+            bool(title) and all(title in obj.text.casefold() for obj in (left, right))
+        ) or len(business_terms(left.text) & business_terms(right.text)) >= 2
+
+    def _attachment(self, sender, peer):
+        c = self.company
+        project = c.people[sender.user]["project"]
+        uid = self.items[sender.key].resources[0]
+        if project == c.people[peer]["project"] and c.assets[uid].kind in (
+            "file",
+            "report",
+            "article",
+        ):
+            return uid
         # For another project, reference only an internal collaboration document.
         # Knowing a colleague never makes that document readable to the colleague.
-        uid = left.resources[0]
-        if not common or c.assets[uid].kind not in ("file", "report", "article"):
-            project = c.people[sender.user]["project"]
-            uid = next(
+        return next(
+            (
                 key
                 for key in c.department_resources[project]
                 if c.assets[key].classification == "internal"
                 and c.assets[key].kind == "report"
-            )
+            ),
+            None,
+        )
+
+    def link(self, sender, recipient, *, dependency=None):
+        c = self.company
+        left, right = self.items[sender.key], self.items[recipient.key]
+        uid = self._attachment(sender, recipient.user)
         title = c.assets[uid].title
         handoff = f"H{number(c.industry, sender.key, recipient.key):012x}"
         # Preserve the employee's own business objective on each side.
         source_ids = tuple(dict.fromkeys((uid, *left.resources)))
-        transfer = (
-            f"Send @{recipient.user} your findings in the body of an email and attach the current copy of “{title}” for reference."
-            if re.search(r"\be-?mail\b", sender.activity, re.I)
-            else f"Share the current copy of “{title}” with @{recipient.user} for review."
+        # A general reference report cannot carry this assignment's findings
+        # by itself. Keep the original material in the sender's workspace.
+        primary = left.resources[0]
+        findings = (
+            dependency
+            or primary != uid
+            or re.search(r"\be-?mail\b", sender.activity, re.I)
         )
+        if findings:
+            transfer = "findings"
+            send = (
+                f"Send @{recipient.user} your findings in the body of an email and "
+                f"attach the current copy of “{title}” for reference. Include only "
+                "a conclusion or open question you can share with this colleague. "
+                "Omit restricted details."
+            )
+            receive = (
+                f"Check for an email from @{sender.user} with “{title}” attached. "
+                "Distinguish the colleague's findings from the reference attachment."
+            )
+            topic = self._topic(sender, recipient.user)
+            if topic and not dependency:
+                # Keep the original exchange separate from the two local
+                # assignments. The reviewer only learns its content by reading.
+                send += (
+                    f" The planned discussion concerns {topic}. State what the "
+                    "evidence supports on that point or what needs clarification."
+                )
+                receive += (
+                    " In your response, address the point raised in the message "
+                    "using your records, or identify what cannot be established. "
+                    "Keep this separate from your local assessment."
+                )
+                self.counts["named_discussion_handoffs"] += 1
+        else:
+            transfer = "document"
+            send = f"Share the current copy of “{title}” with @{recipient.user} for review."
+            receive = f"Check for a copy of “{title}” from @{sender.user}."
+        if dependency:
+            # Only the joint review depends on this new output. Other work
+            # remains independent. An existing file or an older email cannot
+            # stand in for this colleague's current assessment.
+            if dependency == "shared_record":
+                send += (
+                    " Deliver the newly saved revision, identifying one change or "
+                    "open point for independent review."
+                )
+                decision = "whether the new revision addresses the issue under review"
+            elif dependency == "shared_evidence":
+                name = c.assets[primary].title
+                send += (
+                    f" Base the assessment on your own reading of “{name}”. "
+                    "Identify one finding or uncertainty for independent review."
+                )
+                receive += f" Independently inspect “{name}” in your workspace."
+                decision = (
+                    "whether the shared record supports the colleague's assessment"
+                )
+            else:
+                send += (
+                    f" The planned discussion concerns {topic}. Use your primary "
+                    "record to explain what can be confirmed and which point "
+                    "needs the other department's assessment."
+                )
+                self.counts["named_discussion_handoffs"] += 1
+                decision = "whether your records support the other department's finding"
+            receive += (
+                f" A separate decision on {decision} requires this colleague's "
+                "current assessment and the copy delivered with it. Compare their "
+                "evidence with yours. In your response cite the delivery reference "
+                "and explain what is supported, disputed or unresolved. If the "
+                "evidence is missing, leave that decision pending. Complete any "
+                "independent work. No reply to the sender is requested."
+            )
+            self.counts["dependencies"] += 1
+            self.counts[dependency + "_dependencies"] += 1
+        else:
+            receive += (
+                " Explain what it changes for this assignment, if anything. "
+                "If unavailable or unrelated, say so."
+            )
         self.items[sender.key] = replace(
             left,
             resources=source_ids,
             contact=recipient.user,
             handoff=handoff,
             side="send",
-            text=left.text + " " + transfer,
+            primary=primary,
+            transfer=transfer,
+            dependency=dependency,
+            text=left.text + " " + send,
         )
         self.items[recipient.key] = replace(
             right,
             contact=sender.user,
             handoff=handoff,
             side="review",
-            text=right.text + f" Check for a copy of “{title}” from @{sender.user}. "
-            "If available, identify its implications for your work. Otherwise note the open dependency.",
+            primary=right.resources[0] if dependency == "shared_evidence" else None,
+            transfer=transfer,
+            dependency=dependency,
+            text=right.text + " " + receive,
         )
         self.counts["handoffs"] += 1
+        self.counts[f"{transfer}_handoffs"] += 1
+        self.counts["reference_only_attachments"] += primary != uid
         self.counts["cross_day_handoffs"] += sender.ordinal != recipient.ordinal
         self.counts["cross_department_handoffs"] += (
             c.people[sender.user]["department"]
@@ -466,6 +794,10 @@ class Agenda:
             or meta.get("resource_digest") != self.company.resource_digest
             or sha256((directory / "resources.json").read_bytes()).hexdigest()
             != meta["resource_digest"]
+            or meta.get("entity_plan_digest") != self.entity_digest(slots)
+            or not (directory / "entity_plan.jsonl").is_file()
+            or sha256((directory / "entity_plan.jsonl").read_bytes()).hexdigest()
+            != meta["entity_plan_digest"]
             or meta.get("calendar_digest") != self.digest(slots)
             or sha256((directory / "agenda.jsonl").read_bytes()).hexdigest()
             != meta["calendar_digest"]
@@ -494,7 +826,20 @@ class Agenda:
         if obj.goal is not None:
             meta["weekly_goal_index"] = obj.goal
         if obj.handoff:
-            meta.update(handoff=obj.handoff, contact=obj.contact, side=obj.side)
+            meta.update(
+                handoff=obj.handoff,
+                contact=obj.contact,
+                side=obj.side,
+                transfer=obj.transfer,
+            )
+        if obj.dependency:
+            meta["dependency"] = obj.dependency
+            if obj.primary:
+                uid = obj.primary
+                while uid in c.successors:
+                    uid = c.successors[uid]
+                if uid in meta["resources"]:
+                    meta["primary"] = uid
         return meta
 
     def resources_for(self, slot):
@@ -536,7 +881,7 @@ class Agenda:
             obj.side == "send"
             and ctx["resources"]
             and len(ctx["resources"]) == len(obj.resources)
-            and "Share the current copy of “" in obj.text
+            and obj.transfer == "document"
         ):
             # Existing ownership or an explicit reader entry makes another
             # share a no-op. Clarify the delivery for just the named colleague.
@@ -554,6 +899,23 @@ class Agenda:
                 text += f" A delivery from @{obj.contact} is recorded. Check its contents before relying on it."
             else:
                 text += " No matching delivery is recorded yet."
+                if obj.dependency:
+                    text += " Leave the joint decision pending and complete independent work."
+                    if (
+                        obj.text.startswith(_REVISION)
+                        and len(ctx["resources"]) == len(obj.resources)
+                        and not ctx.get("working_copies")
+                        and c.describe(slot.user, c.assets[obj.resources[0]]).get(
+                            "may_edit_file"
+                        )
+                    ):
+                        text += (
+                            " The requested local document revision is independent "
+                            "of that decision. Save the local observations and open "
+                            "questions in the assigned document even when the other "
+                            "department's evidence is unavailable. Do not assume "
+                            "what the missing message would have said."
+                        )
         if slot.key == self.first[slot.key[:3]]:
             previous = self.last_work.pop(slot.user, {})
             for uid, (day, old_revision) in reversed(previous.items()):
@@ -611,12 +973,46 @@ class Agenda:
                     or self.receipts.get(obj.handoff, {}).get("via") != "send_mail"
                 )
             ):
-                self.receipts[obj.handoff] = dict(
+                receipt = dict(
                     reference=result["reference"],
                     resource=uid,
                     revision=result["revision"],
                     via=result["operation"],
                 )
+                if result["operation"] == "send_mail":
+                    if result.get("delivery_id") != result["reference"]:
+                        continue
+                    message = next(
+                        (
+                            m
+                            for m in reversed(self.company.mail.get(obj.contact, ()))
+                            if m["reference"] == result["reference"]
+                            and m["sender"] == slot.user
+                            and m["resource"] == uid
+                            and m["revision"] == result["revision"]
+                        ),
+                        None,
+                    )
+                    if message is None:
+                        continue
+                    body = message["message"]
+                    if obj.transfer == "findings" and not body.strip():
+                        continue
+                    receipt["message_sha256"] = sha256(body.encode()).hexdigest()
+                    if obj.dependency:
+                        primary = ctx.get("primary")
+                        if obj.dependency == "shared_evidence":
+                            receipt["source_resource"] = primary
+                            primary = original_primary(ctx)
+                        receipt["source_observed"] = source_observed(
+                            events,
+                            primary,
+                            result["reference"],
+                            require_revision=obj.dependency == "shared_record",
+                        )
+                elif obj.transfer == "findings":
+                    continue
+                self.receipts[obj.handoff] = receipt
             if uid in ctx["resources"] and result.get("revision"):
                 if asset.kind in ("file", "report", "article", "task"):
                     self.last_work[slot.user][uid] = slot.ordinal, result["revision"]

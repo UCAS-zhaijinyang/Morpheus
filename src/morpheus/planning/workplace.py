@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from morpheus.enterprise.services import Company, INDUSTRIES, number
+from .entities import supporting_record
 from .hierarchy import build_hierarchy, load_role_department_map
 
 
@@ -131,7 +132,17 @@ def employee_inputs(company, user):
                 if k in meta
             }
         )
-    return dict(project=p["project"], members=company.team(user), materials=items)
+    duties = []
+    for item in items:
+        record = supporting_record(company, item["id"])
+        if record and record["maintainer"] == user:
+            duties.append(dict(resource=item["id"], responsibility=record["purpose"]))
+    return dict(
+        project=p["project"],
+        members=company.team(user),
+        materials=items,
+        project_record_duties=duties,
+    )
 
 
 def department_inputs(company, department=None):
