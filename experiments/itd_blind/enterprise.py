@@ -131,9 +131,9 @@ def _read_scopes(day, read):
     if scope == (None, None):
         # Historical records without scope may only join other unscoped records.
         return {scope}
-    project = next(
+    activity = next(
         (
-            e["data"].get("project")
+            e["data"]
             for task in day.get("tasks", ())
             for e in task["events"]
             if e["action"] == "activity"
@@ -141,8 +141,9 @@ def _read_scopes(day, read):
             and e["trace"]["organization_id"] == trace["organization_id"]
             and e["trace"]["employee_id"] == user
         ),
-        None,
+        {},
     )
+    project = activity.get("project")
     # A standalone date-range query may have no account events to consult.
     if "tasks" not in day and scope[0] == "project":
         project = scope[1]
@@ -152,6 +153,10 @@ def _read_scopes(day, read):
     allowed = {("employee", user)}
     if project:
         allowed.add(("project", project))
+        # The task may include an explicit lookup in a second joined workspace.
+        # Never authorize a scope solely from the editor or the returned note.
+        if project in activity.get("workspaces", ()):
+            allowed.update(("project", pid) for pid in activity["workspaces"])
     return allowed if scope in allowed else set()
 
 

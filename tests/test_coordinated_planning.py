@@ -149,7 +149,7 @@ def test_projection_and_freezing_are_side_effect_free(tmp_path, monkeypatch):
         )
     manifest = output / "manifest.json"
     current = json.loads(manifest.read_text())
-    assert current["work_context"] == "project-4.10"
+    assert current["work_context"] == "project-4.11"
     for old_version in (
         "project-4.0",
         "project-4.1",
@@ -162,6 +162,7 @@ def test_projection_and_freezing_are_side_effect_free(tmp_path, monkeypatch):
         "project-4.8",
         "project-4.8.1",
         "project-4.9",
+        "project-4.10",
     ):
         write(manifest, dict(current, work_context=old_version))
         with pytest.raises(ValueError, match="work context"):
@@ -704,7 +705,13 @@ def test_generator_does_not_replace_archives_or_run_incomplete_plans(
     with pytest.raises(ValueError, match="complete calendar"):
         launcher.reviewed_plan(scenario, manifest)
     path = scenario / "calendars/version1"
-    hashes = dict(calendar_digest="1", resource_digest="2", entity_plan_digest="4")
+    hashes = dict(
+        calendar_digest="1",
+        resource_digest="2",
+        entity_plan_digest="4",
+        portfolio_digest="5",
+        schedule_version=manifest["schedule_version"],
+    )
     write(path / "manifest.json", hashes)
     generator.publish_coverage(
         scenario, complete=True, plan="calendars/version1", **hashes

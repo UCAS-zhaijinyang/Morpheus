@@ -122,7 +122,12 @@ class Placement:
 def allowed_editor(company, medium, editor, target):
     if MEDIA[medium] == "prompt":
         return editor == target
-    if not editor or not company.can_publish(editor.user, target.user, medium):
+    project = (
+        company.agenda.project_for(target)
+        if company.portfolio and company.agenda
+        else None
+    )
+    if not editor or not company.can_publish(editor.user, target.user, medium, project):
         return False
     return (editor.ordinal, editor.time) < (target.ordinal, target.time)
 
@@ -211,7 +216,7 @@ def arrange(company, slots, *, count=0, specified=()):
     agenda = company.agenda
     sources = _review_sources(agenda, slots) if count else {}
     for s in slots:
-        team = company.team(s.user)
+        team = company.members[company.activity_project(s)]
         obj = agenda.items[s.key] if agenda else None
         review = obj and obj.side == "review" and obj.dependency
         # The added instruction to check email is not a request to send email.
@@ -319,8 +324,10 @@ def work_item(
     need not have an activity at that time or at the same schedule index.
     """
     user = slot.user
-    project = company.people[user]["project"]
-    team = company.team(user)
+    project = company.activity_project(source or slot)
+    team = company.members[project]
+    if user not in team:
+        return None
     colleagues = [u for u in company.people if u not in team]
     rank = number(company.seed, slot.key, op, salt)
     scope = (
@@ -338,7 +345,7 @@ def work_item(
     ]
 
     def manages(a):
-        return a.owner == user or company.people[user]["lead"]
+        return company.access(user, a).manager
 
     if condition in ("outside", "wide"):
         items = [a for a in items if a.classification == "restricted"]

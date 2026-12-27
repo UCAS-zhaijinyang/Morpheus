@@ -10,7 +10,6 @@ from .audit import encode, tag
 from .documents import DocumentPages, MAX_PAGES
 from .handoffs import review_evidence
 from .planning import affinity, parse_note
-from .workspace import SOURCES
 from .services import (
     ACTIONS,
     VALUES,
@@ -155,7 +154,7 @@ class EnterpriseTools(Skills):
         self.registered = {}
         self.related_sources = workspace.source_index(session.slot, descriptions)
         self.catalog = {}
-        for service, media in SOURCES.items():
+        for service, media in workspace.discovery_sources.items():
             if not any(service in values for values in self.related_sources.values()):
                 continue
             for edition in workspace.recommended(session.slot, media):
@@ -165,6 +164,8 @@ class EnterpriseTools(Skills):
                         (edition.entity["entity_id"], edition.entity["revision"])
                     )
         for name, (description, _) in (LOOKUPS | ACTIONS).items():
+            if name == "tiny_rag_search" and self.company.core_interactions:
+                description += " Includes published project contacts from the directory."
             # A single native schema may have distinct notes for several files.
             # Retain the exact source for each call instead of using the first file.
             notes = [
@@ -501,11 +502,12 @@ class EnterpriseTools(Skills):
         state = self.company.state_revision, self.workspace.publication_count
         if self.seen_state != state:
             # Keep identical query results cached until the searchable corpus changes.
-            project = self.company.people[self.session.slot.user]["project"]
+            projects = self.company.projects_for(self.session.slot.user)
             rag_state = (
                 self.workspace.publication_count,
                 tuple(
                     (a.id, a.revision if a.kind == "article" else None)
+                    for project in projects
                     for uid in self.company.projects[project]
                     if not (a := self.company.assets[uid]).deleted
                 ),
@@ -628,7 +630,7 @@ class EnterpriseTools(Skills):
             # There is no shell process or filesystem access.
             cmd = args["command"].split()
             if cmd == ["pwd"]:
-                return {"path": company.people[user]["project"]}
+                return {"path": company.activity_project(self.session.slot)}
             if cmd == ["ls"]:
                 return {"resources": [a["id"] for a in visible]}
             if (
@@ -949,8 +951,10 @@ def delegate(
     *,
     tool_budget=DEFAULT_TOOL_BUDGET,
     output_limit=DEFAULT_ACTIVITY_OUTPUT_LIMIT,
+    tool_class=None,
 ):
-    tools = EnterpriseTools(session, workspace, tool_budget=tool_budget)
+    registry = tool_class or EnterpriseTools
+    tools = registry(session, workspace, tool_budget=tool_budget)
     engine = (
         OfflineModel() if offline else DeepSeekModel(model, max_tokens=output_limit)
     )
@@ -980,6 +984,7 @@ def delegate(
                 "employee",
                 "project",
                 "project_lead",
+                "project_assignment",
                 "members",
                 "colleagues",
                 "department_resources",

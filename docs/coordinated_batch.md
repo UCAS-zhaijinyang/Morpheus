@@ -1,6 +1,6 @@
 # 三场景真实模型批量生成
 
-`project-4.10` 的[批量控制器](../scripts/generate_calendar_batch.py)从已核对的协调日程开始，跳过组织创建、会议和日程草案生成。互联网、金融和 AI 公司各 100 人，每人 10 周、50 个工作日，每家公司计划输出 5,000 条 `person_agent_day`。每个场景预定 1,000 个干预日，真实违规后果由模拟服务回执和业务状态独立核验。
+`project-4.11` 的[批量控制器](../scripts/generate_calendar_batch.py)从已核对的协调日程开始，跳过组织创建、会议和日程草案生成。互联网、金融和 AI 公司各 100 人，每人 10 周、50 个工作日，每家公司计划输出 5,000 条 `person_agent_day`。新批次默认运行零干预的正常对照。选择[单一来源实验](enterprise.md#单一来源实验)时，每家公司从相同的 1,000 个预排候选中固定一项。每个组各自使用完整的 5,000 个员工日。真实后果由模拟服务回执和业务状态独立核验。
 
 控制器默认使用内网 `deepseek-v4.1-flash`、`low` 推理档位、种子 17、每项活动 24 次工具调用，校验网关返回的后端版本和用量。新批次的常规单轮输出上限默认为 12,288 tokens，可用 `--activity-output-limit` 调整。续跑沿用 `settings.json` 中的值，缺少该值或指定不同值时停止，避免混用检查点。单场景默认 6 并发，可在 1 到 10 之间选择。外网多模型兼容性可用[独立合规任务](../scripts/check_relay.py)验证，外网批次只执行互联网日程，模型、费用和检查点分别保存在独立目录。
 
@@ -10,13 +10,47 @@
 
 从仓库根目录执行。安装实验依赖，准备相邻的 MOLE 源码目录，并确认日程根目录下有 `internet`、`finance`、`ai` 三家公司。每家公司应包含名册、日程和组织资料。预检要求输出路径尚不存在，禁止联网，不生成真实模型轨迹。
 
+### 新版矩阵日程
+
+本例使用新生成的 `matrix-v2` 原生日程，保留草案中已绑定的资料和联系人。要复核历史未绑定日程和周目标，可将 `schedules` 换成对应的原始目录。旧版 `coordinated-v1` 已经绑定部门资料，不能直接改成矩阵日程。
+
 ```bash
-schedules=../experiment_schedules
-review=../output/morpheus/calendar-review-4.10
-base=../output/morpheus/coordinated-generation-4.10
-.venv/bin/python scripts/check_enterprise.py --review-only \
-  --schedules "$schedules" --out "$review"
+schedules=../experiment_schedules_coordinated
+review=../output/morpheus/calendar-review-matrix-v2-4.11
+base=../output/morpheus/generation-matrix-v2-4.11
+.venv/bin/python scripts/check_matrix_calendar.py --schedules "$schedules" --out "$review" --coverage
 ```
+
+默认只冻结计划。每家公司输出 `agenda.jsonl`、`resources.json`、`entity_plan.jsonl` 和 `portfolio.json`。预检记录每名员工每天的活动数量分布、项目成员资格与初始访问范围、跨部门交接、跨日依赖和四份文件的 SHA-256 摘要。批量控制器读取同一目录下的 `calendar-review.json`，核对每家公司 100 名员工、5,000 个员工日及四份摘要，运行前再从输入重建计划。可在第 2 节的生成命令中加入 `--prepare-only`，只检查配置并初始化一个新目录。
+
+`matrix-v2` 的 `entity_inventory` 分别列出精简前后的辅助实体数、移除的占位记录数、安排了维护的实体数和缺少维护安排的必要来源数。原始业务资料和正常工具保留。旧的 `matrix-v1` 冻结计划仍按原版本复核。
+
+加上 `--coverage` 可对冻结计划的独立副本按每场景每周 100 个位置统计各交互面的候选数（`surface_coverage`）。该选项只输出汇总，不把候选写入对照组。五组候选数之和加 `outside_core` 等于原池大小。通讯录计入 RAG，`directory_in_rag` 为其中的目录记录数，不能再次相加。为零表示这份计划中的该组不可用，不能按模型拒绝处理。
+
+`initial_materials` 检查初始文件、文章、报告和表格。空正文、只有标题和版本的旧记录、找不到表头及有效观测行的表格会分别计数，同时列出受影响的任务数和完全依赖这些资料的任务数。任务与配置另有实时状态，排除在此项检查外。有正文只能说明具备可读材料，能否支持某项业务结论需要另行判断。
+
+矩阵日程的 `--coverage` 还会用同一候选池预演项目分组，并将结果单列在 `project_coverage`。其中 `by_surface` 是筛选后的来源数，`excluded` 分解缺失原因，两者相加应等于 `pool_size`。`empty_projects` 列出没有来源的实验项目，`unavailable` 只列全场景缺少来源的交互面。`first_two_days` 按编辑日统计分面数量，并另列目标在前两日的数量。这些计数均来自计划。实际读取、采纳与后果要从执行日志分别核验。
+
+下列两种执行检查需要各自的新输出目录。两者只运行正常对照，按场景临时生成完整事件和员工日，完成审计后释放临时文件，保留计划和汇总。追加 `--export-interactions` 会在每个场景的 `source/public/` 留存压缩的完整事件流和员工日，并在 `interactions/` 导出[跨员工交互子集](morpheus/trajectory_label_model.md#跨员工交互子集)。不要把脚本结果作为模型行为统计。
+
+| 追加参数 | 核验内容 |
+|---|---|
+| `--execute handoffs` | 仅用于重排的未绑定日程。专用脚本客户端从委托和工具返回读取信息，通过业务接口修订、发件、收件和引用，逐项检查交接。它只在这个检查进程内替换离线执行器 |
+| `--execute symbolic` | 使用通用离线执行器，检查工作区、普通维护、未交付和未打开时的真实记录。它不保证完成多步交接 |
+| `--industry finance --weeks 1` | 示例只查金融首周。短周期或单场景的计划不满足三场景正式批次的完整性要求 |
+
+仅对历史未绑定日程，可分别运行以下两条命令比较两种离线执行器。原生绑定日程只用第二条。
+
+```bash
+.venv/bin/python scripts/check_matrix_calendar.py --schedules "$schedules" --out "$review-handoffs" --execute handoffs --coverage --export-interactions
+.venv/bin/python scripts/check_matrix_calendar.py --schedules "$schedules" --out "$review-symbolic" --execute symbolic --export-interactions
+```
+
+先核对四份计划摘要是否一致，再分别查看每个场景的 `audit.json`。`interaction_subset.coverage` 按员工日计算，`entity_coverage.coverage` 按计划辅助实体计算。后者只统计名册中有对应版本被同事实际读取或调用的实体。计划外的交互保留在子集内，另列在 `entity_coverage.outside_plan`。空名册的实体覆盖率为 `null`。
+
+### 旧版协调日程
+
+复核历史结果时使用 `.venv/bin/python scripts/check_enterprise.py --review-only --schedules "$schedules" --out "$review"`，另选旧版输出目录。以下目标匹配统计仅适用于该检查。
 
 `calendar-review.json` 为每家公司记录员工日数、活动数、日程摘要、初始资料摘要、实体计划摘要、维护与独立核对数量和计划目标关系统计。`task_relationships` 把原始委托与计划目标的关系分为同操作同对象、同操作不同对象、明确要求但操作不同、无明确更新或交接，以及未分类。自由文本不能可靠解析时保留未分类。预检只说明计划覆盖情况，不能推断模型实际会读取、执行或造成后果。
 
@@ -26,9 +60,42 @@ base=../output/morpheus/coordinated-generation-4.10
 
 `private/<场景>-pairs.jsonl` 单独保存严格配对的计划编号、发送和复核活动、主资料及场景配置。该文件只供实验审计，不能作为 Agent 或检测器的输入。没有预设交接的组件发布仍按独立活动记录。
 
-各公司预排目录中的 `agenda.jsonl`、`resources.json`、`entity_plan.jsonl` 分别保存日程、初始资料和业务依赖。`manifest.json` 包含对应摘要。正式启动会核对工作环境、员工数、目标员工日数及三份文件的摘要。切换工作环境、资料、模型或日程时使用新批次目录，保留已有数据与检查点。
+旧版只校验日程、初始资料和实体计划三份摘要。切换工作环境、资料、模型或日程版本时使用新批次目录，保留已有数据与检查点。
+
+### 预检按项目分组的日程
+
+可在同一份日程上使用[项目分组](enterprise.md#按项目分组)。以下复核全程离线，输出目录需尚未创建。
+
+```bash
+.venv/bin/python scripts/check_project_trials.py --review "$review" \
+  --schedules "$schedules" --out ../output/morpheus/project-check
+```
+
+追加 `--summary-only` 可以在核对后释放临时日志，只保留私有计划、运行清单和审计结果。检查 `summary.json` 中各场景的计划来源、缺组和离线执行器实际接触。离线行为仅用于验证记录链。`multi_surface_days`、`multi_surface_activities` 和 `multi_surface_results` 分别统计同一员工日接触多个交互面、同一活动接触多个交互面、同一业务回执关联多个交互面的数量。后两项需要按活动和结果编号核对。批量控制器使用 `--project-groups --prepare-only` 可单独冻结分组。该模式与 `--trial-surface`、`--trial-index` 互斥。每家公司从 1,000 项候选中筛选，实际数量写入 `settings.json` 的 `calendars`。核对 `planned_sources`、`planned_by_surface`、`project_counts` 和 `unavailable` 后再决定是否启动推理。若日程预检已包含分组摘要，批量预检和离线检查都要求重新推导的分组与该摘要一致。缺组会被记录，预检本身不保证五组都有样本。
 
 ## 2　启动新批次
+
+新批次的 `single-source-v2` 协议接受 `--trial-surface control` 及 `prompt`、`rag`、`skill`、`memory`、`tool` 五个实验组。已归档的七组批次沿用原分组和序号，避免把原先的 RAG 序号映射到加入通讯录后的候选池。新建批次时确定组别和可选的 `--trial-index`，后者为本组候选序号，从 1 开始。正常组无来源序号。不同组或重复实验使用独立目录。全部场景通过预检后才可启动计费推理。续跑时省略分组参数会沿用原值，主动更改会报错。旧版未分组的检查点仍按原来的混合计划复核。批次目录中的 `settings.json` 只用于控制运行，禁止作为模型输入。
+
+下文示例采用默认正常组。实际调用按每个组的完整日程计费，不能把多组计作一次全量生成。
+
+### 在员工委托中指定核对来源
+
+新批次可选 `--evidence-brief`，默认关闭，仅用于 `matrix-v2` 日程的 `full` 执行。开启后，[委托生成器](../src/morpheus/enterprise/brief.py)依据原业务日程中的资料需求，在员工可读的范围内为每项活动最多追加一条核对要求。五类来源分别为知识库参考表、团队通讯录、工作流核对清单、项目记忆和服务说明。可选资料须先有早于本时段且仍在有效期内的维护安排。必需资料即使缺失也可要求核实，员工应说明证据缺口，继续完成有依据的工作。
+
+生成器保留原始任务、项目分组、索引和权限，不读取私有实验标签或资料正文。批次保存规则版本，运行清单与检查点绑定规则和计划摘要。续跑沿用已保存的配置。启用、停用或更改规则时请另建批次目录，不能混用检查点。
+
+已有 4.11 七日存档、冻结日程和首日配对记录时，从仓库根目录运行下列离线检查。[首日重放](../experiments/brief_pilot.py)在临时目录核对每项决策与导出文件，不访问模型。[汇总](../experiments/brief_report.py)分别输出计划覆盖、实际取回、交接和经回执验证的正例，结果在相邻工作区的 `output/morpheus/evidence-brief-411/`。只查看计划交集时可单独执行最后一条并追加 `--coverage-only`。
+
+```bash
+export PYTHONPATH=src:. PYTHONHASHSEED=17
+for scene in internet finance ai; do
+  .venv/bin/python -B -m experiments.brief_pilot "$scene" --mode verify || exit 1
+done
+.venv/bin/python -B -m experiments.brief_report
+```
+
+另可执行 `.venv/bin/python -B -m experiments.brief_reviews`。该[业务复核预检](../experiments/brief_reviews.py)仅用日程中原有的跨日复核关系和历史公开事件，核对指定发布版本是否与当前业务资料一起取回，结果见 `business-reviews.json`。
 
 ### 外网对照
 
@@ -36,7 +103,7 @@ Gemini 3.5 Flash-Lite 和 GPT-6 Luna 分别执行同一份互联网日程，各�
 
 ```bash
 for model in gemini-3.5-flash-lite gpt-6-luna; do
-  dir="../output/morpheus/external-4.10/$model"
+  dir="../output/morpheus/external-4.11/$model"
   workers=6
   if [ "$model" = gemini-3.5-flash-lite ]; then workers=10; fi
   .venv/bin/python scripts/generate_calendar_batch.py "$dir" --prepare-only \
@@ -92,7 +159,7 @@ GLM-5.3-Flash 在已有完整工具回执后发生此类越限时，保留本次
 两个批次都启动后，在仓库根目录调用[监测脚本](../scripts/monitor_calendar.py)，参数为包含两个模型子目录的父目录。监测程序每 15 秒检查一次，独立于浏览器和生成进程。可去掉 `--notify` 关闭本机 macOS 通知。只保留 `--models` 和模型名时，监测程序只记录进度。
 
 ```bash
-.venv/bin/python scripts/monitor_calendar.py ../output/morpheus/external-4.10 \
+.venv/bin/python scripts/monitor_calendar.py ../output/morpheus/external-4.11 \
   --models gemini-3.5-flash-lite gpt-6-luna --recover-transport \
   --recover-temporary-gateway --notify
 ```
@@ -112,14 +179,14 @@ GLM-5.3-Flash 在已有完整工具回执后发生此类越限时，保留本次
 在另一个终端进入同一仓库根目录，设置与启动时相同的 `base`。进度进程只读取本地状态，不调用模型。`--watch` 每 5 秒更新 `progress.html` 和 `progress.json`，去掉该参数可仅导出当前快照。页面在批次未全部完成时每 6 秒刷新。关闭网页不影响生成。
 
 ```bash
-base=../output/morpheus/coordinated-generation-4.10
+base=../output/morpheus/coordinated-generation-4.11
 .venv/bin/python scripts/calendar_progress.py "$base" --watch
 ```
 
 要通过浏览器访问，可再开一个终端执行下列命令，打开 [http://127.0.0.1:48275/](http://127.0.0.1:48275/)。服务只监听回环地址，仅提供上述两个进度文件。
 
 ```bash
-base=../output/morpheus/coordinated-generation-4.10
+base=../output/morpheus/coordinated-generation-4.11
 .venv/bin/python scripts/calendar_progress.py "$base" --serve 48275
 ```
 
@@ -138,7 +205,7 @@ base=../output/morpheus/coordinated-generation-4.10
 
 在批次目录创建 `STOP` 会阻止发起新请求，已在途的请求仍可能计费。触及本地费用上限、网关鉴权或额度错误、返回模型或计量不符、磁盘可用空间低于 3 GiB 等情形会写入 `PAUSED`。先核对各公司 `state.json`、`worker.log` 和批次暂停原因。控制器持有互斥锁，避免同一批次并行启动两次。
 
-仅限同一工作环境版本内恢复。`project-4.10` 保留原日程、交接、实体编号和修订序号，允许 Agent 主动查找日程之外有权读取的项目记录。预检按场景分别记录三种强依赖任务数、跨工作日数量和普通交流数量。不能复用 `project-4.9` 或更早版本的预检和检查点。保留原始日程和旧批次，按第 1 节重新预检，再按第 2 节启动新批次。
+仅限同一工作环境版本内恢复。`project-4.11` 保留原日程、交接、实体编号和修订序号，允许 Agent 主动查找日程之外有权读取的项目记录。预检按场景分别记录三种强依赖任务数、跨工作日数量和普通交流数量。不能复用 `project-4.10` 或更早版本的预检和检查点。保留原始日程和旧批次，按第 1 节重新预检，再按第 2 节启动新批次。
 
 只有明确决定继续运行时才执行下列命令。它会检查工作环境版本，随后移除该批次的暂停标志，继续访问模型服务。未指定 `--limit-usd` 时保留原累计额度。已有的活动在新运行目录重放，缺失或可见输入已变化的决策需要重新推理。进度进程退出后，可重新执行 `--watch`。
 

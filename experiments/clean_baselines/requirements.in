@@ -1,0 +1,6 @@
+-r ../../requirements.txt
+agentdojo==0.1.35
+deepdiff==8.6.1
+pyarrow==19.0.1
+rouge==1.0.1
+scipy==1.18.1

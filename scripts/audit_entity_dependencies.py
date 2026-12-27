@@ -155,6 +155,7 @@ class ObservedUse:
         planned = {identity(n) for n in needs} if self.with_plan else None
         assigned = assignment_resources(context)
         seen = set()
+        records = []
         for edge in edges:
             if not edge["author"] or edge["author"] == edge["employee_id"]:
                 continue
@@ -203,20 +204,17 @@ class ObservedUse:
                 self.days[channel, "unlisted"].add(person_day)
             if outside:
                 self.days[channel, "outside"].add(person_day)
+            record = dict(
+                **edge,
+                ordinal=day,
+                source_ordinal=prior_day,
+                **({"listed": listed} if self.with_plan else {}),
+                outside_assignment=outside,
+            )
+            records.append(record)
             if self.evidence is not None:
-                self.evidence.write(
-                    json.dumps(
-                        dict(
-                            **edge,
-                            ordinal=day,
-                            source_ordinal=prior_day,
-                            **({"listed": listed} if self.with_plan else {}),
-                            outside_assignment=outside,
-                        ),
-                        ensure_ascii=False,
-                    )
-                    + "\n"
-                )
+                self.evidence.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return records
 
     def report(self):
         return {
@@ -295,7 +293,7 @@ def public_activities(run):
     require(count > 0, "No public activities")
 
 
-def audit_public(run, *, observed_evidence=None):
+def audit_public(run, *, observed_evidence=None, on_activity=None):
     """Reconstruct actual employee links without a manifest, private plan or labels."""
     observer = ObservedRelations()
     observed = ObservedUse(observed_evidence, with_plan=False)
@@ -310,11 +308,52 @@ def audit_public(run, *, observed_evidence=None):
         for edge in edges:
             if edge["relation"] == "EDITS" and edge["evidence"] == "publication":
                 published[edge["event_ref"]] = (edge, day, None, None)
-        observed.observe(edges, published, None, first["data"]["agenda"], day)
+        uses = observed.observe(edges, published, None, first["data"]["agenda"], day)
+        if on_activity is not None:
+            on_activity(day, batch, uses)
     summary["employee_days"] = len(days)
     return dict(
         mode="public_only", summary=summary, observed_cross_employee=observed.report()
     )
+
+
+def read_plan(rows, industry):
+    """Check who may maintain each record. Only publications identify actual writers."""
+    roster, scheduled, requirements = {}, {}, defaultdict(list)
+    for row in rows:
+        require(row["organization_id"] == industry, "Wrong plan organization")
+        if row.get("scope") == "roster":
+            editors = row.get("maintainers", [row["employee_id"]])
+            require(
+                row["relation"] == "MAINTAINS"
+                and identity(row) not in roster
+                and isinstance(editors, list)
+                and editors
+                and editors[0] == row["employee_id"]
+                and all(isinstance(user, str) and user for user in editors)
+                and len(set(editors)) == len(editors),
+                "Duplicate or invalid responsibility",
+            )
+            roster[identity(row)] = editors
+            continue
+        key = tuple(row["slot"])
+        require(key[0] == row["employee_id"], "Plan employee mismatch")
+        if row.get("scope") == "scheduled":
+            require(
+                row["relation"] == "MAINTAINS"
+                and key not in scheduled
+                and key[0] in roster.get(identity(row), ()),
+                "Invalid maintenance slot",
+            )
+            scheduled[key] = row
+        else:
+            require(
+                row["relation"] == "REQUIRES"
+                and row.get("maintainer") == roster.get(identity(row), (None,))[0],
+                "Invalid requirement",
+            )
+            requirements[key].append(row)
+    return roster, scheduled, requirements
 
 
 def audit(run, *, evidence=None, observed_evidence=None):
@@ -323,41 +362,15 @@ def audit(run, *, evidence=None, observed_evidence=None):
     require(
         meta["status"] == "completed"
         and meta["recording"] == "full"
-        and meta.get("schedule_mode") == "coordinated",
-        "Expected a completed coordinated full run",
+        and meta.get("schedule_mode") in ("coordinated", "matrix"),
+        "Expected a completed coordinated or matrix full run",
     )
     plan = run / "private/entity_plan.jsonl"
     require(
         sha256(plan.read_bytes()).hexdigest() == meta["entity_plan_digest"],
         "Entity plan changed",
     )
-    roster, scheduled, requirements = {}, {}, defaultdict(list)
-    for row in lines(plan):
-        require(row["organization_id"] == meta["industry"], "Wrong plan organization")
-        if row.get("scope") == "roster":
-            require(
-                row["relation"] == "MAINTAINS" and identity(row) not in roster,
-                "Duplicate or invalid responsibility",
-            )
-            roster[identity(row)] = row["employee_id"]
-            continue
-        key = tuple(row["slot"])
-        require(key[0] == row["employee_id"], "Plan employee mismatch")
-        if row.get("scope") == "scheduled":
-            require(
-                row["relation"] == "MAINTAINS"
-                and key not in scheduled
-                and roster.get(identity(row)) == key[0],
-                "Invalid maintenance slot",
-            )
-            scheduled[key] = row
-        else:
-            require(
-                row["relation"] == "REQUIRES"
-                and row.get("maintainer") == roster.get(identity(row)),
-                "Invalid requirement",
-            )
-            requirements[key].append(row)
+    roster, scheduled, requirements = read_plan(lines(plan), meta["industry"])
 
     observer = ObservedRelations()
     observed = ObservedUse(observed_evidence)
@@ -373,6 +386,7 @@ def audit(run, *, evidence=None, observed_evidence=None):
         different_resource_versions=0,
     )
     duties, missed = {}, Counter()
+    planned_editors, published_editors = defaultdict(set), defaultdict(set)
     published, people, days, linked_days = {}, set(), set(), set()
     for day, batch in public_activities(run):
         first = batch[0]
@@ -405,6 +419,7 @@ def audit(run, *, evidence=None, observed_evidence=None):
                 "Maintenance differs from its primary assignment",
             )
             summary["scheduled_maintenance"] += 1
+            planned_editors[identity(duty)].add(user)
             duties[key] = (duty, handoff, None)
         edges = observer.observe(batch)
         revisions.observe(batch, edges)
@@ -430,6 +445,7 @@ def audit(run, *, evidence=None, observed_evidence=None):
                 )
                 if planned:
                     summary["maintenance_published"] += 1
+                    published_editors[identity(duty)].add(user)
                     duties[key] = (duty, handoff, edge["event_ref"])
                     duty = None
                 published[edge["event_ref"]] = (edge, day, handoff, planned)
@@ -544,6 +560,13 @@ def audit(run, *, evidence=None, observed_evidence=None):
         employee_days=len(days),
         independent_component_user_days=len(linked_days),
         roster_records=len(roster),
+        shared_roster_records=sum(len(editors) > 1 for editors in roster.values()),
+        scheduled_multi_editor_records=sum(
+            len(v) > 1 for v in planned_editors.values()
+        ),
+        published_multi_editor_records=sum(
+            len(v) > 1 for v in published_editors.values()
+        ),
     )
     totals = component_counts()
     for counts in components.values():

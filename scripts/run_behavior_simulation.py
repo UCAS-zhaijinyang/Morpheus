@@ -36,7 +36,9 @@ def schedule_root(name, resume_run=None):
 
 
 def reviewed_plan(scenario, manifest):
-    if manifest.get("schedule_version") != "coordinated-v1":
+    from morpheus.planning.matrix import VERSIONS
+
+    if manifest.get("schedule_version") not in ("coordinated-v1", *VERSIONS):
         return None
     path = scenario / "schedule_coverage.json"
     state = json.loads(path.read_text()) if path.exists() else {}
@@ -48,16 +50,20 @@ def reviewed_plan(scenario, manifest):
     if not plan.is_relative_to((scenario / "calendars").resolve()):
         raise ValueError("Unexpected calendar directory")
     saved = json.loads((plan / "manifest.json").read_text())
-    if any(
-        not saved.get(k) or saved[k] != state.get(k)
-        for k in ("calendar_digest", "resource_digest", "entity_plan_digest")
-    ):
+    keys = ["calendar_digest", "resource_digest", "entity_plan_digest"]
+    if manifest.get("schedule_version") in VERSIONS:
+        if saved.get("schedule_version") != manifest["schedule_version"]:
+            raise ValueError("Published matrix calendar version changed")
+        keys.append("portfolio_digest")
+    if any(not saved.get(k) or saved[k] != state.get(k) for k in keys):
         raise ValueError("Published calendar or resources have changed")
     return plan
 
 
 def main() -> int:
     from morpheus.model.experiment import GENERATORS, PRIMARY, resolve
+    from morpheus.enterprise import brief
+    from morpheus.enterprise.trials import PROJECT_GROUP, add_arguments, trial_flags
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=("internet", "finance", "ai"))
@@ -65,7 +71,29 @@ def main() -> int:
         "--resume-run", type=Path, help="Reuse completed activities from a previous run"
     )
     parser.add_argument("--model", choices=GENERATORS)
+    brief.add_arguments(parser)
+    add_arguments(parser)
     args = parser.parse_args()
+    version = brief.requested(args)
+    group, index = args.trial_surface, args.trial_index
+    saved = {}
+    if args.resume_run:
+        prior = json.loads((args.resume_run / "manifest.json").read_text())
+        if version is not None and version != prior.get("evidence_brief"):
+            parser.error("A resumed run must keep its evidence brief")
+        version = prior.get("evidence_brief")
+        record = args.resume_run / "private/trial.json"
+        saved = json.loads(record.read_text()) if record.exists() else {}
+        if group not in (None, saved.get("surface")) or index not in (
+            None,
+            saved.get("index"),
+        ):
+            parser.error("A resumed trial must keep its surface and source")
+        group, index = saved.get("surface"), saved.get("index")
+    else:
+        group = group or "control"
+    if index is not None and (group in ("control", PROJECT_GROUP) or index < 1):
+        parser.error("A positive trial index requires an intervention surface")
     name = args.scenario
     model = args.model or os.environ.get("DEEPSEEK_MODEL") or PRIMARY
     resolve(model, "generation")
@@ -101,8 +129,8 @@ def main() -> int:
         "full",
         "--agent-model",
         model,
-        "--cases",
-        "1000",
+        *brief.flags(version),
+        *([] if saved else trial_flags(group, index, 1000)),
         "--profile-dir",
         str(scenario / "generated_members"),
         "--schedule-dir",
@@ -113,6 +141,8 @@ def main() -> int:
     plan = reviewed_plan(scenario, manifest)
     if plan:
         command.extend(["--check-plan", str(plan)])
+    elif not args.resume_run:
+        command.extend(["--schedule-mode", "matrix"])
     if args.resume_run:
         command.extend(["--resume-run", str(args.resume_run.resolve())])
     return subprocess.call(command, cwd=ROOT, env=env)

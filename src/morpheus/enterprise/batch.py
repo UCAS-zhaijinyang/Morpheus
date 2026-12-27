@@ -62,10 +62,18 @@ def snapshot(company, space):
             defaultdict(kind, {k: v.copy() for k, v in getattr(company, name).items()}),
         )
     c.replacements = company.replacements.copy()
+    # Day rollover can publish replacement IDs. A detached branch must not
+    # change the original company's lookup tables, even across a day boundary.
+    c.successors = company.successors.copy()
+    c.projects = defaultdict(list, {k: v.copy() for k, v in company.projects.items()})
+    c.department_resources = defaultdict(
+        list, {k: v.copy() for k, v in company.department_resources.items()}
+    )
     c.agenda = copy(company.agenda)
     c.agenda.company = c
     c.agenda.live = {}
     c.agenda.receipts = company.agenda.receipts.copy()
+    c.agenda.pending = company.agenda.pending.copy()
     c.agenda.last_work = defaultdict(
         dict, {k: v.copy() for k, v in company.agenda.last_work.items()}
     )
@@ -104,7 +112,9 @@ class CalendarBatch:
 
     protocol = "calendar-ordered-v1"
 
-    def __init__(self, folder, workers=DEFAULT_WORKERS, *, replay_only=False, stop=None):
+    def __init__(
+        self, folder, workers=DEFAULT_WORKERS, *, replay_only=False, stop=None
+    ):
         self.folder = Path(folder)
         self.workers = checked_workers(workers)
         self.replay_only = replay_only
@@ -185,7 +195,7 @@ class CalendarBatch:
         folder.mkdir(exist_ok=True, mode=0o700)
         traces = [f"D{ordinal}T{i}" for i in range(len(slots))]
         files = [folder / (t + ".json") for t in traces]
-        projects = [company.people[s.user]["project"] for s in slots]
+        projects = [company.agenda.project_for(s) for s in slots]
         handoffs = {
             company.agenda.items[s.key].handoff: i
             for i, s in enumerate(slots)
@@ -319,9 +329,12 @@ class CalendarBatch:
             output.rows,
             output.days,
             output.labels,
+            output.source_days,
             output.outcomes,
             output.execution,
             output.relations,
+            output.versions,
+            output.document_versions,
             *output.tables.values(),
         ):
             if hasattr(stream, "flush"):

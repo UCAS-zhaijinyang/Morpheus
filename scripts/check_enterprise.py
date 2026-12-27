@@ -311,7 +311,7 @@ def _planned_dependency_pairs(company, slots):
                 or source.primary != item.resources[0]
                 or any(
                     company.agenda.objectives[s.key].resources[0] != source.primary
-                    or company.people[s.user]["project"] != asset.project
+                    or s.user not in company.members[asset.project]
                     or not company.access(s.user, asset).view
                     for s in (sender, slot)
                 )

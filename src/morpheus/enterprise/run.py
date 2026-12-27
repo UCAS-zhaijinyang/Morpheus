@@ -1,7 +1,7 @@
 """One chronological enterprise state per run. Never mutate input schedules or old datasets."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, replace
 from itertools import groupby
 import json
@@ -19,15 +19,19 @@ from morpheus.model.tinyagent import (
 from morpheus.planning.departments import resolve_department, organization_departments
 from morpheus.planning.inputs import read_profiles, positive, read_schedule
 from morpheus.planning.agenda import Agenda, validate_draft
+from morpheus.planning import matrix
 from morpheus.planning.hierarchy import build_hierarchy
 from morpheus.planning.workplace import VERSION, employee_inputs, setup_materials
 
 from . import DEFAULT_ACTIVITY_OUTPUT_LIMIT, DEFAULT_TOOL_BUDGET, PROTOCOL, WORK_CONTEXT
+from . import brief
 from .audit import Output, Session, encode, tag
 from .checkpoint import Tape, fingerprint, plan_key
 from .planning import CASES, MEDIA, Slot, arrange, prose, work_item, workflow
 from .services import Company, INDUSTRIES, number
 from .tools import delegate
+from .trials import add_arguments, isolate
+from .project_trials import PROJECT_GROUP, evidence_for, project_plan
 from .workspace import Edition, Workspace
 
 
@@ -42,11 +46,12 @@ def parser(horizon=False):
         "--industry", choices=INDUSTRIES, help="default: sibling scenario_manifest.json"
     )
     p.add_argument("--recording", choices=("employee", "full"), default="full")
+    brief.add_arguments(p)
     p.add_argument(
         "--schedule-mode",
-        choices=("auto", "coordinated", "original"),
+        choices=("auto", "matrix", "coordinated", "original"),
         default="auto",
-        help="coordinate enterprise calendars, or preserve an archived schedule verbatim",
+        help="matrix uses cross-department projects, coordinated and original preserve older calendars",
     )
     p.add_argument(
         "--plan-only",
@@ -103,13 +108,14 @@ def parser(horizon=False):
         "--cases",
         type=positive,
         default=0,
-        help="eligible employee-days to intervene on",
+        help="planned employee-days, or the size of the source pool in an isolated trial",
     )
     group.add_argument(
         "--placement-file",
         type=Path,
         help="enterprise-v1 JSONL, see docs/enterprise.md",
     )
+    add_arguments(p)
     if horizon:
         p.add_argument("--start-week", type=positive, default=1)
         p.add_argument("--weeks", type=positive, default=context.period)
@@ -125,10 +131,17 @@ def prepare(args, horizon):
     path = root / "scenario_manifest.json"
     manifest = json.loads(path.read_text()) if path.is_file() else {}
     mode = args.schedule_mode
+    pinned_path = args.resume_run or args.check_plan
+    frozen = (
+        json.loads((pinned_path / "manifest.json").read_text()) if pinned_path else {}
+    )
     if mode == "auto":
-        if args.resume_run:
-            previous = json.loads((args.resume_run / "manifest.json").read_text())
-            mode = previous.get("schedule_mode", "original")
+        if pinned_path:
+            mode = frozen.get(
+                "schedule_mode", "original" if args.resume_run else "coordinated"
+            )
+        elif manifest.get("schedule_version") in matrix.VERSIONS:
+            mode = "matrix"
         elif manifest.get("schedule_version") == VERSION or (
             manifest.get("scenario")
             and (root / "meeting_logs/hierarchy.json").is_file()
@@ -136,7 +149,30 @@ def prepare(args, horizon):
             mode = "coordinated"
         else:
             mode = "original"
-    coordinated = mode == "coordinated"
+    use_matrix = mode == "matrix"
+    coordinated = mode in ("coordinated", "matrix")
+    evidence_brief = brief.requested(args)
+    if args.resume_run:
+        saved = frozen.get("evidence_brief")
+        if saved not in (None, brief.VERSION) or (
+            evidence_brief and evidence_brief != saved
+        ):
+            raise ValueError("Cannot change the evidence brief on resume")
+        evidence_brief = saved
+    if evidence_brief and (not use_matrix or args.recording != "full" or args.plan_only):
+        raise ValueError("Evidence briefs require a matrix-v2 full execution")
+    if use_matrix and (
+        (horizon and args.include_weekends)
+        or (not horizon and args.date not in DAYS[:5])
+    ):
+        raise ValueError("Matrix projects are scheduled on weekdays only")
+    if manifest.get("schedule_version") in matrix.VERSIONS and not use_matrix:
+        raise ValueError("Matrix schedules require their original project roster")
+    if use_matrix and manifest.get("schedule_version") == VERSION:
+        raise ValueError(
+            "A coordinated-v1 calendar already binds departmental resources. "
+            "Keep its original schedule mode or use unbound inputs for matrix planning."
+        )
     if args.check_plan and not coordinated:
         raise ValueError("Checking an agenda requires coordinated scheduling")
     if args.plan_only and (
@@ -150,7 +186,7 @@ def prepare(args, horizon):
         raise ValueError("select a matching --industry internet, finance or ai")
     # Fresh model drafts refer to the original roster's project-local IDs.
     # A sample may limit execution, but must never silently remap those IDs.
-    pinned = coordinated and manifest.get("schedule_version") == VERSION
+    pinned = use_matrix or (coordinated and manifest.get("schedule_version") == VERSION)
     profiles = read_profiles(args.profile_dir, None if pinned else args.employees)
     active = set(args.active_users or ())
     if pinned and args.seed != manifest.get("seed", 17):
@@ -208,7 +244,8 @@ def prepare(args, horizon):
                 protocols[user, week, day] = protocol
             for index, row in enumerate(rows):
                 if coordinated and (
-                    "Resources" in row or manifest.get("schedule_version") == VERSION
+                    "Resources" in row
+                    or manifest.get("schedule_version") in (VERSION, *matrix.VERSIONS)
                 ):
                     proposals[user, week, day, index] = row
                 minute = clock(row["Time"])
@@ -279,6 +316,16 @@ def prepare(args, horizon):
             raise ValueError("missing industry in resource file")
         company.add_department_resources(source[industry])
         company.resource_digest = fingerprint(source[industry])
+    if use_matrix:
+        source_version = manifest.get("schedule_version")
+        matrix_version = (
+            frozen.get("schedule_version") or source_version or matrix.VERSION
+        )
+        if source_version in matrix.VERSIONS and source_version != matrix_version:
+            raise ValueError("Published and reviewed matrix calendar versions differ")
+        matrix.install(company, matrix_version)
+        if proposals and len(proposals) != len(slots):
+            raise ValueError("Cannot mix resource-bound and unbound matrix drafts")
     slots.sort(key=lambda s: (s.ordinal, s.time, s.user, s.index))
     if coordinated:
         if len({(s.user, s.ordinal, s.time) for s in slots}) != len(slots):
@@ -297,13 +344,24 @@ def prepare(args, horizon):
             }
             validate_draft(fields, inputs[key[0]], company.people, key[0])
             draft[key] = (tuple(row["Resources"]), row.get("Contact"))
-        company.agenda = Agenda(company, slots, draft)
+        metadata, pairs = {}, []
+        if use_matrix:
+            if not draft:
+                slots, draft, metadata, pairs = matrix.replan(company, slots)
+            elif any(
+                not 2 <= count <= 6
+                for count in Counter(s.key[:3] for s in slots).values()
+            ):
+                raise ValueError("Matrix drafts need two to six activities per workday")
+        company.agenda = Agenda(company, slots, draft, metadata=metadata, pairs=pairs)
         slots = company.agenda.compile(slots)
         company.resource_digest = fingerprint(
             [asdict(a) for a in company.assets.values()]
         )
         if args.check_plan:
             company.agenda.verify(args.check_plan, slots)
+    if evidence_brief:
+        brief.enable(company, slots)
     specified = (
         [
             json.loads(line)
@@ -313,7 +371,35 @@ def prepare(args, horizon):
         if args.placement_file
         else []
     )
+    if args.resume_run and frozen.get("experiment_protocol"):
+        previous_trial = json.loads(
+            (args.resume_run / "private/trial.json").read_text()
+        )
+        if (
+            previous_trial["protocol"] != frozen["experiment_protocol"]
+            or args.trial_surface not in (None, previous_trial["surface"])
+            or args.trial_index not in (None, previous_trial.get("index"))
+        ):
+            raise ValueError("A resumed trial must keep its surface and source")
+        args = argparse.Namespace(**vars(args))
+        args.trial_protocol = previous_trial["protocol"]
+        args.trial_surface = previous_trial["surface"]
+        args.trial_index = previous_trial.get("index") if not specified else None
+        if not args.cases and not args.placement_file:
+            if previous_trial.get("explicit"):
+                raise ValueError("Resuming this project study requires its original placement file")
+            args.cases = previous_trial.get("pool_size", 0)
+        args.expected_trial_digest = fingerprint(previous_trial)
     placements = arrange(company, slots, count=args.cases, specified=specified)
+    if args.trial_surface == PROJECT_GROUP:
+        placements, company.trial = project_plan(company, args, placements)
+    else:
+        placements, company.trial = isolate(args, placements)
+    if getattr(args, "expected_trial_count", len(placements)) != len(placements):
+        raise ValueError("Project source count changed")
+    expected = getattr(args, "expected_trial_digest", None)
+    if expected is not None and expected != fingerprint(company.trial):
+        raise ValueError("The isolated trial differs from the reviewed batch")
     if args.recording == "employee" and any(p.editor is None for p in placements):
         raise ValueError("unattributed workspace controls require full recording")
     return company, slots, placements
@@ -344,6 +430,10 @@ def ordinary_edit(s, space):
     company, slot = s.company, s.slot
     if company.agenda and slot.key in company.agenda.entities.maintenance:
         space.maintain(s)
+        return None, None
+    if company.portfolio:
+        # Project maintenance is an assigned duty. Random, unrelated actions
+        # would silently create another employee request alongside the agenda.
         return None, None
     op = workflow(slot, company.seed)
     rank = number(slot.key, company.seed, "work")
@@ -383,7 +473,7 @@ def execute_full_activity(
     """Execute one delegated activity on the supplied state, before committing its log."""
     if company.agenda:
         slot = company.agenda.start(slot)
-    s = Session(company, slot, output, trace)
+    s = Session(company, slot, output, trace, activity=brief.assignment(company, slot))
     suggestion, medium = ordinary_edit(s, space)
     case = None
     for p in jobs.get(slot.key, ()):
@@ -471,19 +561,33 @@ def simulate(args, *, horizon=False, batch=None):
         agent_backend=("tinyagent_stub" if offline else "tinyagent") if full else None,
         agent_model=model_name(args.agent_model) if full and not offline else None,
     )
+    if company.trial:
+        summary["experiment_protocol"] = company.trial["protocol"]
+    if getattr(company, "evidence_brief", None):
+        summary.update(
+            evidence_brief=company.evidence_brief,
+            evidence_brief_digest=fingerprint(brief.signature(company, slots)),
+            planned_evidence_checks=sum(s.key in company.evidence_checks for s in slots),
+        )
     if args.active_users or summary["employees"] < summary["roster_size"]:
         summary["active_users"] = sorted({s.user for s in slots})
     if args.resource_file or company.agenda:
         summary["resource_digest"] = company.resource_digest
     if company.agenda:
         summary.update(
-            schedule_mode="coordinated",
-            schedule_version=VERSION,
+            schedule_mode="matrix" if company.portfolio else "coordinated",
+            schedule_version=company.matrix_version if company.portfolio else VERSION,
             calendar_digest=company.agenda.digest(slots),
             entity_plan_digest=company.agenda.entity_digest(slots),
             planning=dict(company.agenda.counts),
         )
+        if company.portfolio:
+            summary["portfolio_digest"] = fingerprint(company.portfolio)
+            if company.core_interactions:
+                summary["entity_inventory"] = company.agenda.entities.inventory
         if args.plan_only:
+            if company.portfolio:
+                (directory / "portfolio.json").write_text(encode(company.portfolio))
             with (directory / "entity_plan.jsonl").open("xb") as stream:
                 stream.writelines(company.agenda.entity_lines(slots))
             summary.update(status="planned", agent_backend=None, agent_model=None)
@@ -508,6 +612,15 @@ def simulate(args, *, horizon=False, batch=None):
     space = Workspace(company)
     try:
         with Output(directory, full) as output:
+            if company.trial:
+                output.trial = evidence_for(company.trial)
+                (directory / "private/trial.json").write_text(
+                    encode(company.trial) + "\n"
+                )
+            if full and company.portfolio:
+                (directory / "private/portfolio.json").write_text(
+                    encode(company.portfolio)
+                )
             if full and company.agenda:
                 with (directory / "private/entity_plan.jsonl").open("xb") as stream:
                     stream.writelines(company.agenda.entity_lines(slots))

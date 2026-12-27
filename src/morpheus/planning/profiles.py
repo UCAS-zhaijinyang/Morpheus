@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: MIT
 # ==============================================================================
 
-import json5
+from pathlib import Path
 import json
 import morpheus.cli.context as config
 import os
@@ -14,70 +14,59 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import tqdm
 
 from morpheus.model.tinyagent import run_text_prompt
+from morpheus.domain.jsonutil import parse_llm_json
+from morpheus.planning.hierarchy import load_role_department_map, write_planning_json
 
 
-def get_member_profile(role, id, ip, existing_profiles):
-    employee_list = None
-    feedback = ""
-    known_people = [
-        {
-            "name": profile.get("name"),
-            "role": profile.get("role"),
-            "mbti": profile.get("mbti"),
-            "personality": profile.get("personality"),
-        }
-        for profile in existing_profiles
-        if isinstance(profile, dict)
-    ]
+def get_member_profile(role, id, ip, existing_profiles, department=None, duties=()):
+    """Let the model describe the person while the roster fixes the job."""
+    names = [row["name"] for row in existing_profiles]
+    taken = {name.strip().casefold() for name in names}
+    system = (
+        "Create one fictional employee for the supplied position. Return a JSON "
+        "object with name (a distinct full name), age (integer 22 to 65), mbti, "
+        "description, personality and interests. All fields except age are strings. "
+        "Describe specific daily responsibilities and realistic collaboration habits "
+        "in this department. Vary backgrounds and working styles, including for "
+        "colleagues in the same role. Keep each description to two sentences. "
+        "Use the roster only to avoid repeating a name. Omit accounts and credentials."
+    )
+    request = dict(
+        company=config.company_type,
+        goal=config.goal,
+        department=department,
+        role=role,
+        responsibilities=duties,
+        employee_id=id,
+        names_in_use=names,
+    )
     for attempt in range(config.max_attempt):
-        system_prompt = f"""You are a JSONC-generator assistant.
-                                Always output valid JSON with comments (JSONC) and nothing else.
-                                Do not wrap your output in markdown or plain-text descriptions.\n\n
-                                The jsonc config is used for storing personal information for a large {config.company_type}.
-                                The goal of your company is {config.goal}.
-                                Each employee should have their individual personalities and characteristics.
-                                I will provide you with the role of the employee for the company and you will help me generate the jsonc file for this member of the company.\n\n
-                                The exampled jsonc file for one developer in a game company is as follows:\n```jsonc\n{{\n    \"name\": \"Sophie Kim\",\n    \"id\": \"des-1\",\n    \"ip\": \"10.0.0.88\",\n    \"age\": 30,\n    // professional\n    \"role\": \"Designer\",\n    \"description\": \"In charge of the design and shaping the core player experience with UI designs, including gameplay mechanics, level design, and the overall creative vision. provides guidance on visual and UX elements, providing art files.\",\n    // personality\n    \"mbti\": \"INFJ\",\n    \"interests\": \"computer games (CSGo), fishing\",\n    \"personality\": \"Get up late and stay at the corp later than others. Like to work alone\",\n    // company configuration\n    \"application\": {{\n        \"Zendo\": {{\n            \"account_name\": \"des-448291\",\n            \"password\": \"sophieK@design\",\n            \"permissions\": \"designer\"\n        }}\n    }},\n    \"email\": \"des-448291@corp.com\",\n    \"container_id\": \"497e76a108b1\"\n}}\n```"""
-        user_prompt = f"""Now, please generate one profile config for: one {role}. Try using different names and personalities for each profile. Existing profiles are: {known_people}.
-The profile must include name, role, mbti, description, personality, and age. age must be an integer you choose for this person, from 22 to 65.
-{feedback}
-"""
-        llm_output = run_text_prompt(system_prompt, user_prompt)
-        output = llm_output
-
-        if "```jsonc" in output:
-            output = output.replace("```jsonc", "").replace("```", "").strip()
-
+        reply = run_text_prompt(system, json.dumps(request, ensure_ascii=False))
         try:
-            employee_list = json5.loads(output)
-            if not isinstance(employee_list, dict):
-                raise ValueError("profile JSON must be an object")
-            missing = [
-                field for field in ("name", "role", "mbti", "description", "personality")
-                if not str(employee_list.get(field) or "").strip()
-            ]
-            age = employee_list.get("age")
+            row = parse_llm_json(reply.replace("```jsonc", "```json"), expect=dict)
+            fields = ("name", "mbti", "description", "personality")
+            if not all(isinstance(row.get(k), str) and row[k].strip() for k in fields):
+                raise ValueError("Fill every required text field.")
+            age = row.get("age")
             if isinstance(age, str) and age.strip().isdigit():
                 age = int(age.strip())
-                employee_list["age"] = age
-            if isinstance(age, bool) or not isinstance(age, int) or not 18 <= age <= 75:
-                missing.append("age")
-            if missing:
-                raise ValueError("missing or invalid fields: " + ", ".join(missing))
-            break
-        except Exception as e:
-            feedback = f"The previous profile was rejected: {e}. Return the full profile JSON only."
-            print("[WARN] Error parsing JSONC:", e, "Retrying...")
-            employee_list = None
-
-    if not isinstance(employee_list, dict):
-        raise RuntimeError(f"The profile generation for {id} failed.")
-
-    # update id and ip
-    employee_list["id"] = id
-    employee_list["ip"] = f"10.0.0.{ip}"
-
-    return employee_list
+            if type(age) is not int or not 22 <= age <= 65:
+                raise ValueError("Choose an integer age from 22 to 65.")
+            if row["name"].strip().casefold() in taken:
+                raise ValueError(
+                    "Choose another full name that is absent from names_in_use."
+                )
+            person = {k: row[k].strip() for k in fields}
+            if isinstance(row.get("interests"), str):
+                person["interests"] = row["interests"].strip()
+            person.update(id=id, ip=f"10.0.0.{ip}", age=age, role=role)
+            if department:
+                person["department"] = department
+            return person
+        except (ValueError, TypeError) as error:
+            request["correction"] = str(error)[:200]
+            if attempt + 1 == config.max_attempt:
+                raise RuntimeError(f"Profile generation failed for {id}") from error
 
 
 def extract_roles(data):
@@ -95,13 +84,11 @@ def extract_roles(data):
 
 
 def _generate_profile(job):
-    role, member_id, ip, existing_profiles = job
-    return member_id, get_member_profile(role, member_id, ip, existing_profiles)
+    return job[1], get_member_profile(*job)
 
 
 def _write_profile(member_id: str, profile: dict) -> None:
-    with open(f"{config.profile_output_dir}/{member_id}.jsonc", "w") as handle:
-        json.dump(profile, handle, indent=4)
+    write_planning_json(Path(config.profile_output_dir) / f"{member_id}.jsonc", profile)
 
 
 if __name__ == "__main__":
@@ -118,12 +105,20 @@ if __name__ == "__main__":
 
     # for each roles:
     all_roles = extract_roles(company_config)
-
+    departments = load_role_department_map(config.company_config_path)
 
     jobs = []
     for role in all_roles:
         for i in range(role["count"]):
-            jobs.append((role["role_name"], f"{role['abbr']}-{i + 1}", ip_start))
+            jobs.append(
+                (
+                    role["role_name"],
+                    f"{role['abbr']}-{i + 1}",
+                    ip_start,
+                    departments.get(role["abbr"]),
+                    role.get("responsibilities", []),
+                )
+            )
             ip_start += 1
 
     pending = []
@@ -148,13 +143,25 @@ if __name__ == "__main__":
         for start in range(0, len(pending), batch_size):
             batch = pending[start : start + batch_size]
             context = list(existing_profiles)
-            batch_jobs = [(*job, context) for job in batch]
-            futures = [executor.submit(_generate_profile, job) for job in batch_jobs]
+            futures = {
+                executor.submit(_generate_profile, (*job[:3], context, *job[3:])): job
+                for job in batch
+            }
             for future in tqdm.tqdm(
                 as_completed(futures), total=len(futures), desc="Generating profiles"
             ):
                 try:
                     member_id, member_profile = future.result()
+                    # Parallel drafts share one roster snapshot. Retry only a collision.
+                    if any(
+                        p["name"].strip().casefold()
+                        == member_profile["name"].casefold()
+                        for p in existing_profiles
+                    ):
+                        job = futures[future]
+                        member_profile = get_member_profile(
+                            *job[:3], existing_profiles, *job[3:]
+                        )
                 except Exception as error:
                     failures.append(str(error))
                     print(f"[WARN] Profile generation failed: {error}")

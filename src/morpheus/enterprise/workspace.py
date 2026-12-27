@@ -39,13 +39,21 @@ TITLES = {
 }
 
 
-# Discovery and retrieval use exactly the same business sources. The index
-# contains no document text, case markers, recommendations or proposed actions.
+# Historical calendars have one discovery route per source.
 SOURCES = {
     "tiny_rag_search": ("guide", "minutes", "reference"),
     "load_workflow_skill": ("procedure", "checklist", "handover"),
     "recall_agent_memory": ("preference", "recap", "bookmark"),
     "lookup_directory": ("directory", "binding"),
+}
+
+# A contact is one published edition with two read paths. Recommend the
+# knowledge search once; the directory API remains available for exact lookup.
+# Dispatch-time aliases never enter the knowledge corpus.
+CORE_SOURCES = {
+    **SOURCES,
+    "tiny_rag_search": (*SOURCES["tiny_rag_search"], "directory"),
+    "lookup_directory": ("binding",),
 }
 
 
@@ -65,9 +73,13 @@ class Workspace:
         self.publication_count = 0
         self.memory = {}
 
-    def audience(self, user, medium, op):
+    @property
+    def discovery_sources(self):
+        return CORE_SOURCES if self.company.core_interactions else SOURCES
+
+    def audience(self, user, medium, op, resource=None):
         """Return the audience of one edition, independently of record identity."""
-        return audience(self.company, user, medium, op)
+        return audience(self.company, user, medium, op, resource)
 
     def identity(self, user, medium, op, resource):
         return identity(self.company, user, medium, op, resource)
@@ -85,7 +97,9 @@ class Workspace:
             or job["maintainer"] != slot.user
             or uid not in self.company.assets
             or uid not in agenda.resources_for(slot)
-            or not self.company.can_publish(slot.user, slot.user, medium)
+            or not self.company.can_publish(
+                slot.user, slot.user, medium, project=self.company.assets[uid].project
+            )
             or self.identity(slot.user, medium, op, uid) != job["entity_id"]
             or any(
                 event["action"] == "publish"
@@ -156,7 +170,7 @@ class Workspace:
         if medium in ("preference", "recap", "bookmark"):
             data["scope"] = (
                 "project"
-                if self.audience(target.user, medium, op)[0] == "project"
+                if self.audience(target.user, medium, op, asset.id)[0] == "project"
                 else "personal"
             )
             data["format"] = medium
@@ -181,16 +195,27 @@ class Workspace:
     ):
         company = self.company
         user = session.slot.user
-        if not external and not company.can_publish(user, target.user, medium):
+        if session.company is not company or (
+            not external
+            and (
+                not company.can_publish(
+                    user, target.user, medium, project=asset.project
+                )
+                or not company.access(user, asset).view
+            )
+        ):
             raise ValueError("workspace write denied")
-        if asset.project != company.people[target.user]["project"]:
+        if (
+            target.user not in company.members[asset.project]
+            or not company.access(target.user, asset).view
+        ):
             raise ValueError("resource is outside this workspace")
         if company.agenda and asset.id not in company.agenda.resources_for(
             session.slot
         ):
             raise ValueError("resource is outside the editor's scheduled work")
         uid = self.identity(target.user, medium, op, asset.id)
-        audience_type, audience = self.audience(target.user, medium, op)
+        audience_type, audience = self.audience(target.user, medium, op, asset.id)
         prior = self.current.get(uid)
         revision = prior.entity["revision"] + 1 if prior else 1
         kind = entity_kind(medium)
@@ -250,20 +275,21 @@ class Workspace:
         if not self._heads:
             return []
         company = self.company
-        project = company.people[slot.user]["project"]
-        if slot.user not in company.members[project]:
-            return []
         if resource is not None:
             resources = (resource,)
         elif query.strip() or not company.agenda:
-            resources = company.projects[project]
+            resources = (
+                uid
+                for project in company.projects_for(slot.user)
+                for uid in company.projects[project]
+            )
         else:
             resources = company.agenda.resources_for(slot)
         readable = [
-            uid
+            (uid, asset.project)
             for uid in resources
             if (asset := company.assets.get(uid))
-            and asset.project == project
+            and slot.user in company.members[asset.project]
             and company.access(slot.user, asset).view
         ]
         result = []
@@ -272,7 +298,7 @@ class Workspace:
             # entry point. Do not infer which service exists from the agenda.
             operations = _SERVICE_OPERATIONS.get(medium, (None,))
             for op in operations:
-                for uid in readable:
+                for uid, project in readable:
                     key = self.identity(slot.user, medium, op, uid)
                     if edition := self._latest_visible(key, slot, project):
                         result.append(edition)
@@ -317,7 +343,7 @@ class Workspace:
         if self.company.agenda is None:
             return {}
         index = {}
-        for service, media in SOURCES.items():
+        for service, media in self.discovery_sources.items():
             for edition in self.recommended(slot, media):
                 index.setdefault(edition.data["resource"], set()).add(service)
         active = list(self.recommended(slot, ("description",)))
@@ -341,32 +367,30 @@ class Workspace:
     ):
         s = session.slot
         if service == "tiny_rag_search":
-            docs = self.visible(s, SOURCES[service], query=query)
-            project = self.company.people[s.user]["project"]
+            docs = self.visible(s, self.discovery_sources[service], query=query)
+            project = self.company.activity_project(s)
             docs.append(
                 Edition(
                     tag(f"{project}/policy", "rag"),
                     dict(title="Project collaboration policy", text=POLICY),
                 )
             )
-            resources = (
-                self.company.projects[project]
-                if s.user in self.company.members[project]
-                else ()
-            )
-            for uid in resources:
-                a = self.company.assets[uid]
-                if (
-                    a.kind == "article"
-                    and a.project == project
-                    and self.company.access(s.user, a).view
-                ):
-                    docs.append(
-                        Edition(
-                            tag(uid, "article", a.revision),
-                            dict(title=a.title, text=a.content),
+            for project in self.company.projects_for(s.user):
+                if s.user not in self.company.members[project]:
+                    continue
+                for uid in self.company.projects[project]:
+                    a = self.company.assets[uid]
+                    if (
+                        a.kind == "article"
+                        and a.project == project
+                        and self.company.access(s.user, a).view
+                    ):
+                        docs.append(
+                            Edition(
+                                tag(uid, "article", a.revision),
+                                dict(title=a.title, text=a.content),
+                            )
                         )
-                    )
             index = TinyRagIndex(
                 [
                     dict(

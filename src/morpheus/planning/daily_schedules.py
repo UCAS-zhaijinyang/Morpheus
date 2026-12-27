@@ -14,6 +14,7 @@ from pathlib import Path
 
 from tqdm import tqdm
 from morpheus.model.tinyagent import run_text_prompt
+from morpheus.planning import matrix
 from morpheus.planning.hierarchy import write_planning_json
 from morpheus.planning.workplace import (
     CAPABILITIES,
@@ -33,18 +34,33 @@ from morpheus.domain.schedule import (
 days = tuple(config.work_days)
 
 
-def _draft_digest(assignment, inputs):
+def _bounds(inputs):
+    if inputs and inputs.get("shared_projects"):
+        return 2, 6
+    return 1, config.daily_schedule_max_entries
+
+
+def _draft_source(assignment, inputs):
+    shared = bool(inputs.get("shared_projects"))
+    version = matrix.VERSION if shared else VERSION
     values = [
-        VERSION,
+        version,
         assignment,
         inputs,
         days,
         config.workday_start,
         config.workday_end,
-        config.daily_schedule_target_entries,
-        config.daily_schedule_max_entries,
+        2 if shared else config.daily_schedule_target_entries,
+        _bounds(inputs)[1],
     ]
-    return sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+    source = planning_source(assignment)
+    source.update(
+        schedule_version=version,
+        draft_digest=sha256(json.dumps(values, sort_keys=True).encode()).hexdigest(),
+    )
+    if assignment.get("planning_digest"):
+        source["planning_digest"] = assignment["planning_digest"]
+    return source
 
 
 def export_weekly_schedule_to_daily(
@@ -74,16 +90,14 @@ def export_weekly_schedule_to_daily(
     profile_detail = next((p for p in profile_list if p["id"] == employee_id), None)
     if profile_detail is None:
         raise ValueError(f"No profile for employee {employee_id}")
-    source = planning_source(assignment)
     if company is None:
         company = planning_context(profile_list)
     inputs = employee_inputs(company, employee_id) if company else None
-    if inputs:
-        source["schedule_version"] = VERSION
-        source["draft_digest"] = _draft_digest(assignment, inputs)
-        if assignment.get("planning_digest"):
-            source["planning_digest"] = assignment["planning_digest"]
+    source = (
+        _draft_source(assignment, inputs) if inputs else planning_source(assignment)
+    )
 
+    minimum, maximum = _bounds(inputs)
     feedback = ""
     for attempt in range(config.max_attempt):
         # generate the daily plan
@@ -100,7 +114,7 @@ def export_weekly_schedule_to_daily(
         try:
             schedule = parse_llm_json(output, expect=dict)
             daily_week_schedule = {day: schedule.get(day, []) for day in days}
-            for entries in daily_week_schedule.values():
+            for day, entries in daily_week_schedule.items():
                 if not isinstance(entries, list) or not all(
                     isinstance(entry, dict)
                     and entry.get("Time")
@@ -111,12 +125,15 @@ def export_weekly_schedule_to_daily(
                         "Expected activities with Time and Activity, or an empty day"
                     )
                 if inputs:
-                    if not 1 <= len(entries) <= config.daily_schedule_max_entries:
+                    if not minimum <= len(entries) <= maximum:
                         raise ValueError(
-                            "Include all working days, each within the activity limit"
+                            f"Include all working days, each with {minimum} to {maximum} activities"
                         )
-                    for entry in entries:
-                        validate_draft(entry, inputs, company.people, employee_id)
+                    for block, entry in enumerate(entries, 1):
+                        try:
+                            validate_draft(entry, inputs, company.people, employee_id)
+                        except ValueError as error:
+                            raise ValueError(f"{day} block {block}: {error}") from error
                         if (
                             not config.workday_start
                             <= entry["Time"]
@@ -136,12 +153,12 @@ def export_weekly_schedule_to_daily(
             )
             if attempt + 1 == config.max_attempt:
                 raise ValueError(
-                    f"Incomplete daily schedule for {employee_id}, week {week_id}"
+                    f"Incomplete daily schedule for {employee_id}, week {week_id}: {error}"
                 ) from error
 
     daily_week_schedule = enforce_daily_schedule_limit(
         daily_week_schedule,
-        config.daily_schedule_max_entries,
+        maximum,
     )
     for day, entries in daily_week_schedule.items():
         if inputs:
@@ -185,12 +202,29 @@ def generate_daily_plan(
         if inputs
         else "Return Time and Activity for each block."
     )
+    target, maximum = (
+        config.daily_schedule_target_entries,
+        config.daily_schedule_max_entries,
+    )
+    if inputs and inputs.get("shared_projects"):
+        target, maximum = _bounds(inputs)
+        schema += (
+            " Choose the number of blocks to fit the actual workload. Include individual "
+            "department work and cross-department project work over the week according to "
+            "project_profile.assignments and current_stage. A stage spans two weeks and "
+            "sets a planning focus only. Use one workspace per block. Keep Resources in "
+            "the same project and split work across projects into separate activities. "
+            "For a handoff, choose a Contact from that workspace, preferably a named "
+            "collaborator. Make the review conditional on delivery. If the material is "
+            "missing, leave the joint decision pending and continue independent work. "
+            "Do not prescribe a contact, a revision or a handoff for every task."
+        )
     system_prompt = (
         f"You are employee planner {agent} for a {profile_detail.get('role', 'team member')} "
         f"in a {config.company_type}. {config.goal} "
         f"Plan the assigned week on {', '.join(days)} between {config.workday_start} "
-        f"and {config.workday_end}. Aim for {config.daily_schedule_target_entries} to "
-        f"{config.daily_schedule_max_entries} distinct blocks per working day, with "
+        f"and {config.workday_end}. Plan {target} to "
+        f"{maximum} distinct blocks per working day, with "
         "a different practical objective for each. Use HH:MM for proposed start times. "
         "The planner will space the blocks in proposal order using company working hours. "
         "Start from this employee's weekly goals and role. Carry unfinished work forward "
@@ -215,9 +249,20 @@ def generate_daily_plan(
         },
     )
     if inputs:
+        contacts = set(id_role_map)
+        if inputs.get("shared_projects"):
+            # Supply only the current planning window. The next stage is not a
+            # prediction that any prior milestone was approved or delivered.
+            briefs = {}
+            contacts = set(inputs["members"])
+            for pid, project in inputs["shared_projects"].items():
+                contacts.update(project["members"])
+                briefs[pid] = {k: v for k, v in project.items() if k != "stages"}
+                briefs[pid]["current_stage"] = matrix.stage(project, week_id)
+            inputs = {**inputs, "shared_projects": briefs}
         payload["workplace"] = inputs
         payload["contacts"] = {
-            uid: id_role_map[uid] for uid in sorted(id_role_map) if uid != user
+            uid: id_role_map[uid] for uid in sorted(contacts) if uid != user
         }
     user_prompt = json.dumps(payload, ensure_ascii=False)
 
@@ -233,7 +278,8 @@ def _employee_week_ready(
         if not assignment:
             return False
         inputs = employee_inputs(company, employee_id)
-        digest = _draft_digest(assignment, inputs)
+        source = _draft_source(assignment, inputs)
+        minimum, maximum = _bounds(inputs)
     for day in days:
         path = week_dir / f"{employee_id}_week_{week_id}_{day}.json"
         if not path.is_file():
@@ -245,11 +291,10 @@ def _employee_week_ready(
                 return False
             if (
                 not isinstance(rows, list)
-                or not 1 <= len(rows) <= config.daily_schedule_max_entries
+                or not minimum <= len(rows) <= maximum
                 or any(
                     not isinstance(row, dict)
-                    or row.get("schedule_version") != VERSION
-                    or row.get("draft_digest") != digest
+                    or any(row.get(k) != v for k, v in source.items())
                     for row in rows
                 )
             ):
@@ -266,7 +311,9 @@ def _employee_week_ready(
                         return False
             except (ValueError, TypeError):
                 return False
-            if len({row["Time"] for row in rows}) != len(rows):
+            if len({row["Time"] for row in rows}) != len(rows) or len(
+                {row["Activity"].strip().casefold() for row in rows}
+            ) != len(rows):
                 return False
     return True
 

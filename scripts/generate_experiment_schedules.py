@@ -11,11 +11,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from morpheus.planning.matrix import VERSION  # noqa: E402
+
+WORK_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 PYTHON = ROOT / ".venv" / "bin" / "python"
 OUTPUT_ROOT = (
     Path(
@@ -82,7 +88,9 @@ def scenario_env(name: str) -> dict[str, str]:
             "MORPHEUS_PERIOD_WEEKS": "10",
             "MORPHEUS_WORKDAY_START": "10:00",
             "MORPHEUS_WORKDAY_END": "19:00",
-            "MORPHEUS_WORK_DAYS": "Monday,Tuesday,Wednesday,Thursday,Friday",
+            "MORPHEUS_WORK_DAYS": ",".join(WORK_DAYS),
+            "MORPHEUS_DAILY_SCHEDULE_TARGET": "2",
+            "MORPHEUS_DAILY_SCHEDULE_MAX": "6",
             "MORPHEUS_SCALE_WORKERS": os.environ.get("MORPHEUS_SCALE_WORKERS", "8"),
             "DEEPSEEK_MODEL": os.environ.get("DEEPSEEK_MODEL", "deepseek-v4.1-flash"),
             "DEEPSEEK_REASONING_EFFORT": os.environ.get(
@@ -99,26 +107,33 @@ def write_manifest(name: str) -> None:
     directory = OUTPUT_ROOT / name
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / "scenario_manifest.json"
-    previous = json.loads(manifest.read_text()) if manifest.is_file() else {}
-    if (manifest.exists() or (directory / "init_schedule").exists()) and (
-        previous.get("schedule_version") != "coordinated-v1"
-        or previous.get("scenario") != name
-    ):
-        raise ValueError(
-            f"Preserving existing schedules in {directory}. Select a new MORPHEUS_EXPERIMENT_DIR."
-        )
     payload = {
         "scenario": name,
-        "schedule_version": "coordinated-v1",
+        "schedule_version": VERSION,
         "seed": 17,
         **SCENARIOS[name],
         "employee_number": 100,
         "period_weeks": 10,
-        "work_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+        "work_days": list(WORK_DAYS),
         "workday": "10:00-19:00",
         "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-v4.1-flash"),
         "pipeline": list(STAGES),
     }
+    # Resume only the same unfinished matrix run. Neither legacy schedules nor
+    # already published calendars may be reused as a mutable draft directory.
+    if any(directory.iterdir()):
+        coverage = directory / "schedule_coverage.json"
+        if (
+            manifest.is_file()
+            and json.loads(manifest.read_text()) == payload
+            and not (
+                coverage.is_file() and json.loads(coverage.read_text()).get("complete")
+            )
+        ):
+            return
+        raise ValueError(
+            f"Preserving existing schedules in {directory}. Select a new MORPHEUS_EXPERIMENT_DIR."
+        )
     manifest.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -130,6 +145,16 @@ def verify(name: str) -> dict:
     profiles = list((root / "generated_members").glob("*.jsonc"))
     day_files = list((root / "init_schedule").glob("week_*/*_week_*_*.json"))
     weeks = list((root / "meeting_logs").glob("meeting_schedule_week_*.json"))
+    expected_weeks = set(range(1, 11))
+    expected_files = {
+        root
+        / "init_schedule"
+        / f"week_{week}"
+        / f"{profile.stem}_week_{week}_{day}.json"
+        for profile in profiles
+        for week in expected_weeks
+        for day in WORK_DAYS
+    }
     invalid = 0
     for path in day_files:
         try:
@@ -139,18 +164,21 @@ def verify(name: str) -> dict:
             continue
         if (
             not isinstance(rows, list)
-            or not rows
+            or not 2 <= len(rows) <= 6
             or any(
                 not isinstance(row, dict)
                 or not str(row.get("Time") or "").strip()
                 or not str(row.get("Activity") or "").strip()
                 or not row.get("Resources")
-                or row.get("schedule_version") != "coordinated-v1"
+                or row.get("schedule_version") != VERSION
+                or not re.fullmatch(r"[0-9a-f]{64}", str(row.get("draft_digest", "")))
+                or row["draft_digest"] != rows[0]["draft_digest"]
                 for row in rows
             )
         ):
             invalid += 1
     summary = {
+        "schedule_version": VERSION,
         "profiles": len(profiles),
         "weekly_goal_files": len(weeks),
         "daily_schedule_files": len(day_files),
@@ -164,6 +192,9 @@ def verify(name: str) -> dict:
         and summary["weekly_goal_files"] == 10
         and summary["daily_schedule_files"] == 5000
         and invalid == 0
+        and set(day_files) == expected_files
+        and {path.name for path in weeks}
+        == {f"meeting_schedule_week_{week}.json" for week in expected_weeks}
     )
     return summary
 
@@ -234,9 +265,11 @@ def run_scenario(name: str) -> int:
     if (
         plan.get("status") != "planned"
         or plan.get("person_days") != 5000
+        or plan.get("schedule_version") != VERSION
+        or not plan.get("portfolio_digest")
         or plan.get("planning", {}).get("model_objectives") != plan["activities"]
     ):
-        raise ValueError("Incomplete coordinated calendar")
+        raise ValueError("Incomplete matrix calendar")
     published = dict(
         **coverage,
         complete=True,
@@ -244,6 +277,7 @@ def run_scenario(name: str) -> int:
         calendar_digest=plan["calendar_digest"],
         resource_digest=plan["resource_digest"],
         entity_plan_digest=plan["entity_plan_digest"],
+        portfolio_digest=plan["portfolio_digest"],
     )
     publish_coverage(root, **published)
     print(name, json.dumps(published))

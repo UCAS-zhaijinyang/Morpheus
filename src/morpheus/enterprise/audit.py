@@ -9,6 +9,9 @@ from morpheus.domain.calendar import DAYS
 from morpheus.recording.schema import EntityTag, TraceTag, StateLabel
 from .diagnostics import activity_check
 from .relations import ObservedRelations
+from .history import ComponentHistory
+from .contributions import DocumentHistory
+from .source_audit import SourceAudit
 
 
 def encode(obj):
@@ -52,6 +55,7 @@ class Output(ExitStack):
     def __init__(self, root, full):
         super().__init__()
         self.full = full
+        self.trial = None
         self.public = root / "public"
         self.public.mkdir()
         self.tables = {}
@@ -59,6 +63,18 @@ class Output(ExitStack):
             private = root / "private"
             private.mkdir(mode=0o700)
             self.observed = ObservedRelations()
+            self.history = ComponentHistory()
+            self.documents = DocumentHistory()
+            self.source_audit = SourceAudit()
+            self.source_days = self.enter_context(
+                (private / "source_days.jsonl").open("x")
+            )
+            self.document_versions = self.enter_context(
+                (private / "document_history.jsonl").open("x")
+            )
+            self.versions = self.enter_context(
+                (private / "component_history.jsonl").open("x")
+            )
             self.relations = self.enter_context(
                 (private / "entity_events.jsonl").open("x")
             )
@@ -97,6 +113,10 @@ class Output(ExitStack):
                 self.csv("editor_actions", e)
             if e["action"] == "publish":
                 self.csv("surface_writes", e)
+                if self.full and (version := self.history.observe(e, s.ordinal)):
+                    self.versions.write(encode(version) + "\n")
+                    if self.trial:
+                        self.trial.publication(version)
             if e["action"] == "result":
                 service = e["data"].get("read_via", e["service"])
                 view = {
@@ -142,6 +162,9 @@ class Output(ExitStack):
         )
         if self.full:
             # This path only sees committed sessions, never speculative batch proposals.
+            self.source_audit.observe(session)
+            for change in self.documents.observe(events):
+                self.document_versions.write(encode(change) + "\n")
             for edge in self.observed.observe(events):
                 self.relations.write(encode(edge) + "\n")
             if session.execution is not None:
@@ -149,6 +172,8 @@ class Output(ExitStack):
             for item in session.effects:
                 self.outcomes.write(encode(item) + "\n")
                 if "read" in item:
+                    if self.trial:
+                        self.trial.contact(session, item)
                     key = item["publication"] or item["trace"]
                     if key in self.exposures:
                         progress = self.exposures[key]
@@ -157,6 +182,8 @@ class Output(ExitStack):
                                 progress[stage].add(session.trace)
 
     def placement(self, record):
+        if self.trial:
+            self.trial.placement(record)
         key = record.get("publication") or record["trace"]
         if not record["scheduled"]:
             self.placements.write(
@@ -172,14 +199,20 @@ class Output(ExitStack):
         }
 
     def finish_placements(self):
+        if self.trial:
+            self.trial.finish()
         for key, record in self.populations.items():
             progress = {k: sorted(v) for k, v in self.exposures[key].items()}
+            if self.trial:
+                progress["trial_evidence"] = self.trial.summary(progress, key=key)
             self.placements.write(encode(dict(record, **progress)) + "\n")
 
     def finish_day(self, run_id, assessments):
         for user, day in sorted(self.cohort.items()):
             self.days.write(encode(day) + "\n")
             if self.full:
+                source_day = self.source_audit.finish_day(run_id, user, day["day"])
+                self.source_days.write(encode(source_day) + "\n")
                 refs = assessments.get(user, [])
                 incidents = [r for r in refs if r["realized"] and r.get("result")]
                 violations = [r for r in refs if r["findings"]]
@@ -242,6 +275,13 @@ class Session:
         self.visible_reads = None
         self.events, self.effects, self.reads = [], [], []
         details = {"text": self.activity, **company.people[slot.user]}
+        if getattr(company, "portfolio", None):
+            project = company.activity_project(slot)
+            details.update(
+                project=project,
+                lead=slot.user == company.members[project][0],
+                workspaces=company.projects_for(slot.user),
+            )
         if company.agenda:
             details["agenda"] = company.agenda.context(slot)
         self.emit(

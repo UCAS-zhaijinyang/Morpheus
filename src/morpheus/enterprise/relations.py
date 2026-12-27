@@ -94,7 +94,7 @@ def matches_lookup(name, args, read, *, explicit=False):
         return False
     if name == "tiny_rag_search":
         if (
-            kind != "rag"
+            kind not in {"rag", "directory_entry"}
             or set(args) != {"query"}
             or not isinstance(args["query"], str)
         ):
@@ -152,7 +152,12 @@ class ObservedRelations:
         if scope and edge["relation"] != "EDITS":
             # The last employee to publish globally may have addressed a
             # different reader. Match only the newest version for this one.
-            shared = self._latest.get((key, ("project", project)))
+            projects = project if isinstance(project, list) else [project]
+            shared = max(
+                (self._latest.get((key, ("project", pid))) for pid in projects),
+                key=lambda row: row[0] if row else 0,
+                default=None,
+            )
             personal = self._latest.get((key, ("employee", edge["employee_id"])))
             source = max((shared, personal), key=lambda row: row[0] if row else 0)
         else:
@@ -223,7 +228,8 @@ class ObservedRelations:
                             reads.pop(ref, ()),
                             descriptions,
                             registry[service],
-                            events[0]["data"].get("project"),
+                            events[0]["data"].get("workspaces")
+                            or events[0]["data"].get("project"),
                             assigned,
                         )
                     )

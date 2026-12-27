@@ -147,9 +147,10 @@ def _scenario_departments():
     if not path.is_file():
         return ()
     from morpheus.planning.workplace import CATALOG, VERSION
+    from morpheus.planning import matrix
 
     manifest = json.loads(path.read_text())
-    if manifest.get("schedule_version") != VERSION:
+    if manifest.get("schedule_version") not in (VERSION, *matrix.VERSIONS):
         return ()
     return tuple(CATALOG[manifest["scenario"]])
 

@@ -9,6 +9,7 @@ from illustrated_agents import Response
 
 from morpheus.model.tinyagent import ModelLengthError, RelayTurnRejected
 from . import WORK_CONTEXT
+from . import brief
 from .audit import encode
 
 
@@ -56,10 +57,17 @@ def plan_key(company, slots, placements, provider):
             WORK_CONTEXT,
             company.resolve_mentions,
             company.resource_digest,
+            *([fingerprint(company.portfolio)] if company.portfolio else []),
+            *([company.matrix_version] if company.core_interactions else []),
+            *(
+                [fingerprint(brief.signature(company, slots))]
+                if getattr(company, "evidence_brief", None) else []
+            ),
             sorted(company.weekly_goals.items()),
             sorted(company.planning_protocols.items()),
             [asdict(slot) for slot in slots],
             [asdict(p) for p in placements],
+            *([company.trial] if getattr(company, "trial", None) else []),
             *(
                 [company.agenda.digest(slots), company.agenda.entity_digest(slots)]
                 if company.agenda

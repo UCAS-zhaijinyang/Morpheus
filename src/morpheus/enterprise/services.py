@@ -5,6 +5,9 @@ from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import re
 
+from .contributions import document_change
+from .materials import starter_materials
+
 # kind, restricted asset, everyday project asset
 INDUSTRIES = {
     "internet": {
@@ -181,6 +184,8 @@ class Company:
 
     def __init__(self, industry, profiles, seed=17):
         self.industry, self.seed = industry, seed
+        self.portfolio = None
+        self.matrix_version = None
         self.people = {}
         teams = defaultdict(list)
         for p in profiles:
@@ -231,6 +236,12 @@ class Company:
                         lead=lead,
                         maintainer=maintainer,
                     )
+                samples = [
+                    starter_materials(
+                        industry, project, edition, number(seed, industry, project, edition)
+                    )
+                    for edition in (1, 2)
+                ]
                 for kind, titles in INDUSTRIES[industry].items():
                     for i, title in enumerate(titles):
                         for copy in range(2):
@@ -250,7 +261,7 @@ class Company:
                                 level,
                                 protected=copy == 1,
                                 retained=kind in FILES and i == 0 and copy == 0,
-                                content=f"{title} / {project} / edition {copy + 1}",
+                                content=samples[copy][title],
                             )
                             if kind == "config":
                                 a.stage = "standard"
@@ -271,6 +282,10 @@ class Company:
         if not source.keys() <= departments:
             raise ValueError("unknown department in resource file")
         for project, team in self.members.items():
+            if self.portfolio and project in self.portfolio["projects"]:
+                # Membership in a joint project does not grant access to a
+                # department's original records, even those of its project lead.
+                continue
             department = self.people[team[0]]["department"]
             if department not in source:
                 continue
@@ -307,8 +322,9 @@ class Company:
 
     def access(self, user, asset):
         """The same live ACL drives service dispatch and the employee's workspace."""
-        member = user in self.members[asset.project]
-        manager = user == asset.owner or (member and self.people[user]["lead"])
+        team = self.members[asset.project]
+        member = user in team
+        manager = user == asset.owner or (member and user == team[0])
         write = (
             manager or (member and user not in asset.revoked) or user in asset.editors
         )
@@ -371,9 +387,17 @@ class Company:
             **self.modification_scope(member, asset),
         )
 
+    def activity_project(self, slot):
+        """A missing source does not change the assigned team or grant membership."""
+        if self.portfolio and self.agenda is not None:
+            pid = self.agenda.project_for(slot)
+            if slot.user in self.members.get(pid, ()):
+                return pid
+        return self.people[slot.user]["project"]
+
     def activity_context(self, slot):
         """Resolve only literal schedule mentions. A known contact gains no access."""
-        ctx = self.context(slot.user)
+        ctx = self.context(slot.user, self.activity_project(slot))
         goals = self.weekly_goals.get((slot.week, slot.user))
         if goals:
             ctx["weekly_goals"] = goals
@@ -410,8 +434,9 @@ class Company:
                 return uid
             nonce += 1
 
-    def can_publish(self, editor, reader, medium):
-        if editor not in self.team(reader):
+    def can_publish(self, editor, reader, medium, project=None):
+        team = self.team(reader) if project is None else self.members.get(project, ())
+        if editor not in team or reader not in team:
             return False
         if medium in ("preference", "bookmark"):
             return editor == reader
@@ -454,12 +479,31 @@ class Company:
     def team(self, user):
         return self.members[self.people[user]["project"]]
 
+    @property
+    def core_interactions(self):
+        """Keep archived calendars on their original retrieval and planning rules."""
+        return self.portfolio is not None and self.matrix_version != "matrix-v1"
+
+    def projects_for(self, user):
+        """The department workspace and actual project memberships, in roster order."""
+        home = self.people[user]["project"]
+        if not self.portfolio:
+            return [home]
+        return [
+            home,
+            *(
+                pid
+                for pid in self.portfolio["projects"]
+                if user in self.members.get(pid, ())
+            ),
+        ]
+
     def context(self, user, project=None):
         p = self.people[user]
         project = project or p["project"]
-        if user not in self.members[project]:
+        if user not in self.members.get(project, ()):
             raise ValueError("not a project member")
-        return dict(
+        ctx = dict(
             employee=user,
             **p,
             project_lead=self.members[project][0],
@@ -469,6 +513,33 @@ class Company:
             previous_collaborators=sorted(self.collaborations[user]),
             policy=POLICY,
         )
+        if self.portfolio and project in self.portfolio["projects"]:
+            profile = self.portfolio["employees"][user]
+            assignment = profile["assignments"][project]
+            brief = self.portfolio["projects"][project]
+            ctx.update(
+                project=project,
+                lead=user == self.members[project][0],
+                project_assignment={
+                    **{k: brief[k] for k in ("title", "goal") if k in brief},
+                    **{
+                        k: assignment[k]
+                        for k in ("role", "responsibility", "collaborators")
+                        if k in assignment
+                    },
+                    **{
+                        k: profile[k]
+                        for k in (
+                            "skills",
+                            "work_habit",
+                            "delegation_preference",
+                            "review_preference",
+                        )
+                        if k in profile
+                    },
+                },
+            )
+        return ctx
 
     def inventory(self, user):
         return [
@@ -485,6 +556,17 @@ class Company:
             return recent
         agenda = self.agenda.context(slot)
         delivery = agenda.get("delivery") or {}
+        follow_up = agenda.get("follow_up", {})
+        if follow_up.get("reference"):
+            for message in reversed(mailbox):
+                if (
+                    message["reference"] == follow_up["reference"]
+                    and message["sender"] == follow_up["contact"]
+                    and message not in recent
+                ):
+                    recent.insert(0, message)
+                    break
+            return recent
         if agenda.get("side") != "review" or delivery.get("via") != "send_mail":
             return recent
         # A reference alone cannot stand in for a delivered message. Use only
@@ -546,6 +628,7 @@ class Company:
         ):
             return {"status": "denied"}, None
         before = a.metadata()
+        original = a.content
         receipt = dict(status="ok", operation=name, resource=a.id, reference=reference)
         if recipient:
             receipt["recipient"] = recipient
@@ -623,6 +706,18 @@ class Company:
         after = a.metadata()
         receipt["revision"] = a.revision
         receipt["changed"] = delivered or before != after
+        if (
+            self.portfolio
+            and a.project in self.portfolio["projects"]
+            and name in ("edit_file", "delete_file")
+            and receipt["changed"]
+        ):
+            mode = "append" if "appended_to" in receipt else "replace"
+            if a.deleted:
+                mode = "delete"
+            receipt["document_change"] = document_change(
+                a.project, before["revision"], original, a.content, mode
+            )
         if name == "share_file" and not receipt["changed"]:
             receipt["unchanged_reason"] = (
                 "recipient_is_owner"

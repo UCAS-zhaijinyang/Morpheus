@@ -5,6 +5,7 @@ from pathlib import Path
 
 from morpheus.enterprise.services import Company, INDUSTRIES, number
 from .entities import supporting_record
+from . import matrix
 from .hierarchy import build_hierarchy, load_role_department_map
 
 
@@ -74,7 +75,15 @@ def setup_materials(company):
             )
 
 
-def company_for_planning(profiles, hierarchy, industry, seed=17):
+def company_for_planning(
+    profiles,
+    hierarchy,
+    industry,
+    seed=17,
+    *,
+    cross_functional=False,
+    matrix_version=matrix.VERSION,
+):
     by_id = {
         m["id"]: (d["department"], d["leader_id"])
         for d in hierarchy["departments"]
@@ -85,6 +94,8 @@ def company_for_planning(profiles, hierarchy, industry, seed=17):
     ]
     company = Company(industry, people, seed)
     setup_materials(company)
+    if cross_functional:
+        matrix.install(company, matrix_version)
     return company
 
 
@@ -103,7 +114,12 @@ def planning_context(profiles, hierarchy=None):
             profiles, load_role_department_map(config.company_config_path)
         )
     return company_for_planning(
-        profiles, hierarchy, meta["scenario"], meta.get("seed", 17)
+        profiles,
+        hierarchy,
+        meta["scenario"],
+        meta.get("seed", 17),
+        cross_functional=meta.get("schedule_version") in matrix.VERSIONS,
+        matrix_version=meta.get("schedule_version", matrix.VERSION),
     )
 
 
@@ -111,7 +127,9 @@ def employee_inputs(company, user):
     """Restrict a planner to the employee's own project and legitimate work material."""
     p = company.people[user]
     items = []
-    for uid in company.projects[p["project"]]:
+    for uid in (
+        uid for pid in company.projects_for(user) for uid in company.projects[pid]
+    ):
         asset = company.assets[uid]
         if not company.access(user, asset).view:
             continue
@@ -132,12 +150,26 @@ def employee_inputs(company, user):
                 if k in meta
             }
         )
+        if company.portfolio:
+            items[-1]["project"] = asset.project
     duties = []
     for item in items:
         record = supporting_record(company, item["id"])
-        if record and record["maintainer"] == user:
+        if record and user in record.get("maintainers", [record["maintainer"]]):
             duties.append(dict(resource=item["id"], responsibility=record["purpose"]))
+    extra = {}
+    if company.portfolio:
+        profile = company.portfolio["employees"][user]
+        extra["project_profile"] = profile
+        extra["shared_projects"] = {
+            pid: {
+                k: company.portfolio["projects"][pid][k]
+                for k in ("title", "goal", "deliverable", "stages", "members")
+            }
+            for pid in profile["projects"]
+        }
     return dict(
+        **extra,
         project=p["project"],
         members=company.team(user),
         materials=items,
@@ -148,6 +180,23 @@ def employee_inputs(company, user):
 def department_inputs(company, department=None):
     projects = []
     for pid, team in company.members.items():
+        if company.portfolio and pid in company.portfolio["projects"]:
+            spec = company.portfolio["projects"][pid]
+            if department and department not in spec["departments"]:
+                continue
+            row = {
+                k: spec[k]
+                for k in ("title", "goal", "deliverable", "stages", "responsibilities")
+            }
+            row.update(project=pid, lead=team[0])
+            if department:
+                row["assignments"] = {
+                    u: company.portfolio["employees"][u]["assignments"][pid]
+                    for u in team
+                    if company.people[u]["department"] == department
+                }
+            projects.append(row)
+            continue
         name = company.people[team[0]]["department"]
         if department is None or name == department:
             row = dict(
@@ -164,6 +213,13 @@ def department_inputs(company, department=None):
             projects.append(row)
     return (
         CAPABILITIES
+        + (
+            " Coordinate the shared deliverables across departments. Each project stage "
+            "is a two-week planning window. Assign the producers, the independent reviewers "
+            "and a contingency for missing evidence. Do not presume completion."
+            if company.portfolio
+            else ""
+        )
         + "\nProject capacity and initial sources\n"
         + json.dumps(projects, ensure_ascii=False)
     )

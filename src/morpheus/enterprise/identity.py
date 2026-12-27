@@ -9,6 +9,14 @@ from .planning import MEDIA
 VALID_DAYS = {"minutes": 4, "recap": 4, "handover": 4, "checklist": 5, "directory": 5}
 PRIVATE_MEDIA = {"preference", "bookmark"}
 SERVICE_MEDIA = {"description", "binding"}
+CORE_SURFACES = ("prompt", "rag", "skill", "memory", "tool")
+
+
+def core_surface(entity_type):
+    """Group raw entity types for research without changing their identities."""
+    if entity_type == "directory_entry":
+        return "rag"
+    return entity_type if entity_type in CORE_SURFACES else None
 
 
 PERSONAL_ACTIONS = {
@@ -23,9 +31,11 @@ PERSONAL_ACTIONS = {
 }
 
 
-def audience(company, user, medium, op):
+def audience(company, user, medium, op, resource=None):
     if op in PERSONAL_ACTIONS or medium in PRIVATE_MEDIA:
         return "employee", user
+    if resource is not None:
+        return "project", company.assets[resource].project
     return "project", company.people[user]["project"]
 
 
@@ -38,7 +48,9 @@ def identity(company, user, medium, op, resource):
     """Name the record. Addressing, subject and revision belong to each edition."""
     if not resource:
         raise ValueError("workspace records require a business resource")
-    project = company.people[user]["project"]
+    # An employee may work in several projects. Their home department cannot
+    # identify a shared record or split it into one copy per contributor.
+    project = company.assets[resource].project
     parts = (company.industry, project, medium, resource)
     if medium in PRIVATE_MEDIA:
         return _path(*parts, user)

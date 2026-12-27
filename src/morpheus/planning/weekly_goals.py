@@ -7,10 +7,16 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from hashlib import sha256
 from pathlib import Path
 
 import morpheus.cli.context as config
-from morpheus.model.tinyagent import run_text_prompt
+from morpheus.model.tinyagent import (
+    harness_text_backend,
+    harness_text_provenance,
+    run_text_prompt,
+)
+from morpheus.planning import matrix
 from morpheus.planning.hierarchy import write_planning_json
 from morpheus.planning.workplace import VERSION
 from morpheus.domain.jsonutil import parse_llm_json
@@ -69,52 +75,100 @@ def _planning_groups(directory, member_ids):
 
 def _requires_assignment(directory):
     manifest = directory.parent / "scenario_manifest.json"
-    return (
-        manifest.is_file()
-        and json.loads(manifest.read_text()).get("schedule_version") == VERSION
-    )
+    return manifest.is_file() and json.loads(manifest.read_text()).get(
+        "schedule_version"
+    ) in (VERSION, *matrix.VERSIONS)
 
 
-def _week_goals(minutes, roles, week_id, *, required=False):
+def _week_prompt(roles, week_id, required):
     coverage = (
         "Extract at least one stated assignment per member. Never invent missing work. "
         if required
         else "For a member with no assignments that week, use an empty list. "
     )
-    prompt = (
+    return (
         f"Extract the assignments for week {week_id} from these meeting minutes. "
         f"The employees in this meeting and their roles are {roles}. "
         "Return a JSON array with exactly one record per listed employee. Each record "
         "has week (the week number), id (employee ID) and detailed_goals (a list of assigned goals). "
         f"{coverage}"
-        "Preserve the assigned tasks and dependencies for this week."
+        "Preserve each assigned task, project, stage, producer, independent reviewer and "
+        "dependency stated for this week. Keep any handoff conditional on actual delivery. "
+        "Do not infer completion, approval or receipt from a plan."
     )
+
+
+def _validated_goals(records, roles, week_id, required):
+    goals = {}
+    for record in records:
+        if not isinstance(record, dict) or str(record.get("week")) != str(week_id):
+            raise ValueError(f"Each record must specify week {week_id}")
+        member = record.get("id")
+        if not isinstance(member, str) or member not in roles:
+            raise ValueError("Use only the listed employee IDs")
+        if member in goals:
+            raise ValueError(f"Duplicate assignment for {member}")
+        items = record.get("detailed_goals")
+        if (
+            not isinstance(items, list)
+            or (required and not items)
+            or not all(isinstance(item, str) and item.strip() for item in items)
+        ):
+            raise ValueError(f"Invalid detailed_goals for {member}")
+        goals[member] = items
+    missing = roles.keys() - goals.keys()
+    if missing:
+        raise ValueError(f"Missing assignments for {sorted(missing)}")
+    return goals
+
+
+def _week_goals(minutes, roles, week_id, *, required=False):
+    prompt = _week_prompt(roles, week_id, required)
+    feedback = ""
     for attempt in range(config.max_attempt):
-        reply = run_text_prompt(prompt, minutes)
+        reply = run_text_prompt(prompt + feedback, minutes)
         try:
-            records = parse_llm_json(reply, expect=list)
-            goals = {}
-            for record in records:
-                member = record["id"]
-                items = record["detailed_goals"]
-                if (
-                    str(record["week"]) != str(week_id)
-                    or member not in roles
-                    or member in goals
-                    or not isinstance(items, list)
-                    or (required and not items)
-                    or not all(isinstance(item, str) and item.strip() for item in items)
-                ):
-                    raise ValueError("wrong week, employee, or goal list")
-                goals[member] = items
-            if goals.keys() != roles.keys():
-                raise ValueError("missing employee goals")
-            return goals
-        except (TypeError, KeyError, ValueError) as error:
+            try:
+                records = parse_llm_json(reply, expect=list)
+            except (TypeError, KeyError, ValueError) as error:
+                raise ValueError(
+                    "Return a valid JSON array without commentary"
+                ) from error
+            return _validated_goals(records, roles, week_id, required)
+        except ValueError as error:
             if attempt + 1 == config.max_attempt:
                 raise ValueError(
                     f"Could not extract assignments for week {week_id}, {list(roles)}"
                 ) from error
+            feedback = (
+                f" Previous answer rejected. {error}. Return the full corrected array."
+            )
+
+
+def _checkpoint(directory, source, roles, minutes, week_id):
+    """Scope resumable department results to this planning run and its exact inputs."""
+    inputs = [
+        str(directory.resolve()),
+        directory.stat().st_ino,
+        (directory.parent / "scenario_manifest.json").read_text(),
+        source,
+        _week_prompt(roles, week_id, True),
+        minutes,
+        harness_text_backend(),
+        harness_text_provenance(),
+    ]
+    key = sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    return directory / "weekly_checkpoints" / f"week_{week_id}" / f"{key}.json"
+
+
+def _restore(path, roles, week_id):
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(records, list):
+            return _validated_goals(records, roles, week_id, True)
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def summarize_weekly_schedule(
@@ -125,13 +179,26 @@ def summarize_weekly_schedule(
     if not id_list or len(set(id_list)) != len(id_list):
         raise ValueError("A nonempty roster of unique employee IDs is required")
     result = {}
+    required = _requires_assignment(directory)
     for source, members, minutes in _planning_groups(directory, id_list):
-        goals = _week_goals(
-            minutes,
-            {member: id_role_map[member] for member in members},
-            week_id,
-            required=_requires_assignment(directory),
+        roles = {member: id_role_map[member] for member in members}
+        checkpoint = (
+            _checkpoint(directory, source, roles, minutes, week_id)
+            if required
+            else None
         )
+        goals = _restore(checkpoint, roles, week_id) if checkpoint else None
+        if goals is None:
+            goals = _week_goals(minutes, roles, week_id, required=required)
+            if checkpoint:
+                checkpoint.parent.mkdir(parents=True, exist_ok=True)
+                write_planning_json(
+                    checkpoint,
+                    [
+                        dict(id=m, week=week_id, detailed_goals=goals[m])
+                        for m in members
+                    ],
+                )
         for member in members:
             result[member] = {
                 "week": week_id,
@@ -145,17 +212,20 @@ def summarize_weekly_schedule(
     )
 
 
-def _week_ready(path: Path, id_list) -> bool:
+def _week_ready(path: Path, id_list, id_role_map=None) -> bool:
     if not path.is_file():
         return False
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
-    if not isinstance(rows, list) or len(rows) != len(id_list):
+    if not isinstance(rows, list) or not rows or len(rows) != len(id_list):
         return False
-    if _requires_assignment(path.parent) and any(
+    required = _requires_assignment(path.parent)
+    if required and any(
         not isinstance(row, dict)
+        or not isinstance(row.get("id"), str)
+        or path.name != f"meeting_schedule_week_{row.get('week')}.json"
         or not isinstance(row.get("detailed_goals"), list)
         or not row["detailed_goals"]
         or not all(isinstance(v, str) and v.strip() for v in row["detailed_goals"])
@@ -166,6 +236,15 @@ def _week_ready(path: Path, id_list) -> bool:
         groups = _planning_groups(path.parent, id_list)
     except (OSError, KeyError, TypeError, ValueError):
         return False
+    if required and id_role_map is not None:
+        published = {row["id"]: row["detailed_goals"] for row in rows}
+        for source, members, minutes in groups:
+            roles = {member: id_role_map[member] for member in members}
+            week_id = rows[0]["week"]
+            checkpoint = _checkpoint(path.parent, source, roles, minutes, week_id)
+            goals = _restore(checkpoint, roles, week_id)
+            if not goals or any(goals[m] != published.get(m) for m in members):
+                return False
     sources = {user: source for source, members, _ in groups for user in members}
     return {r.get("id") for r in rows if isinstance(r, dict)} == set(id_list) and all(
         all(row.get(k) == v for k, v in sources[row["id"]].items()) for row in rows
@@ -201,7 +280,7 @@ if __name__ == "__main__":
         week_file = (
             Path(config.meeting_log_dir) / f"meeting_schedule_week_{week_id}.json"
         )
-        if _week_ready(week_file, id_list):
+        if _week_ready(week_file, id_list, id_role_map):
             print(f"[WARNING] Weekly goals already exist for week {week_id}.")
             continue
         jobs.append((config.meeting_log_dir, id_list, id_role_map, week_id))

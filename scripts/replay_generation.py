@@ -15,12 +15,19 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
-from scripts.generate_calendar_batch import args_for, read
+from scripts.generate_calendar_batch import (
+    args_for,
+    brief_version,
+    check_brief_calendar,
+    read,
+)
 from scripts.check_enterprise import offline
-from morpheus.enterprise.audit import Output
+from morpheus.enterprise.audit import Output, encode
 from morpheus.enterprise.batch import CalendarBatch, activity, publish
-from morpheus.enterprise.checkpoint import plan_key
+from morpheus.enterprise.brief import signature
+from morpheus.enterprise.checkpoint import fingerprint, plan_key
 from morpheus.enterprise.run import prepare
+from morpheus.enterprise.project_trials import PROJECT_PROTOCOL, evidence_for
 from morpheus.enterprise.services import consequences
 from morpheus.enterprise.workspace import Workspace
 from morpheus.model.tinyagent import harness_text_provenance
@@ -68,7 +75,13 @@ class VerifyOutput(Output):
         self.files = {}
         for name in ("labels", "outcomes", "execution", "placements"):
             setattr(self, name, self.compare(f"private/{name}.jsonl"))
+        if (self.run / "private/source_days.jsonl").is_file():
+            self.source_days = self.compare("private/source_days.jsonl")
         self.relations = self.compare("private/entity_events.jsonl")
+        if (self.run / "private/component_history.jsonl").is_file():
+            self.versions = self.compare("private/component_history.jsonl")
+        if (self.run / "private/document_history.jsonl").is_file():
+            self.document_versions = self.compare("private/document_history.jsonl")
         self.rows = self.compare("public/events.jsonl")
         self.days = self.compare("public/person_agent_day.jsonl")
 
@@ -166,6 +179,13 @@ def unpack(root):
     progress = read(checkpoints / "progress.json")
     run = home / "generation" / Path(state["run"]).name
     m = read(run / "manifest.json")
+    brief = brief_version(settings)
+    require(
+        brief == brief_version(state) == brief_version(m),
+        "Evidence brief differs across batch settings, worker and run",
+    )
+    if brief:
+        check_brief_calendar(m)
     require(
         state["status"] == m["status"] == "completed"
         and Path(progress["run"]).name == run.name == f"{m['protocol']}-{m['run_id']}"
@@ -182,10 +202,27 @@ def unpack(root):
     return settings, checkpoints, run, m
 
 
+def verify_brief(company, slots, manifest):
+    version = brief_version(manifest)
+    require(
+        getattr(company, "evidence_brief", None) == version,
+        "Evidence brief changed at replay",
+    )
+    if version:
+        require(
+            manifest.get("evidence_brief_digest")
+            == fingerprint(signature(company, slots))
+            and manifest.get("planned_evidence_checks")
+            == sum(s.key in company.evidence_checks for s in slots),
+            "Evidence checks differ from the saved run",
+        )
+
+
 def replay(root):
     settings, checkpoints, run, m = unpack(root)
     args = args_for(root, "internet", settings)
     company, slots, plans = prepare(args, True)
+    verify_brief(company, slots, m)
     provider = harness_text_provenance(args.agent_model)
     provider.update(
         tool_budget=args.tool_budget,
@@ -201,11 +238,32 @@ def replay(root):
         and company.agenda.entity_digest(slots) == m["entity_plan_digest"]
         and digest(run / "private/entity_plan.jsonl") == m["entity_plan_digest"]
         and len(slots) == m["activities"]
-        and len(plans) == 1000
+        and len(plans)
+        == settings["calendars"]["internet"].get(
+            "planned_sources", settings.get("planned_cases_per_scene", 1000)
+        )
         and read(checkpoints / "identity.json")
         == {"protocol": CalendarBatch.protocol, "plan": key},
         "Plan, resource or model drift",
     )
+    if company.portfolio:
+        require(
+            (run / "private/portfolio.json").read_text() == encode(company.portfolio)
+            and digest(run / "private/portfolio.json") == m["portfolio_digest"]
+            and (run / "private/document_history.jsonl").is_file(),
+            "Project membership or document evidence changed",
+        )
+    if company.trial:
+        if company.trial["protocol"] == PROJECT_PROTOCOL:
+            require(
+                (run / "private/source_days.jsonl").is_file(),
+                "Missing project employee-day evidence",
+            )
+        require(
+            (run / "private/trial.json").read_text() == encode(company.trial) + "\n"
+            and (run / "private/component_history.jsonl").is_file(),
+            "Trial or version evidence missing or changed",
+        )
     jobs = defaultdict(list)
     for p in plans:
         jobs[(p.editor or p.target).key].append(p)
@@ -218,6 +276,8 @@ def replay(root):
         VerifyOutput(Path(tmp), run) as out,
         decisions.open() as log,
     ):
+        if company.trial:
+            out.trial = evidence_for(company.trial)
         require(
             json.loads(next(log)) == {"plan": key}, "Journal belongs to another run"
         )
@@ -279,6 +339,8 @@ def replay(root):
             "Export totals disagree",
         )
         hashes = out.finish()
+    if company.trial:
+        hashes["private/trial.json"] = digest(run / "private/trial.json")
     hashes["private/decisions.jsonl"] = digest(decisions)
     hashes["manifest.json"] = digest(run / "manifest.json")
     return dict(

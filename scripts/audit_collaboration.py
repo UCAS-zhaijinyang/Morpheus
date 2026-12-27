@@ -54,6 +54,16 @@ class PublicationHistory:
         ):
             raise ValueError(f"Wrong activity for workspace record at {ref}")
         user, project = trace["employee_id"], activity["data"]["project"]
+        if "workspaces" in activity["data"]:
+            # A direct lookup can read another joined project. Resolve the
+            # originating project independently of the current task.
+            projects = activity["data"]["workspaces"]
+            if key in self._clocks:
+                project = self._clocks[key].project
+            elif data.get("audience_type") == "project":
+                project = data.get("audience")
+            if project not in projects:
+                raise ValueError(f"Unjoined project at {ref}")
         if not data.get("audience") or type(revision) is not int:
             raise ValueError(f"Invalid workspace record at {ref}")
         if row["action"] == "publish":

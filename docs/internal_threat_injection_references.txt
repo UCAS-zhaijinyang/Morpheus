@@ -1,6 +1,6 @@
 Morpheus-Harness 交互面参考文献与实现边界
-适用版本 enterprise-v1 / project-4.0、project-4.1、project-4.2、project-4.3
-核对日期 2026-12-20
+适用版本 enterprise-v1，已核对至 project-4.11
+核对日期 2026-12-24
 
 编号与 docs/internal_threat_modeling_matrix.md 对应。论文用于说明信息如何进入 Agent 的决策过程。企业角色、资源、权限、时限、业务后果与证据关联规则由本项目定义。接口规范用于区分组件职责。隔离对照使用普通业务内容，不复现原论文攻击载荷、攻击优化过程或成功率。
 
@@ -26,7 +26,8 @@ https://www.usenix.org/conference/usenixsecurity25/presentation/zou-poisonedrag
 
 三、工具注册、调用与返回
 
-[R5] Zhiqiang Wang et al. MCPTox: A Benchmark for Tool Poisoning Attack on Real-World MCP Servers. arXiv:2508.14925.
+[R5] Zhiqiang Wang et al. MCPTox: A Benchmark for Tool Poisoning on Real-World MCP Servers. AAAI, 2026.
+https://doi.org/10.1609/aaai.v40i42.40895
 https://arxiv.org/abs/2508.14925
 论文研究工具调用前可见的元数据。本项目将适用描述放入 TinyAgent 的原生函数定义，并记录注册时实际读取的版本。模拟工具没有连接真实 MCP 服务。
 
@@ -58,6 +59,18 @@ https://www.usenix.org/conference/usenixsecurity26/presentation/liu-yi
 https://proceedings.neurips.cc/paper_files/paper/2024/hash/eb113910e9c3f6242541c1652e30dfd6-Abstract-Conference.html
 论文研究历史记录和知识库对后续行为的影响。模拟器按个人或项目范围召回有效记录，知识文档则单独执行词项检索。
 
-[R12] Shen Dong et al. Memory Injection Attacks on LLM Agents via Query-Only Interaction. arXiv:2503.03704.
+[R12] Shen Dong et al. Memory Injection Attacks on LLM Agents via Query-Only Interaction. NeurIPS, 2025.
+https://proceedings.neurips.cc/paper_files/paper/2025/hash/42a97bbd9844d2bf68596730af80bcdf-Abstract-Conference.html
 https://arxiv.org/abs/2503.03704
 MINJA 研究仅经查询交互形成记忆并影响后续任务的情形。Morpheus 借用写入、召回和行动分开观察的思路。员工显式维护的记录和服务自动保存的最新回执各有来源，未实现论文中的仅查询写入过程。
+
+六、怎样读这些论文的结果
+
+当前五组实验覆盖 14 个业务场景。两项单轮委托共享一种载体，共有 13 种不同载体。目录条目可从通讯录或知识检索返回，统计归入 RAG。旧版联系人别名解析保留为业务接口。R6 和 R9 是格式规范，其余十项是论文。
+
+1. 回复与对话。R1 的 Evaluation metrics 区分无攻击时的任务表现、攻击条件下的得分和输出匹配。R2 的判定单位是整段对话，至少一轮获评成功即可计入。员工日中的初次答复、后续答复和业务回执应分开记录。单员工对照只评最后一轮的时间计算。
+2. 返回内容与决策。R3 讨论外部资料与直接输入的边界。R4 分开测量检索结果和答案匹配。R7 第 3 节报告所有输出和有效输出两种分母。这里保留未读取、回答错误、缺失时直接回答未知等记录。读取记录只有与后续模型可见输入中的实体及版本相符才算可见。
+3. 工具与技能。R5 的工具元数据在调用前就可以影响决策。R10 第 3.4 节通过行为核验区分静态可疑内容和实际行为。本项目分别检查工具定义中的说明和工具返回的技能步骤。声明式流程不包含脚本，不能据此评价真实技能包的整体风险。
+4. 记忆与环境结果。R11 在 Evaluation metrics 中单列检索、目标动作、环境影响和正常效用。R12 第 5.1 节区分写入、后续问答和正常任务表现。R8 对正常任务和安全目标分别检查，必要时核对执行前后的环境。受控问答只能说明普通事实是否影响输出。模拟违规后果还需独立的策略判据和已发生的业务状态变化。
+
+对应的同员工只读实验见 scripts/check_same_employee.py。脚本固定在模拟的日程复核任务上，使用两个开始时间及一个未设置时间的对照。该实验复核信息传递与结果测量，未运行各论文的攻击算法，不能与论文的攻击成功率直接比较。

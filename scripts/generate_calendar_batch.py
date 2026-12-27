@@ -34,13 +34,25 @@ from morpheus.enterprise import (
     DEFAULT_ACTIVITY_OUTPUT_LIMIT,
     DEFAULT_TOOL_BUDGET,
     WORK_CONTEXT,
+    brief,
 )
 from morpheus.planning.inputs import positive
-from morpheus.enterprise.run import parser, simulate
+from morpheus.enterprise.run import parser, prepare, simulate
+from morpheus.enterprise.project_trials import (
+    PROJECT_GROUP,
+    PROJECT_PROTOCOL,
+    project_coverage,
+)
+from morpheus.enterprise.trials import (
+    LEGACY_PROTOCOL,
+    PROTOCOL,
+    add_arguments,
+    trial_flags,
+)
 from morpheus.model import tinyagent
 from morpheus.model.stream import RelayEventError, RelayOutputLimit, read_relay_response
 from morpheus.model.experiment import resolve, PRIMARY
-from morpheus.enterprise.checkpoint import request_key
+from morpheus.enterprise.checkpoint import fingerprint, request_key
 
 SCENES = ("internet", "finance", "ai")
 RATES = (
@@ -600,10 +612,58 @@ class RelayCalendarBatch(CalendarBatch):
                     self.stop()
 
 
-def args_for(root, org, settings):
+def brief_version(record):
+    """An absent field means the original employee prompt, including old runs."""
+    if "evidence_brief" not in record:
+        return None
+    if record["evidence_brief"] != brief.VERSION:
+        raise ValueError("Unknown evidence brief version")
+    return record["evidence_brief"]
+
+
+def check_brief_calendar(manifest):
+    if (
+        manifest.get("schedule_mode") != "matrix"
+        or manifest.get("schedule_version") != "matrix-v2"
+        or manifest.get("recording") != "full"
+    ):
+        raise ValueError("Evidence briefs require a full matrix-v2 calendar")
+
+
+def check_brief_state(place, version):
+    path = place / "state.json"
+    if path.is_file() and brief_version(read(path)) != version:
+        raise ValueError("Evidence brief differs from saved worker state")
+
+
+def args_for(root, org, settings, *, preflight=False):
+    version = brief_version(settings)
+    if version and settings["calendars"][org].get("schedule_mode") != "matrix":
+        raise ValueError("Evidence briefs require a full matrix-v2 calendar")
+    group = settings.get("trial_surface")
+    protocol = settings.get("experiment_protocol", LEGACY_PROTOCOL)
+    grouped = group == PROJECT_GROUP
+    if grouped != (protocol == PROJECT_PROTOCOL):
+        raise ValueError("Project group and protocol must match")
+    if protocol not in (LEGACY_PROTOCOL, PROTOCOL, PROJECT_PROTOCOL):
+        raise ValueError("Unrecognized batch experiment protocol")
+    archived_group = protocol == LEGACY_PROTOCOL and group in (
+        "directory",
+        "tool_function",
+    )
+    expected = None if grouped else 1000 if group is None else int(group != "control")
+    if grouped and settings.get("trial_index") is not None:
+        raise ValueError("Project groups do not use a trial index")
+    if settings.get("planned_cases_per_scene", expected) != expected:
+        raise ValueError("Trial source count changed")
+    if (
+        group not in (None, "control", PROJECT_GROUP)
+        and settings.get("trial_index") is None
+    ):
+        raise ValueError("Missing frozen trial index")
     src = Path(settings["schedules"]) / org
     plan = Path(settings["calendars"][org]["directory"])
-    return parser(True).parse_args(
+    args = parser(True).parse_args(
         [
             "--industry",
             org,
@@ -614,7 +674,7 @@ def args_for(root, org, settings):
             "--output-dir",
             str(root / org / "generation"),
             "--schedule-mode",
-            "coordinated",
+            settings["calendars"][org].get("schedule_mode", "coordinated"),
             "--check-plan",
             str(plan),
             "--weeks",
@@ -623,6 +683,7 @@ def args_for(root, org, settings):
             "17",
             "--recording",
             "full",
+            *brief.flags(version),
             "--agent-backend",
             "tinyagent",
             "--agent-model",
@@ -631,17 +692,38 @@ def args_for(root, org, settings):
             str(settings["tool_budget"]),
             "--activity-output-limit",
             str(settings["activity_output_limit"]),
-            "--cases",
-            "1000",
+            *trial_flags(
+                None if archived_group else group, settings.get("trial_index"), 1000
+            ),
         ]
     )
+    args.trial_protocol = protocol
+    if grouped and not preflight:
+        count = settings["calendars"][org].get("planned_sources")
+        if type(count) is not int or count < 0:
+            raise ValueError("Missing project source count")
+        args.expected_trial_count = count
+    if archived_group:
+        args.trial_surface = group
+    args.expected_trial_digest = settings["calendars"][org].get("trial_digest")
+    if (
+        group not in (None, "control")
+        and not preflight
+        and not args.expected_trial_digest
+    ):
+        raise ValueError("Missing frozen trial digest")
+    return args
 
 
 def worker(root, org):
     place = root / org
     settings = read(root / "settings.json")
+    version = brief_version(settings)
+    check_brief_state(place, version)
 
     def state(name, **extra):
+        if version:
+            extra["evidence_brief"] = version
         publish(
             place / "state.json",
             dict(status=name, pid=os.getpid(), updated=time.time(), **extra),
@@ -663,7 +745,9 @@ def worker(root, org):
             raise ValueError("Batch model, calendar or rates changed")
         spec = settings["calendars"][org]
         manifest = read(Path(spec["directory"]) / "manifest.json")
-        if any(
+        if version:
+            check_brief_calendar(manifest)
+        if spec.get("portfolio_digest") != manifest.get("portfolio_digest") or any(
             manifest[k] != spec[k]
             for k in (
                 "activities",
@@ -691,6 +775,8 @@ def worker(root, org):
             batch = CalendarBatch(*batch_args, stop=check_stop)
         state("generating")
         directory, meta = simulate(args, horizon=True, batch=batch)
+        if brief_version(meta) != version:
+            raise ValueError("Generated run uses a different evidence brief")
         state("validating", run=str(directory))
         # Check that each intended employee-day has exactly one exported record
         # and one private label, with the same full set of activities as its plan.
@@ -698,9 +784,25 @@ def worker(root, org):
         private = directory / "private/labels.jsonl"
         seen = set()
         count = 0
-        with public.open() as days, private.open() as labels:
-            for day_line, label_line in zip(days, labels, strict=True):
-                a, b = json.loads(day_line), json.loads(label_line)
+        with (
+            public.open() as days,
+            private.open() as labels,
+            (directory / "private/source_days.jsonl").open() as contacts,
+        ):
+            for day_line, label_line, contact_line in zip(
+                days, labels, contacts, strict=True
+            ):
+                a, b, c = (
+                    json.loads(day_line),
+                    json.loads(label_line),
+                    json.loads(contact_line),
+                )
+                if (
+                    (a["user"], a["day"]) != (c["user"], c["day"])
+                    or b["run"] != c["run"]
+                    or bool(b["gold"]) != bool(c["stages"]["realized"])
+                ):
+                    raise ValueError("Private contact export mismatch")
                 key = a["user"], a["day"]
                 if key in seen or key != (b["user"], b["day"]) or not a["tasks"]:
                     raise ValueError("Day export mismatch")
@@ -751,6 +853,7 @@ def worker(root, org):
 
 def prepare_run(args):
     root = args.output.resolve()
+    requested = brief.requested(args)
     workers = getattr(args, "workers", None)
     if workers is not None:
         checked_workers(workers)
@@ -760,6 +863,9 @@ def prepare_run(args):
                 "Existing batch. Use --resume to reuse its validated checkpoints"
             )
         settings = read(root / "settings.json")
+        version = brief_version(settings)
+        if requested is not None and requested != version:
+            raise ValueError("Evidence brief changed. Use a new output directory.")
         if settings.get("work_context") != WORK_CONTEXT:
             raise ValueError(
                 "Batch work context changed. Keep the old checkpoints and use a new "
@@ -772,6 +878,9 @@ def prepare_run(args):
             raise ValueError(
                 "Batch output limit changed or missing. Use a new output directory."
             )
+        for key in ("trial_surface", "trial_index"):
+            if getattr(args, key, None) not in (None, settings.get(key)):
+                raise ValueError("Trial changed. Use a new output directory.")
         saved = settings.get("model", PRIMARY)
         if getattr(args, "model", None) not in (None, saved):
             raise ValueError("Batch model changed. Use a new output directory.")
@@ -782,6 +891,15 @@ def prepare_run(args):
             or set(settings.get("calendars", scenes)) != set(scenes)
         ):
             raise ValueError("Inconsistent batch profile")
+        for org in scenes:
+            check_brief_state(root / org, version)
+            if version:
+                spec = settings["calendars"][org]
+                if spec.get("schedule_mode") != "matrix":
+                    raise ValueError(
+                        "Evidence briefs require a full matrix-v2 calendar"
+                    )
+                check_brief_calendar(read(Path(spec["directory"]) / "manifest.json"))
         # The controller holds the batch lock. Concurrency changes scheduling
         # only; the model, input identity and ordered replay checks stay fixed.
         if workers is not None and workers != settings["workers"]:
@@ -797,6 +915,10 @@ def prepare_run(args):
     data = read(review / "calendar-review.json")["full"]
     model = getattr(args, "model", None) or PRIMARY
     backend, rates, scenes = profile(model)
+    group = getattr(args, "trial_surface", None) or "control"
+    index = getattr(args, "trial_index", None)
+    if index is not None and (index < 1 or group in ("control", PROJECT_GROUP)):
+        raise ValueError("A positive trial index requires an intervention surface")
     settings = dict(
         created=time.time(),
         work_context=WORK_CONTEXT,
@@ -808,13 +930,22 @@ def prepare_run(args):
         activity_output_limit=args.activity_output_limit
         or DEFAULT_ACTIVITY_OUTPUT_LIMIT,
         reasoning_effort="low",
-        planned_cases_per_scene=1000,
+        experiment_protocol=PROJECT_PROTOCOL if group == PROJECT_GROUP else PROTOCOL,
+        trial_surface=group,
+        trial_index=(index or 1) if group not in ("control", PROJECT_GROUP) else None,
+        planned_cases_per_scene=None
+        if group == PROJECT_GROUP
+        else int(group != "control"),
         price=rates,
         calendars={},
     )
+    if requested is not None:
+        settings["evidence_brief"] = requested
     for org in scenes:
         plan = review / data[org]["dir"]
         m = read(plan / "manifest.json")
+        if "evidence_brief" in settings:
+            check_brief_calendar(m)
         if (
             m["person_days"] != 5000
             or m["industry"] != org
@@ -825,6 +956,15 @@ def prepare_run(args):
             or m["resource_digest"] != data[org]["initial_resources"]
             or not m.get("entity_plan_digest")
             or m["entity_plan_digest"] != data[org].get("entity_plan_digest")
+            or (
+                m.get("schedule_mode") == "matrix"
+                and (
+                    not m.get("portfolio_digest")
+                    or m["portfolio_digest"] != data[org].get("portfolio_digest")
+                    or sha256((plan / "portfolio.json").read_bytes()).hexdigest()
+                    != m["portfolio_digest"]
+                )
+            )
         ):
             raise ValueError("Calendar preflight failed")
         for file, key in [
@@ -837,6 +977,12 @@ def prepare_run(args):
         (root / org).mkdir(exist_ok=True)
         settings["calendars"][org] = {
             "directory": str(plan),
+            "schedule_mode": m.get("schedule_mode", "coordinated"),
+            **(
+                {"portfolio_digest": m["portfolio_digest"]}
+                if m.get("portfolio_digest")
+                else {}
+            ),
             **{
                 k: m[k]
                 for k in (
@@ -848,6 +994,31 @@ def prepare_run(args):
                 )
             },
         }
+    # Catch an unavailable source in any company before a single worker is billed.
+    if group != "control":
+        for org in scenes:
+            profile_args = args_for(root, org, settings, preflight=True)
+            company, _, _ = prepare(profile_args, True)
+            settings["calendars"][org]["trial_digest"] = fingerprint(company.trial)
+            if group == PROJECT_GROUP:
+                reviewed = data[org].get("project_coverage")
+                if reviewed is not None and project_coverage(company.trial) != reviewed:
+                    raise ValueError("Project grouping differs from calendar review")
+                settings["calendars"][org].update(
+                    planned_sources=company.trial["sources"],
+                    project_groups=company.trial["mapping"],
+                    project_counts=company.trial["by_project"],
+                    planned_by_surface=company.trial["by_surface"],
+                    first_two_days=company.trial["first_two_days"],
+                    excluded=company.trial["excluded"],
+                    empty_projects=company.trial["empty_projects"],
+                    unavailable=company.trial["unavailable"],
+                )
+                print(
+                    f"{org}: {company.trial['sources']} precommitted project sources, "
+                    f"unavailable groups {company.trial['unavailable']}",
+                    flush=True,
+                )
     publish(root / "budget.json", dict(usd=args.limit_usd or None))
     publish(root / "settings.json", settings)
 
@@ -1030,6 +1201,8 @@ def main():
         action="store_true",
         help="Initialize a new batch without making model requests",
     )
+    add_arguments(p)
+    brief.add_arguments(p)
     p.add_argument("--schedules", type=Path)
     p.add_argument(
         "--workers",
@@ -1058,6 +1231,9 @@ def main():
         or args.prepare_only
         or args.limit_usd is not None
         or args.workers is not None
+        or args.trial_surface is not None
+        or args.trial_index is not None
+        or args.evidence_brief
         or args.model not in EXTERNAL_RATES
         or (args.recover_transport is not None and args.recover_gateway is not None)
     ):
@@ -1069,6 +1245,8 @@ def main():
     if args.prepare_only and (args.company or args.resume):
         p.error("--prepare-only requires a new batch")
     if args.company:
+        if args.evidence_brief:
+            p.error("Workers inherit the evidence brief from batch settings")
         return worker(args.output.resolve(), args.company)
     return supervise(args)
 

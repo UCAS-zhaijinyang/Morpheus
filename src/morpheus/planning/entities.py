@@ -62,23 +62,40 @@ SOURCES = {
 }
 
 
-def steward(company, asset, source):
-    """Assign project responsibilities from the roster, independently of future readers."""
+def stewards(company, asset, source):
+    """Select one representative per participating department for shared work."""
     team = company.members[asset.project]
     eligible = [
         u
         for u in team
-        if company.can_publish(u, u, source.medium) and company.access(u, asset).view
+        if company.can_publish(u, u, source.medium, project=asset.project)
+        and company.access(u, asset).view
     ]
-    return max(
-        eligible,
-        key=lambda u: (
-            bool(re.search(source.roles, company.people[u]["role"], re.I)),
-            u == asset.owner,
-            number(company.seed, asset.project, asset.id, source.medium, u),
-        ),
-        default=None,
-    )
+    shared = company.portfolio and asset.project in company.portfolio["projects"]
+
+    def priority(user):
+        person = company.people[user]
+        job = ""
+        if shared:
+            profile = company.portfolio["employees"][user]
+            job = profile.get("assignments", {}).get(asset.project, {}).get("role", "")
+        return (
+            bool(re.search(source.roles, person["role"], re.I)),
+            bool(job and re.search(source.roles, job, re.I)),
+            user == asset.owner,
+            number(company.seed, asset.project, asset.id, source.medium, user),
+        )
+
+    representatives = {}
+    for user in sorted(eligible, key=priority, reverse=True):
+        representatives.setdefault(company.people[user]["department"], user)
+        if not shared:
+            break
+    return list(representatives.values())
+
+
+def steward(company, asset, source):
+    return next(iter(stewards(company, asset, source)), None)
 
 
 def supporting_record(company, uid):
@@ -86,9 +103,18 @@ def supporting_record(company, uid):
     source = SOURCES.get(asset.kind)
     if not source:
         return None
-    user = steward(company, asset, source)
-    if not user:
+    if (
+        company.portfolio
+        and source.medium == "reference"
+        and ("," not in asset.content.partition("\n")[0] or "\n" not in asset.content)
+    ):
+        # A title-only legacy inventory entry has no column definitions to
+        # maintain. It remains available for ordinary reads.
         return None
+    editors = stewards(company, asset, source)
+    if not editors:
+        return None
+    user = editors[0]
     return dict(
         entity_type=entity_kind(source.medium),
         entity_id=identity(company, user, source.medium, source.operation, uid),
@@ -97,6 +123,7 @@ def supporting_record(company, uid):
         medium=source.medium,
         operation=source.operation,
         purpose=source.purpose,
+        **({"maintainers": editors} if len(editors) > 1 else {}),
     )
 
 
@@ -125,9 +152,11 @@ class EntityPlan:
         self.comparisons = {}
         self.catalog = {}
         self._stewards = {}
+        self.inventory = {}
         contact_owners = {}
         self._org = company.industry
         reserved = set()
+        recorded_times = set()
         reviews, reviewer_days = {}, set()
         for slot in slots:
             objective = originals[slot.key]
@@ -155,15 +184,23 @@ class EntityPlan:
                 # A company-visible article does not share its project's checklist.
                 record = None
             if record:
-                # Renew a fact once per working week, and only in a real activity
-                # concerning that record. Missed work never produces a backfill.
+                # Each representative may contribute once a week, on separate
+                # shifts. No publication is inferred from a planned assignment.
                 period = (slot.week, record["entity_id"])
-                if record["maintainer"] == slot.user and period not in reserved:
-                    self.maintenance[slot.key] = record
-                    reserved.add(period)
+                duty = (*period, slot.user)
+                moment = (slot.ordinal, slot.time, record["entity_id"])
+                editors = record.get("maintainers", (record["maintainer"],))
+                if (
+                    slot.user in editors
+                    and duty not in reserved
+                    and moment not in recorded_times
+                ):
+                    self.maintenance[slot.key] = dict(record, maintainer=slot.user)
+                    reserved.add(duty)
+                    recorded_times.add(moment)
                     if record["medium"] == "recap" and not assignment.handoff:
                         reviews[period] = slot
-                elif record["maintainer"] != slot.user:
+                elif record["maintainer"] != slot.user or len(editors) > 1:
                     dependency = "optional"
                     detail = {}
                     if record["medium"] == "description":
@@ -172,6 +209,7 @@ class EntityPlan:
                         dependency = "necessary"
                     elif (
                         period in reviews
+                        and slot.user != reviews[period].user
                         and not assignment.handoff
                         and (slot.user, slot.ordinal) not in reviewer_days
                         and 0
@@ -199,7 +237,9 @@ class EntityPlan:
                         )
                         detail["review_of"] = source.key
                         dependency = "necessary"
-                    rows.append(dict(record, dependency=dependency, **detail))
+                    need = dict(record, dependency=dependency, **detail)
+                    need.pop("maintainers", None)
+                    rows.append(need)
             # Declared capabilities are possibilities, not prescribed calls. For
             # mail the delivered reference can differ from the primary record.
             rows.append(self._capability("read_resource", uid))
@@ -235,11 +275,50 @@ class EntityPlan:
                         row["entity_id"], self._responsibility(row)
                     )
             if record:
-                self._stewards.setdefault(
+                responsibility = self._stewards.setdefault(
                     record["entity_id"], self._responsibility(record)
                 )
+                if "maintainers" in record:
+                    responsibility["maintainers"] = record["maintainers"]
             self.requirements[slot.key] = tuple(
                 dict(row, relation="REQUIRES", employee_id=slot.user) for row in rows
+            )
+        if company.core_interactions:
+            self._trim_placeholders()
+
+    def _trim_placeholders(self):
+        """Drop optional entries that have no planned publisher in this horizon.
+
+        A scheduled edit can have a later, unplanned reader. A required source
+        without a publisher is an evidence gap. Neither should be discarded.
+        This affects only the static overlay, never the company's live registry.
+        """
+        auxiliary = {uid for uid, row in self._stewards.items() if row.get("medium")}
+        scheduled = {row["entity_id"] for row in self.maintenance.values()}
+        required = {
+            row["entity_id"]
+            for needs in self.requirements.values()
+            for row in needs
+            if row.get("medium") and row["dependency"] == "necessary"
+        }
+        removed = auxiliary - scheduled - required
+        self.inventory = dict(
+            auxiliary_before=len(auxiliary),
+            auxiliary_after=len(auxiliary - removed),
+            omitted_placeholders=len(removed),
+            scheduled_records=len(scheduled),
+            required_without_scheduled_maintenance=len(required - scheduled),
+        )
+        for uid in removed:
+            del self._stewards[uid]
+        self.catalog = {
+            key: row
+            for key, row in self.catalog.items()
+            if row and row["entity_id"] not in removed
+        }
+        for key, needs in self.requirements.items():
+            self.requirements[key] = tuple(
+                row for row in needs if row["entity_id"] not in removed
             )
 
     @staticmethod

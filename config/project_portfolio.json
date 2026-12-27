@@ -1,0 +1,320 @@
+{
+  "internet": [
+    {
+      "title": "Tenant release readiness",
+      "goal": "Establish which onboarding changes are ready for a pilot and which need further tests.",
+      "deliverable": "pilot readiness assessment",
+      "metric": "open verification cases",
+      "areas": ["account setup", "integration", "notifications"],
+      "guidance": "Keep untested changes separate from failed tests. Identify the affected release candidate.",
+      "responsibilities": {
+        "engineering": "Describe changes and integration dependencies.",
+        "product management": "Define pilot scope and customer impact.",
+        "quality assurance": "Review regression coverage and unresolved test cases."
+      }
+    },
+    {
+      "title": "Service continuity",
+      "goal": "Reconcile service interruptions with the reports received from tenants.",
+      "deliverable": "service incident review",
+      "metric": "interruption reports",
+      "areas": ["gateway", "network path", "storage"],
+      "guidance": "Multiple customer reports can refer to the same incident. Distinguish report counts from outage duration.",
+      "responsibilities": {
+        "platform reliability": "Document affected network paths and service dependencies.",
+        "customer support": "Group tenant reports by affected service.",
+        "engineering": "Review which symptoms can be explained by application changes."
+      }
+    },
+    {
+      "title": "Usage data reconciliation",
+      "goal": "Explain discrepancies between service usage and the monthly billing summary.",
+      "deliverable": "usage reconciliation note",
+      "metric": "unmatched usage entries",
+      "areas": ["requests", "storage", "subscriptions"],
+      "guidance": "Check the reporting window before attributing a discrepancy to a billing error.",
+      "responsibilities": {
+        "data and analytics": "Compare aggregate usage across reporting periods.",
+        "engineering": "Trace the event definitions used by metering.",
+        "finance and administration": "Review the scope of the billing adjustments under discussion."
+      }
+    },
+    {
+      "title": "Workplace access review",
+      "goal": "Identify gaps in staff onboarding and role changes across internal services.",
+      "deliverable": "workplace access review",
+      "metric": "requests awaiting review",
+      "areas": ["onboarding", "role change", "offboarding"],
+      "guidance": "A recorded request does not establish approval or completion. Report outstanding evidence separately.",
+      "responsibilities": {
+        "it and internal operations": "Reconcile service requests and recorded owners.",
+        "finance and administration": "Clarify the scope of staff changes.",
+        "security and compliance": "Review whether approval evidence covers each category."
+      }
+    },
+    {
+      "title": "Customer guidance refresh",
+      "goal": "Locate gaps in help material for the features used during tenant onboarding.",
+      "deliverable": "onboarding guidance draft",
+      "metric": "unresolved help enquiries",
+      "areas": ["activation", "workspace setup", "collaboration"],
+      "guidance": "Separate unanswered questions from repeated requests. Retain product version information.",
+      "responsibilities": {
+        "customer support": "Summarize recurring questions without personal details.",
+        "product management": "Draft wording for supported features.",
+        "quality assurance": "Check examples against the documented feature scope."
+      }
+    },
+    {
+      "title": "Infrastructure capacity review",
+      "goal": "Identify services that require a closer capacity assessment before the next pilot.",
+      "deliverable": "capacity planning brief",
+      "metric": "peak load alerts",
+      "areas": ["gateway", "jobs", "storage"],
+      "guidance": "An alert is a signal for investigation. Use comparable observation periods and document missing load estimates.",
+      "responsibilities": {
+        "platform reliability": "Summarize platform capacity observations.",
+        "it and internal operations": "Document pending provisioning dependencies.",
+        "data and analytics": "Check coverage and comparability of the observed peaks."
+      }
+    },
+    {
+      "title": "Tenant data governance",
+      "goal": "Review the evidence retained for support and analytics data.",
+      "deliverable": "retention coverage assessment",
+      "metric": "records awaiting classification",
+      "areas": ["support logs", "usage summaries", "case notes"],
+      "guidance": "Compare retention groups separately. Keep individual case details out of shared summaries.",
+      "responsibilities": {
+        "security and compliance": "Identify retention requirements and evidence gaps.",
+        "customer support": "Describe case handling and outstanding requests.",
+        "data and analytics": "Check how the reporting groups map to the source categories."
+      }
+    },
+    {
+      "title": "Service credit review",
+      "goal": "Establish which service credit enquiries still require supporting evidence.",
+      "deliverable": "service credit review summary",
+      "metric": "credit enquiries pending review",
+      "areas": ["availability", "delivery delay", "billing"],
+      "guidance": "Enquiries do not establish financial liability. Track disputed and undocumented cases separately.",
+      "responsibilities": {
+        "finance and administration": "Reconcile enquiries by reporting period and cost category.",
+        "customer support": "Summarize customer impact and open questions.",
+        "platform reliability": "Check the service evidence behind the reported impact."
+      }
+    }
+  ],
+  "finance": [
+    {
+      "title": "Month-end close",
+      "goal": "Account for open reconciliation items before preparation of the close package.",
+      "deliverable": "close exception summary",
+      "metric": "unmatched reconciliation entries",
+      "areas": ["cash", "fees", "accruals"],
+      "guidance": "Separate timing differences from unexplained breaks. Pending adjustments are excluded from signed totals.",
+      "responsibilities": {
+        "finance_and_controls": "Reconcile period totals and explain outstanding differences.",
+        "operations": "Classify settlement breaks and identify missing confirmations.",
+        "books_and_records": "Check the availability of supporting records for the period."
+      }
+    },
+    {
+      "title": "Sector research publication",
+      "goal": "Identify coverage gaps and missing disclosures in the sector research package.",
+      "deliverable": "sector research review draft",
+      "metric": "issuer notes awaiting review",
+      "areas": ["industrials", "retail", "utilities"],
+      "guidance": "Distinguish forecasts from reported values and cite the observation period for each group.",
+      "responsibilities": {
+        "equity_research": "Prepare sector observations and state their limitations.",
+        "fixed_income_research": "Compare issuer commentary and maturity coverage.",
+        "compliance": "Review disclosure coverage and flag unresolved conflicts."
+      }
+    },
+    {
+      "title": "Credit exposure monitoring",
+      "goal": "Clarify which exposure reports require a second assessment of the underlying assumptions.",
+      "deliverable": "credit exposure assessment",
+      "metric": "exposures under review",
+      "areas": ["municipal", "corporate", "agency"],
+      "guidance": "Avoid combining exposures with different horizons. A pending review is not a credit event.",
+      "responsibilities": {
+        "risk_management": "Identify exposure groups and the time horizon under review.",
+        "fixed_income_research": "Document issuer assumptions and maturity gaps.",
+        "finance_and_controls": "Check consistency with the scope of the reporting period."
+      }
+    },
+    {
+      "title": "Settlement breaks",
+      "goal": "Separate delayed confirmations from processing discrepancies in the settlement queue.",
+      "deliverable": "settlement exceptions brief",
+      "metric": "open settlement breaks",
+      "areas": ["clearing", "custody", "cash"],
+      "guidance": "Check the cut-off and settlement date before grouping discrepancies by cause.",
+      "responsibilities": {
+        "operations": "Reconcile the outstanding settlement groups.",
+        "technology": "Trace the mappings between source and settlement systems.",
+        "risk_management": "Assess unresolved operational dependencies."
+      }
+    },
+    {
+      "title": "Supervisory procedure review",
+      "goal": "Determine where review ownership and escalation instructions need clarification.",
+      "deliverable": "procedure revision proposal",
+      "metric": "procedure sections pending review",
+      "areas": ["scope", "delegation", "escalation"],
+      "guidance": "A procedure proposal requires separate approval. Distinguish the reviewer from the author.",
+      "responsibilities": {
+        "supervisory_procedures": "Draft changes to review responsibilities.",
+        "compliance": "Explain the control objectives for each review step.",
+        "operations": "Check whether proposed handoffs match the operational workflow."
+      }
+    },
+    {
+      "title": "Correspondence retention",
+      "goal": "Assess whether archived correspondence covers the intended collection periods.",
+      "deliverable": "archive completeness review",
+      "metric": "items awaiting indexing",
+      "areas": ["correspondence", "confirmations", "approvals"],
+      "guidance": "An unindexed item can still exist in the source archive. Record collection period and retention class separately.",
+      "responsibilities": {
+        "books_and_records": "Summarize archive inventory and unresolved gaps.",
+        "technology": "Describe ingestion and indexing boundaries.",
+        "supervisory_procedures": "Check review responsibilities and escalation criteria."
+      }
+    },
+    {
+      "title": "Research data lineage",
+      "goal": "Reconcile research inputs with the reporting fields used by analysts.",
+      "deliverable": "research data lineage map",
+      "metric": "unverified field mappings",
+      "areas": ["issuer", "pricing", "classification"],
+      "guidance": "Retain the source, destination and reporting period for each mapping. Keep provisional links identifiable.",
+      "responsibilities": {
+        "technology": "Document mapping definitions and version dependencies.",
+        "equity_research": "Identify the input fields needed for equity analysis.",
+        "fixed_income_research": "Check source coverage for credit and rates research."
+      }
+    },
+    {
+      "title": "Surveillance control review",
+      "goal": "Identify gaps in review evidence for the current monitoring cycle.",
+      "deliverable": "monitoring coverage note",
+      "metric": "review items awaiting assessment",
+      "areas": ["communications", "trading", "disclosures"],
+      "guidance": "A flagged item alone cannot establish a finding. Distinguish assessment from final disposition.",
+      "responsibilities": {
+        "compliance": "Group review items by control and observation period.",
+        "risk_management": "Identify shared risk factors and unresolved questions.",
+        "supervisory_procedures": "Review coverage against the stated escalation procedure."
+      }
+    }
+  ],
+  "ai": [
+    {
+      "title": "Evaluation dataset quality",
+      "goal": "Identify gaps in the samples proposed for an evaluation split.",
+      "deliverable": "evaluation data quality report",
+      "metric": "samples pending review",
+      "areas": ["text", "image", "multimodal"],
+      "guidance": "Record split and source separately. Missing review results do not establish suitability.",
+      "responsibilities": {
+        "data preparation": "Document sample provenance and coverage by split.",
+        "model evaluation": "Describe evaluation requirements and unscored examples.",
+        "quality assurance": "Review consistency between the sample inventory and planned tests."
+      }
+    },
+    {
+      "title": "Model benchmark comparison",
+      "goal": "Determine whether the candidate and baseline can be compared on the same evaluation suite.",
+      "deliverable": "candidate benchmark assessment",
+      "metric": "examples awaiting scoring",
+      "areas": ["baseline", "held-out", "regression"],
+      "guidance": "Check the split, metric definition and candidate version before comparing scores.",
+      "responsibilities": {
+        "model evaluation": "Define comparison groups and identify coverage gaps.",
+        "experiment tracking": "Document configuration and run metadata.",
+        "version control": "Check model and dataset revision references."
+      }
+    },
+    {
+      "title": "Release regression testing",
+      "goal": "Design a regression test plan for the candidate model and document unresolved checks.",
+      "deliverable": "release test plan and regression suite",
+      "metric": "checks awaiting confirmation",
+      "areas": ["performance", "compatibility", "regression"],
+      "guidance": "Record candidate and test suite identifiers. A skipped check is distinct from a failed test.",
+      "responsibilities": {
+        "quality assurance": "Design the regression suite and document test coverage.",
+        "release management": "Describe release scope and candidate dependencies.",
+        "model evaluation": "Review whether the proposed tests cover the evaluation criteria."
+      }
+    },
+    {
+      "title": "Intended use assessment",
+      "goal": "Identify where proposed audiences fall outside the documented evaluation scope.",
+      "deliverable": "intended use and limitations draft",
+      "metric": "unresolved scope questions",
+      "areas": ["audiences", "limitations", "disclosures"],
+      "guidance": "Separate proposed use from reviewed scope. Record where supporting evidence is missing.",
+      "responsibilities": {
+        "intended use governance": "Describe proposed uses and limitations.",
+        "safety review": "Summarize evaluation boundaries and unresolved safety questions.",
+        "program operations": "Check stakeholder coverage and the need for clarification."
+      }
+    },
+    {
+      "title": "Experiment reproducibility",
+      "goal": "Check whether experiment records are sufficiently documented for a later reproduction.",
+      "deliverable": "experiment metadata review",
+      "metric": "runs with incomplete metadata",
+      "areas": ["training", "validation", "evaluation"],
+      "guidance": "A run requires a version, split and configuration to be traceable. Metadata review alone cannot reproduce a result.",
+      "responsibilities": {
+        "experiment tracking": "Reconcile run identifiers and configuration records.",
+        "data preparation": "Document dataset sources and split references.",
+        "version control": "Check links between runs and recorded artifact revisions."
+      }
+    },
+    {
+      "title": "Candidate safety review",
+      "goal": "Describe the evidence still needed to assess the candidate within its proposed use.",
+      "deliverable": "safety assessment draft",
+      "metric": "assessments awaiting review",
+      "areas": ["scope", "coverage", "documentation"],
+      "guidance": "Keep proposed mitigations separate from verified outcomes. An open review conveys no approval.",
+      "responsibilities": {
+        "safety review": "Identify unresolved assessments and supporting evidence.",
+        "model evaluation": "Document evaluated examples and limitations.",
+        "intended use governance": "Check whether proposed use fits the evidence available."
+      }
+    },
+    {
+      "title": "Release documentation review",
+      "goal": "Reconcile candidate documentation with the versions under consideration for release.",
+      "deliverable": "candidate documentation checklist",
+      "metric": "items awaiting verification",
+      "areas": ["model card", "artifact inventory", "release notes"],
+      "guidance": "Use distinct references for working and published artifacts. A proposed release date is provisional.",
+      "responsibilities": {
+        "release management": "Compile documentation dependencies for the candidate.",
+        "version control": "Identify the revisions cited by the release package.",
+        "quality assurance": "Review which checks have corresponding test records."
+      }
+    },
+    {
+      "title": "Program milestone review",
+      "goal": "Identify outstanding dependencies between data preparation, assessment and release planning.",
+      "deliverable": "milestone dependency register",
+      "metric": "open milestone dependencies",
+      "areas": ["data intake", "assessment", "release"],
+      "guidance": "Record the owner of an open dependency separately from the person coordinating the final milestone.",
+      "responsibilities": {
+        "program operations": "Reconcile milestone owners and open dependencies.",
+        "data preparation": "Describe dataset readiness and pending collection work.",
+        "release management": "Check release timing against outstanding evidence."
+      }
+    }
+  ]
+}

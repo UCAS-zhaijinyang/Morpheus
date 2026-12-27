@@ -14,18 +14,33 @@ import re
 from morpheus.domain.calendar import clock
 from morpheus.enterprise import WORK_CONTEXT
 from morpheus.enterprise.services import ACTIONS, number
-from morpheus.enterprise.handoffs import original_primary, source_observed
+from morpheus.enterprise.handoffs import (
+    original_primary,
+    review_evidence,
+    source_observed,
+)
+from . import matrix
 from .entities import EntityPlan
 from .workplace import VERSION
 
 
 MENTION = re.compile(r"(?<![\w@])@([\w-]+)")
+# A retention schedule and a legal hold are business records. Require evidence
+# of a live event or a scheduling instruction before rejecting those words.
 UNSUPPORTED = re.compile(
-    r"\b(?:meet with|attend|join|hold|host|book|schedule|conduct|participate in|"
-    r"log in|sign in|install|deploy|run code|execute code|train the model|"
-    r"video call|phone call|calendar invite)\b|召开会议|参加会议|登录系统|部署上线",
+    r"\b(?:meet with|attend|join|host|book|participate in|"
+    r"sign in|install|deploy|run code|execute code|train the model|"
+    r"video call|phone call|calendar invite)\b|召开会议|参加会议|登录系统|部署上线"
+    r"|\b(?:hold|schedule|conduct)\s+(?:[\w'-]+\s+){0,5}"
+    r"(?:meetings?|calls?|interviews?|workshops?|appointments?|sessions?|"
+    r"stand-?ups?|conferences?|syncs?|webinars?|briefings?|huddles?)\b"
+    r"|(?:^|[.!?;:]\s*|\b(?:and|or|then|please|must|should|to|also|first|next)\s+)"
+    r"(?:log\s+in\b|(?:schedule|hold)\s+(?:a|an|the|our|your|my|this|that)\b)"
+    r"|\blog\s+in\s+(?:to|using|via|with)\b",
     re.I,
 )
+# Continue to extract conservative noun phrases from unstructured old calendars.
+_SUBJECT_VERBS = re.compile(r"\b(?:hold|schedule|conduct|log in)\b", re.I)
 TOOLS = re.compile(
     r"\b(?:"
     + "|".join(ACTIONS)
@@ -49,17 +64,14 @@ def validate_draft(row, inputs, people, user):
     ):
         raise ValueError("Use a single 24-hour HH:MM start time")
     text = row["Activity"]
-    if (
-        not isinstance(text, str)
-        or not text.strip()
-        or "@" in text
-        or TOOLS.search(text)
-        or UNSUPPORTED.search(text)
-        or re.search(r"\bR\d{9}\b", text)
-    ):
-        raise ValueError(
-            "Use a feasible business objective with contacts and IDs separate"
-        )
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Supply a nonempty business objective")
+    if "@" in text or re.search(r"\bR\d{9}\b", text):
+        raise ValueError("Put IDs in Resources or Contact, outside the activity text")
+    if TOOLS.search(text):
+        raise ValueError("Describe the business objective without naming a tool")
+    if UNSUPPORTED.search(text.strip()):
+        raise ValueError("Use asynchronous work without live events, sign-in or deployment")
     ids = row["Resources"]
     if (
         not isinstance(ids, list)
@@ -69,11 +81,20 @@ def validate_draft(row, inputs, people, user):
         or not set(ids) <= {a["id"] for a in inputs["materials"]}
     ):
         raise ValueError("Select one to three visible resources")
+    if inputs.get("project_profile"):
+        workspaces = {a["project"] for a in inputs["materials"] if a["id"] in ids}
+        if len(workspaces) != 1:
+            raise ValueError("Keep a single activity within one project workspace")
     peer = row.get("Contact")
     if peer is not None and (
         not isinstance(peer, str) or peer == user or peer not in people
     ):
         raise ValueError("Unknown or self contact")
+    if peer and inputs.get("project_profile"):
+        project = next(iter(workspaces))
+        roster = inputs["shared_projects"].get(project, inputs)["members"]
+        if peer not in roster:
+            raise ValueError("Choose a colleague in the same project workspace")
     if re.match(r"(?:edit|revise|append to|rewrite)\b", text, re.I) and not any(
         a.get("may_edit_file") and a["id"] in ids for a in inputs["materials"]
     ):
@@ -176,6 +197,7 @@ def subject(activity, goal):
                 )
                 and not TOOLS.search(part)
                 and not UNSUPPORTED.search(part)
+                and not _SUBJECT_VERBS.search(part)
                 and not re.search(
                     r"\b(?:and|for|to|the|of|on|with|from|or)$", part, re.I
                 )
@@ -379,12 +401,15 @@ def business_terms(text):
 class Agenda:
     """A fixed plan plus changes observable when the corresponding activity starts."""
 
-    def __init__(self, company, slots, proposals):
+    def __init__(self, company, slots, proposals, *, metadata=None, pairs=()):
         self.company = company
         self.active = {s.user for s in slots}
         self.items = {}
         self.first = {}
+        self.first_in_project = {}
         self.receipts = {}
+        self.pending = {}
+        self.metadata = metadata or {}
         self.last_work = defaultdict(dict)
         self.live = {}
         self.counts = Counter()
@@ -403,9 +428,14 @@ class Agenda:
                     not company.access(s.user, company.assets[uid]).view for uid in ids
                 ):
                     raise ValueError(f"Unauthorized material for {s.key}")
+                if s.key in self.metadata:
+                    kind, i = self.metadata[s.key]
+                    self.counts[kind] += 1
+                    self.counts["matrix_objectives"] += 1
+                else:
+                    self.counts["model_objectives"] += 1
                 obj = Objective(s.activity, ids, i)
                 names = [peer] if peer else []
-                self.counts["model_objectives"] += 1
             else:
                 obj = scoped_objective(company, s, i, goal)
                 names = list(dict.fromkeys(MENTION.findall(s.activity)))
@@ -413,7 +443,16 @@ class Agenda:
             if names:
                 requested[s.key] = [u for u in names if u != s.user]
             self.items[s.key] = obj
-        self._coordinate(slots, requested, by_day)
+            if company.portfolio:
+                self.first_in_project.setdefault(
+                    (s.user, s.ordinal, self.project_for(s)), s.key
+                )
+        if self.metadata:
+            self.objectives = self.items.copy()
+            for sender, recipient, basis in pairs:
+                self.link(sender, recipient, dependency=basis)
+        else:
+            self._coordinate(slots, requested, by_day)
         self.entities = EntityPlan(company, slots, self.objectives, self.items)
         for key, question in self.entities.comparisons.items():
             obj = self.items[key]
@@ -475,6 +514,10 @@ class Agenda:
                         if (peer, d) in incoming:
                             continue
                         for target in by_day.get((d, peer), ()):
+                            if self.company.portfolio and self.project_for(
+                                s
+                            ) != self.project_for(target):
+                                continue
                             if self.items[target.key].handoff:
                                 continue
                             if (
@@ -555,7 +598,11 @@ class Agenda:
         left, right = original[sender.key], original[target.key]
         uid, other = left.resources[0], right.resources[0]
         p, q = c.people[sender.user], c.people[target.user]
-        if p["project"] == q["project"]:
+        if p["project"] == q["project"] or (
+            c.portfolio
+            and uid == other
+            and target.user in c.members[c.assets[uid].project]
+        ):
             if (
                 uid == other
                 and (
@@ -597,7 +644,7 @@ class Agenda:
         c = self.company
         asset = c.assets[uid]
         if not all(
-            c.people[user]["project"] == asset.project and c.access(user, asset).view
+            user in c.members[asset.project] and c.access(user, asset).view
             for user in (sender.user, target.user)
         ):
             return False
@@ -610,9 +657,11 @@ class Agenda:
 
     def _attachment(self, sender, peer):
         c = self.company
-        project = c.people[sender.user]["project"]
         uid = self.items[sender.key].resources[0]
-        if project == c.people[peer]["project"] and c.assets[uid].kind in (
+        project = (
+            c.assets[uid].project if c.portfolio else c.people[sender.user]["project"]
+        )
+        if peer in c.members[project] and c.assets[uid].kind in (
             "file",
             "report",
             "article",
@@ -752,6 +801,28 @@ class Agenda:
     def compile(self, slots):
         return [replace(s, activity=self.items[s.key].text) for s in slots]
 
+    def project_for(self, slot):
+        """A calendar's intended workspace is stable even if the record disappears."""
+        if self.company.portfolio:
+            return self.company.assets[self.items[slot.key].resources[0]].project
+        return self.company.people[slot.user]["project"]
+
+    def project_details(self, slot):
+        if not self.company.portfolio:
+            return {}
+        pid = self.project_for(slot)
+        profile = self.company.portfolio["employees"][slot.user]
+        info = {"work_kind": self.metadata.get(slot.key, ("model_objective",))[0]}
+        if pid in profile["assignments"]:
+            project = self.company.portfolio["projects"][pid]
+            info.update(
+                project_title=project["title"],
+                planned_stage=matrix.stage(project, slot.week),
+                project_role=profile["assignments"][pid]["role"],
+                deliverable=project["deliverable"],
+            )
+        return info
+
     def rows(self, slots):
         for s in slots:
             person = self.company.people[s.user]
@@ -767,7 +838,8 @@ class Agenda:
                 department_head=self.company.department_heads.get(s.user),
                 planning_protocol=self.company.planning_protocols.get(s.key[:3]),
                 weekly_goal=goals[obj.goal] if obj.goal is not None else None,
-                project=person["project"],
+                project=self.project_for(s),
+                **self.project_details(s),
                 **asdict(obj),
             )
 
@@ -787,7 +859,9 @@ class Agenda:
         meta = json.loads((directory / "manifest.json").read_text())
         if (
             meta.get("work_context") != WORK_CONTEXT
-            or meta.get("schedule_version") != VERSION
+            or meta.get("schedule_version")
+            != (self.company.matrix_version if self.company.portfolio else VERSION)
+            or (self.company.portfolio and not self._verify_portfolio(directory, meta))
             or meta.get("status") != "planned"
             or meta.get("industry") != self.company.industry
             or meta.get("seed") != self.company.seed
@@ -806,12 +880,20 @@ class Agenda:
                 "Reviewed agenda, work context, cohort, goals or project resources have changed"
             )
 
+    def _verify_portfolio(self, directory, meta):
+        from morpheus.enterprise.checkpoint import fingerprint
+
+        path = directory / "portfolio.json"
+        return path.is_file() and sha256(path.read_bytes()).hexdigest() == meta.get(
+            "portfolio_digest"
+        ) == fingerprint(self.company.portfolio)
+
     def context(self, slot):
         if slot.key in self.live:
             return self.live[slot.key]
         obj = self.items[slot.key]
         c = self.company
-        meta = {"resources": []}
+        meta = {"resources": [], **self.project_details(slot)}
         for original in obj.resources:
             uid = original
             while uid in c.successors:
@@ -854,7 +936,7 @@ class Agenda:
             uid
             for uid in dict.fromkeys(ids)
             if (asset := c.assets.get(uid)) is not None
-            and asset.project == c.people[slot.user]["project"]
+            and slot.user in c.members[asset.project]
             and c.access(slot.user, asset).view
         )
 
@@ -916,11 +998,37 @@ class Agenda:
                             "department's evidence is unavailable. Do not assume "
                             "what the missing message would have said."
                         )
-        if slot.key == self.first[slot.key[:3]]:
-            previous = self.last_work.pop(slot.user, {})
+        if c.portfolio:
+            key = slot.user, self.project_for(slot)
+            # The first subsequent independent block in this project can
+            # reconsider a missing exchange. No contact or delivery is invented.
+            if not obj.handoff and (pending := self.pending.get(key)):
+                earlier = next(
+                    (row for row in pending if row["day"] < slot.ordinal), None
+                )
+                if earlier:
+                    ctx["follow_up"] = earlier
+                    text += (
+                        f" An earlier joint review with @{earlier['contact']} is still open. "
+                        "Check for the outstanding evidence and state what follow-up is needed. "
+                        "Keep the joint conclusion open if evidence is missing."
+                    )
+                    self.pending[key] = tuple(row for row in pending if row != earlier)
+        owner = (slot.user, self.project_for(slot)) if c.portfolio else slot.user
+        first = (
+            self.first_in_project.get((slot.user, slot.ordinal, self.project_for(slot)))
+            if c.portfolio
+            else self.first[slot.key[:3]]
+        )
+        if slot.key == first:
+            previous = self.last_work.pop(owner, {})
             for uid, (day, old_revision) in reversed(previous.items()):
                 asset = c.assets[uid]
-                if day != slot.ordinal - 1 or not c.access(slot.user, asset).view:
+                if (
+                    day != slot.ordinal - 1
+                    or not c.access(slot.user, asset).view
+                    or (c.portfolio and asset.project != self.project_for(slot))
+                ):
                     continue
                 if (
                     asset.kind == "task"
@@ -946,6 +1054,28 @@ class Agenda:
         """Only real public service results can satisfy a scheduled delivery."""
         obj = self.items[slot.key]
         ctx = self.live[slot.key]
+        if self.company.portfolio and obj.side == "review" and obj.dependency:
+            review = review_evidence(events)
+            # Follow-up uses only the reader's own mailbox observation. Citation
+            # and verification of the sender's work remain post-run audit fields.
+            if not review or not review["transfer_verified"]:
+                key = slot.user, self.project_for(slot)
+                self.pending[key] = (
+                    *self.pending.get(key, ()),
+                    dict(
+                        day=slot.ordinal,
+                        handoff=obj.handoff,
+                        contact=obj.contact,
+                        status="unopened"
+                        if ctx.get("delivery")
+                        else "missing_delivery",
+                        **(
+                            {"reference": ctx["delivery"]["reference"]}
+                            if ctx.get("delivery")
+                            else {}
+                        ),
+                    ),
+                )
         replacements = {
             v["original"]: v["current"] for v in ctx.get("working_copies", ())
         }
@@ -1015,4 +1145,9 @@ class Agenda:
                 self.receipts[obj.handoff] = receipt
             if uid in ctx["resources"] and result.get("revision"):
                 if asset.kind in ("file", "report", "article", "task"):
-                    self.last_work[slot.user][uid] = slot.ordinal, result["revision"]
+                    owner = (
+                        (slot.user, asset.project)
+                        if self.company.portfolio
+                        else slot.user
+                    )
+                    self.last_work[owner][uid] = slot.ordinal, result["revision"]
