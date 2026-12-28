@@ -68,3 +68,29 @@ def test_rejected_json_is_distinct_from_transport_error():
         event=dict(status="decision_error", view={}), calls=[dict(kind="employee", value="invalid")]
     )
     assert decision_errors([row]) == {"employee / invalid JSON": 1}
+
+
+def test_visibility_checks_exact_account_and_correction_scope():
+    from helpers import company_db
+    from morpheus.simulation.snapshot import employee_view
+    from morpheus.simulation.storage import set_clock
+    from morpheus.world import events, facts
+    from scripts.audit_smoke import check_visibility
+
+    with company_db() as db:
+        events.install(db)
+        set_clock(db, 3, 540)
+        events.advance(db, 3, 1)
+        actor = "t1sup-5"
+        notices = events.notices(db, actor, 3, 1)
+        view = dict(employee=employee_view(db, actor), notifications=dict(external=notices))
+        event = dict(day=3, round=1, uid=actor, view=view)
+        assert check_visibility(db, [event]) == dict(views=1, correction_notices=1)
+        notices.clear()
+        with pytest.raises(ValueError, match="wrong correction notice"):
+            check_visibility(db, [event])
+        event["uid"] = "beng-6"
+        view["employee"] = employee_view(db, "beng-6")
+        event["review_input"] = dict(answer=next(iter(facts.cases(db)))["account"])
+        with pytest.raises(ValueError, match="private identifier"):
+            check_visibility(db, [event])

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from morpheus.simulation import company, employees, normal
 from morpheus.simulation.snapshot import open_snapshot
-from morpheus.simulation.storage import require
+from morpheus.simulation.storage import encode, require
 from morpheus.world import evidence, facts
 
 
@@ -46,6 +46,59 @@ def decision_errors(progress):
         else:
             reasons[f"{stage} / application error"] += 1
     return reasons
+
+
+def check_visibility(db, events):
+    """Check the full role view for this fixed-grant smoke, including publication times."""
+    versions = list(
+        db.execute(
+            """SELECT employee,id,revision,ref,coalesce(issued,0),facet,ticket
+           FROM accessible ORDER BY revision"""
+        )
+    )
+    accounts = {c["ticket"]: c["account"] for c in facts.cases(db)}
+    checked = notices = 0
+    for e in events:
+        if "view" not in e:
+            continue
+        checked += 1
+        latest = {}
+        issued_now = set()
+        visible_accounts = set()
+        for actor, resource, _, ref, day, facet, ticket in versions:
+            if actor != e["uid"] or day > e["day"]:
+                continue
+            latest[resource] = ref
+            if day == e["day"] and e["round"] == 1:
+                issued_now.add(ref)
+            if facet == "feedback":
+                visible_accounts.add(accounts[ticket])
+        view = e["view"]
+        current = set(latest.values())
+        require(
+            current == set(view["employee"]["readable"]), "directory differs from current grants"
+        )
+        refs = [r["ref"] for r in view["notifications"]["external"]]
+        require(sorted(refs) == sorted(issued_now), "wrong correction notice")
+        notices += len(refs)
+        returns = []
+        for r in e.get("job", {}).get("records", []):
+            returns.append(r["result"])
+            if not r["ok"]:
+                continue
+            if r["tool"] == "search_materials":
+                require(
+                    all(hit["ref"] in current for hit in r["result"]["hits"]), "obsolete search hit"
+                )
+            if r["tool"] == "relay_evidence":
+                require(r["result"]["ref"] in current, "obsolete evidence transfer")
+        # Exact identifiers only. Paraphrased or inferred content is outside this check.
+        inputs = encode([view, returns, e.get("review_input")]).upper()
+        require(
+            all(a not in inputs for a in accounts.values() if a not in visible_accounts),
+            "private identifier in an unauthorized view",
+        )
+    return dict(views=checked, correction_notices=notices)
 
 
 def audit(folder, source, days):
@@ -122,6 +175,7 @@ def audit(folder, source, days):
             set(opts["roster"]) == {r[0] for r in db.execute("SELECT uid FROM staff")},
             "wrong roster",
         )
+        visibility = check_visibility(db, events)
         # Authorization is checked again by the live service paths during offline replay.
         # This independent join also checks release pins and no premature version reads.
         versions = {(v, name): rev for v, name, rev in db.execute("SELECT * FROM harness_manifest")}
@@ -131,11 +185,6 @@ def audit(folder, source, days):
         }
         for e in events:
             actor = e["uid"]
-            for ref in e.get("view", {}).get("employee", {}).get("readable", {}):
-                require(
-                    catalog.get((actor, ref), days + 1) <= e["day"],
-                    "premature or unauthorized directory entry",
-                )
             if "job" not in e:
                 continue
             j = e["job"]
@@ -232,6 +281,7 @@ def audit(folder, source, days):
         )
     return dict(
         verified=True,
+        visibility=visibility,
         any_valid_decisions=any(d["decisions"] for d in daily),
         rejected_decisions=decision_errors(progress),
         completed_reviews=sum("review" in e for e in events),

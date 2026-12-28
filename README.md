@@ -22,6 +22,8 @@ py=.venv/bin/python
 
 [重构设计与验收顺序](docs/next-change.md)记录了设计依据。[参考项目清单](docs/references.md)列出本地核对的上游版本。单一入口为 `python -m morpheus`。初始企业包含服务拓扑、历史部署、客户反馈、分岗位证据和定时更正。后台事实与独立评价只供研究者使用，员工通过授权目录和真实业务服务了解情况。
 
+[Phase 5 烟测报告](docs/smoke.md)给出 8 人单日与五日两组的真实模型结果，分别报告回执核验、组件接触、业务判断和错误。
+
 ## 源码导航
 
 - 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[employees.py](src/morpheus/simulation/employees.py)
