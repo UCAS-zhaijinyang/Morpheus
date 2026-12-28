@@ -102,8 +102,6 @@ def test_no_tool_is_a_valid_decision_even_when_actions_are_available():
         "查看资料。",
         NoAction(),
         tools=registry(calls),
-        max_steps=3,
-        finish_tool_batch=True,
         transcript=transcript,
         execution=execution,
     )
@@ -133,7 +131,7 @@ def test_parallel_tool_batch_observations_keep_ids_and_original_types():
             ]
             batch = [m for m in messages if m["role"] == "assistant"]
             assert len(batch) == 1 and [c["id"] for c in batch[0]["tool_calls"]] == calls
-            assert tools is None
+            assert tools
             return Response(content="Two records reviewed.")
 
     result = run_agent(
@@ -141,13 +139,11 @@ def test_parallel_tool_batch_observations_keep_ids_and_original_types():
         "Look up both records.",
         Batch(),
         tools=registry(calls),
-        max_steps=2,
-        finish_tool_batch=True,
         transcript=transcript,
         execution=execution,
     )
     assert result == "Two records reviewed." and "private fixture" not in json.dumps(transcript)
-    assert execution["calls"] == 2 and execution["ending"] == "tool_budget"
+    assert execution["calls"] == 2 and execution["ending"] == "model"
 
 
 def test_no_tool_runs_on_malformed_sibling_or_text_only_request():
@@ -158,41 +154,37 @@ def test_no_tool_runs_on_malformed_sibling_or_text_only_request():
             return Response(tool_call=native_call("A"), metadata={"remaining": [native_call("A")]})
 
     with pytest.raises(ValueError, match="duplicate"):
-        run_agent("Read.", "Review.", BrokenBatch(), tools=registry(calls), finish_tool_batch=True)
+        run_agent("Read.", "Review.", BrokenBatch(), tools=registry(calls))
     with pytest.raises(ValueError, match="text-only"):
         run_agent("Read.", "Review.", BrokenBatch())
     assert calls == []
 
 
-def test_budget_cannot_be_reopened_by_another_tool_request():
+@pytest.mark.parametrize("sizes", [(5, 4), (1,) * 15, (65,)])
+def test_turns_are_not_truncated_by_per_batch_or_per_delegation_counts(sizes):
     calls = []
+    batches = iter(sizes)
 
-    class Loop:
+    class MultipleTurns:
         def generate(self, messages, tools=None):
-            return Response(tool_call=native_call("x"))
+            assert tools
+            receipts = [m["tool_call_id"] for m in messages if m["role"] == "tool"]
+            assert calls == receipts
+            size = next(batches, None)
+            if not size:
+                return Response(content="Complete.")
+            batch = [native_call(str(len(calls) + i)) for i in range(size)]
+            return Response(tool_call=batch[0], metadata={"remaining": batch[1:]})
 
-    with pytest.raises(ValueError, match="text-only"):
-        run_agent(
-            "Review.", "Look.", Loop(), tools=registry(calls), max_steps=1, finish_tool_batch=True
-        )
-    assert calls == ["x"]
-
-
-def test_oversize_batch_is_rejected_before_any_sibling_runs():
-    calls = []
-
-    class TooMany:
-        def generate(self, messages, tools=None):
-            return Response(tool_call=native_call("A"), metadata={"remaining": [native_call("B")]})
-
-    with pytest.raises(ValueError, match="remaining tool budget"):
-        run_agent(
-            "Read.", "Check.", TooMany(), tools=registry(calls), max_steps=1, finish_tool_batch=True
-        )
-    assert calls == []
+    execution = {}
+    answer = run_agent(
+        "Review.", "Check.", MultipleTurns(), tools=registry(calls), execution=execution
+    )
+    assert answer == "Complete." and calls == list(map(str, range(sum(sizes))))
+    assert execution["calls"] == sum(sizes) and execution["ending"] == "model"
 
 
-def test_model_can_act_on_an_observation_then_stop_without_spending_remaining_budget():
+def test_model_can_act_on_an_observation_then_stop():
     calls = []
 
     class ReadThenDecide:
@@ -211,8 +203,6 @@ def test_model_can_act_on_an_observation_then_stop_without_spending_remaining_bu
         "Check.",
         ReadThenDecide(),
         tools=registry(calls),
-        max_steps=4,
-        finish_tool_batch=True,
         execution=execution,
     )
     assert result == "2 observations." and calls == ["first", "second"]

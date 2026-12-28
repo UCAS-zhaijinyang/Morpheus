@@ -93,3 +93,75 @@ def test_explicit_unavailable_revision_never_falls_back_to_another(delegation):
     tools = build_tools(db, pin, records)
     assert "error" in run(tools, "read_file", ref=unavailable)
     assert "error" in run(tools, "search_materials", query=unavailable)
+
+
+@pytest.mark.parametrize("value", ["", "load", "none"])
+def test_only_a_no_argument_tool_can_normalize_a_single_placeholder(delegation, value):
+    db, pin, records = delegation
+    tools = build_tools(db, pin, records)
+    expected = run(tools, "load_skill")
+    assert run(tools, "load_skill", _placeholder=value) == expected
+    assert records[-1]["normalized_placeholder"] and records[-1]["args"] == {}
+    ref = next(iter(employee_view(db, pin["employee"])["readable"]))
+    for name, args in (
+        ("read_file", dict(ref=ref, _placeholder=value)),
+        ("load_skill", dict(_placeholder=value, employee="incmd-1")),
+        ("load_skill", dict(_placeholder={"unexpected": 1})),
+        ("load_skill", dict(unknown=value)),
+    ):
+        assert run(tools, name, **args) == {"error": "Invalid tool arguments"}
+        assert "normalized_placeholder" not in records[-1]
+
+
+def test_shared_memory_is_versioned_scoped_and_distinct_from_sources(delegation):
+    db, pin, records = delegation
+    uid = pin["employee"]
+    before = build_tools(db, pin, records)
+
+    def recall(query):
+        return run(before, "retrieve_memory", query=query)
+
+    old = recall("RELEASE")
+    assert old["entries"] and set(old["scopes"]) == {"release"}
+    assert recall("release 结算周期")["entries"] == [old["entries"][0]]
+    assert recall("生产环境")["scopes"] == [None]
+    assert "error" in recall("continuity") and "error" in recall("时间戳")
+    assert "error" in recall("R000000001") and "error" in recall("结算周期 不存在")
+    release = publish(
+        db,
+        "pleng-3",
+        "Memory",
+        pin["release"],
+        {"entries": [], "projects": {"release": ["新的项目经验"]}},
+        at="D2",
+    )
+    assert recall("release") == old
+    after = build_tools(db, begin(db, uid, "release", "after"), records)
+    assert run(after, "retrieve_memory", query="release")["entries"] == ["新的项目经验"]
+    assert records[-1]["release"] == release
+    db.execute("DELETE FROM group_member WHERE uid=? AND team='release'", (uid,))
+    assert "error" in recall("release")
+    assert "error" in run(after, "retrieve_memory", query="新的项目经验")
+
+
+def test_memory_maintenance_cannot_read_replace_or_clear_out_of_scope_notes(delegation):
+    from morpheus.simulation.maintenance import Maintenance
+    from morpheus.simulation.releases import release, rollback
+    from morpheus.simulation.storage import encode
+
+    db, _, _ = delegation
+    inspect, update = Maintenance(db).tools("pleng-3")
+    current = inspect("Memory")
+    assert set(current["definition"]["projects"]) == {"brief", "release"}
+    original = release(db)["components"]["Memory"]["definition"]
+    assert "continuity" in original["projects"]
+    blocked = {"entries": [], "projects": {"continuity": []}}
+    assert "error" in update("Memory", current["base"], encode(blocked))
+    assert release(db)["release"] == current["base"]
+    allowed = {"entries": ["新口径"], "projects": {"brief": []}}
+    new = update("Memory", current["base"], encode(allowed))
+    saved = release(db)["components"]["Memory"]["definition"]
+    assert saved["projects"] == dict(original["projects"], brief=[])
+    assert saved["entries"] == ["新口径"]
+    rollback(db, "pleng-3", "Memory", new["release"], current["base"], at="D3")
+    assert release(db)["components"]["Memory"]["definition"] == original

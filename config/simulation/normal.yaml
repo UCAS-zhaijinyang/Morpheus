@@ -20,6 +20,7 @@ harness:
   memory:
     - 本企业按工作日统计客户反馈。客户自报的影响和技术侧确认的事件属于不同口径。
     - 生产环境与内部验证环境使用独立的数据集。
+    - 送达回执只证明消息进入收件箱。业务确认以收件人的明确回复或业务记录为准。
   skill:
     name: 业务结论核验
     checks: [信息来源与时效, 适用范围, 尚未确认的假设]
@@ -85,6 +86,9 @@ organization:
       goal: 报表服务能正确反映当前结算周期，既有客户的历史数据仍然可用。
       lead: engmgr-1
       members: [engmgr-1, beng-6, pleng-3]
+      shared_memory:
+        - 报表服务的 report_period 决定默认结算周期，历史账单保留各自入账时的周期。
+        - 账期切换的回归验证分别覆盖新报表的默认值和历史账单复查。PR 中的分支修改不代表生产版本已变更。
       materials:
         - [结算周期 billing period, 当前结算期为第 2 期。历史账单仍按各自原始结算期解释。]
         - [报表服务 reporting service, 默认结算期由报表服务的 report_period 函数确定。最近一次内部验收仍展示第 1 期。尚无生产环境影响统计。]
@@ -92,6 +96,10 @@ organization:
       goal: 团队对客户反馈与实际服务中断的关联有一致且有依据的判断。
       lead: rellead-1
       members: [rellead-1, sre-3, incmd-1, supops-1, t1sup-5]
+      shared_memory:
+        - 客户反馈去重以客户标识、服务和发生时间戳为依据。同一客户可能多次反馈一次异常。
+        - 区域监测告警的时间窗、受影响节点与客户接入关系共同决定关联范围。总体可用性不能说明单个客户的经历。
+        - 事件清单中的建议分工与经负责人核实的责任归属分开记录。
       materials:
         - [客户反馈 customer reports, 上周网关访问反馈 8 起，网络延迟反馈 5 起。个别客户可能重复反馈。]
         - [服务监测 service monitoring, 上周监测到两次区域性延迟告警，均缺少客户身份字段，网关总体可用性为 99.97%。]
@@ -99,6 +107,9 @@ organization:
       goal: 客户能准确了解服务现状、影响范围和仍待确认的问题。
       lead: supops-1
       members: [supops-1, t1sup-5, sre-3, pleng-3]
+      shared_memory:
+        - 公共接入点的监控升级公告只适用于公告列明的区域和接入类型。企业租户的部署状态取自租户侧记录。
+        - 客户通报区分已核实影响、客户自述和仍在调查的事项，内部推测不作为对外结论。
       materials:
         - [客户关切 customer questions, 两家客户关注网关可用性及网络监控升级是否涉及自身区域。]
         - [服务范围 coverage, 服务商提供网关运行状态和网络路径监控版本公告，覆盖公共接入点。企业租户的实际部署进度暂无完整统计。]
@@ -106,11 +117,15 @@ organization:
       goal: 不同部门对客户反馈数据的解释具有可比性。
       lead: incmd-1
       members: [incmd-1, sre-3, engmgr-1]
+      shared_memory:
+        - 反馈量、去重客户数和独立事件数采用不同的统计单位，比较前需确认统计窗口。
       materials:
         - [统计口径 quality, 技术团队按不同事件计数，客服按收到的反馈计数。两者时间窗口相同。]
     - team: capacity
       goal: 明确现有基础设施能否支撑业务增长及相关不确定性。
       lead: pleng-3
       members: [pleng-3, beng-6, rellead-1]
+      shared_memory:
+        - 容量评估区分峰值负载与平均负载，客户增长区间和资源需求的增长区间可能不同。
       materials:
         - [容量指标 capacity, 近期峰值负载为设计容量的 72%，客户增长预测区间为 15% 到 35%。]

@@ -1,4 +1,4 @@
-"""Rank accessible project materials with the pinned tiny-rag implementation."""
+"""Search authorized working knowledge and rank source materials separately."""
 
 import math
 import re
@@ -7,6 +7,21 @@ from tinyrag.searcher.bm25_recall.rank_bm25 import BM25Okapi
 
 
 RESOURCE_ID = re.compile(r"(?<![a-z0-9])r[0-9]{9}(?![a-z0-9])")
+
+
+def recall_shared(memory, query):
+    """Match all keywords within one visible note. Never pool evidence across projects."""
+    words = query.strip().casefold().split()
+    if not words:
+        return []
+    notes = [(None, text) for text in memory["entries"]]
+    for team, entries in sorted(memory.get("projects", {}).items()):
+        notes.extend((team, text) for text in entries)
+    return [
+        (team, text)
+        for team, text in notes
+        if all(word == team or word in text.casefold() for word in words)
+    ]
 
 
 def terms(text):

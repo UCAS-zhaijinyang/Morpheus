@@ -95,7 +95,7 @@ def run(source, folder, *, days=None, rounds=None, roster=None, news=None, env_f
             "invalid horizon",
         )
         validate_news(original, options["news"], options["days"], options["rounds"])
-    engine = CompanyModel(s["model"], max_calls=12 * len(n) * options["days"] * options["rounds"])
+    engine = CompanyModel(s["model"])
     folder.mkdir(parents=True, exist_ok=False)
     require(company.create_company(folder / "origin", cfg) == initial, "unexpected rebuild")
     tape = Tape()

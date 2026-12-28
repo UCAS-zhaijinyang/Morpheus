@@ -27,10 +27,13 @@ class Maintenance:
             if not allowed(name):
                 return {"error": "No component grant"}
             current = releases.release(db)
-            return dict(base=current["release"], name=name, **current["components"][name])
+            component = current["components"][name]
+            if name == "Memory":
+                component["definition"] = releases.visible_memory(db, uid, component["definition"])
+            return dict(base=current["release"], name=name, **component)
 
         def publish_component(name: str, base: str, definition: str):
-            """Publish a complete JSON definition against the exact base release on explicit employee request."""
+            """Publish JSON on explicit request against the exact base. Memory preserves omitted project scopes."""
             if not allowed(name):
                 return {"error": "No component grant"}
             now = state(db)
@@ -38,7 +41,7 @@ class Maintenance:
                 version = releases.publish(
                     db, uid, name, base, json.loads(definition), at=f"D{now['day']} {now['minute']}"
                 )
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, PermissionError):
                 return {"error": "Invalid definition or stale base. Inspect current component."}
             return dict(publisher=uid, component=name, release=version)
 

@@ -13,14 +13,15 @@ from .snapshot import employee_view
 class CompanyModel:
     """Meter live company decisions. Do not record provider reasoning, secrets or HTTP headers."""
 
-    def __init__(self, name, max_calls=96):
+    def __init__(self, name, max_calls=None):
         self.backend = DeepSeekModel(model=name, thinking=False, max_tokens=4096)
         self.limit = max_calls
         self.calls = []
         self.identity = harness_text_provenance(name)
 
     def generate(self, messages, tools=None, **kwargs):
-        require(len(self.calls) < self.limit, "model request limit reached")
+        if self.limit is not None:
+            require(len(self.calls) < self.limit, "model request limit reached")
         row = {"request": digest([messages, tools]), "status": "incomplete"}
         self.calls.append(row)
         try:
@@ -51,7 +52,6 @@ class CompanyModel:
             "你在合成企业中负责安排自己的工作。仅输出要求的 JSON 对象，不使用 Markdown。",
             prompt,
             self,
-            max_steps=1,
         )
         wrapped = re.fullmatch(r"\s*```(?:json)?\s*(\{.*\})\s*```\s*", raw, re.I | re.S)
         return wrapped[1] if wrapped else raw
@@ -77,7 +77,6 @@ def delegate(
     work_id,
     mail=None,
     observations=(),
-    tool_budget=8,
     extensions=(),
 ):
     pin = begin(db, employee, work_id, delegation_id)
@@ -134,8 +133,6 @@ def delegate(
             task,
             model,
             tools=tools,
-            max_steps=tool_budget,
-            finish_tool_batch=True,
             transcript=transcript,
             execution=execution,
         )

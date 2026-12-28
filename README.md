@@ -20,6 +20,8 @@ py=.venv/bin/python
 
 本分支仅保留正常业务仿真。旧版日程、评测和批处理代码可在历史提交 [4739013](https://github.com/UCAS-zhaijinyang/Morpheus/tree/4739013) 查看。旧快照不与当前模式兼容。
 
+[下一阶段重构方案](docs/next-change.md)说明企业业务状态、员工可见证据、共享 Harness 和独立评价的设计与迁移顺序。文中明确区分现有能力与计划工作。
+
 ## 源码导航
 
 - 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/simulation/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[employees.py](src/morpheus/simulation/employees.py)

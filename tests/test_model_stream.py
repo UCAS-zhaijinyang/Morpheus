@@ -166,7 +166,7 @@ def test_length_event_discards_partial_batch_and_allows_only_a_new_short_report(
         ]
     )
     model = ta.DeepSeekModel(MODEL)
-    runner = ta.SerialCalls(model, tool_budget=8)
+    runner = ta.SerialCalls(model)
     result = runner.generate(MESSAGES, tools=TOOLS)
     assert result.content == "Reported." and runner.length_limited
     assert not result.tool_call and not runner.calls and not runner.pending
@@ -228,7 +228,7 @@ def test_lost_done_never_exposes_partial_tool_calls_and_retries_stay_bounded(wir
 def test_malformed_or_unmetered_recoveries_fail_closed(wire, invalid):
     requests, responses, sleeps = wire
     responses.extend([RemoteDisconnected(), invalid])
-    runner = ta.SerialCalls(ta.DeepSeekModel(MODEL), tool_budget=8)
+    runner = ta.SerialCalls(ta.DeepSeekModel(MODEL))
     with pytest.raises(ValueError) as error:
         runner.generate(MESSAGES, tools=TOOLS)
     assert "private-fixture" not in str(error.value)
@@ -427,7 +427,7 @@ def test_transient_stream_error_drops_partial_tool_batch_before_recovery(wire):
             ordinary(),
         ]
     )
-    runner = ta.SerialCalls(ta.DeepSeekModel(MODEL), tool_budget=8)
+    runner = ta.SerialCalls(ta.DeepSeekModel(MODEL))
     result = runner.generate(MESSAGES, tools=TOOLS)
     assert len(requests) == 3 and result.content == "Reported."
     assert not result.tool_call and not runner.pending and not runner.calls

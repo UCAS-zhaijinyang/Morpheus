@@ -356,12 +356,10 @@ _TOOL_MARKUP = re.compile(r"<｜DSML｜|<tool_call>|^\s*```[ \t]*tool_calls?\b",
 class SerialCalls:
     """Bridge one native batch to TinyAgent's single-action steps in provider order."""
 
-    MAX_BATCH = 64
     SHORT_REPORT_TOKENS = 1024
 
-    def __init__(self, model, *, tool_budget=None):
+    def __init__(self, model):
         self.model = model
-        self.tool_budget = tool_budget
         self.calls = 0
         self.pending = []
         self.history = []
@@ -369,24 +367,15 @@ class SerialCalls:
         self.ending = "model"
         self.length_limited = False
 
-    def _turn(self, tools, final):
-        if final:
-            self.ending = "tool_budget"
-            self.history.append(
-                {
-                    "role": "user",
-                    "content": "Tool budget exhausted. Summarize the observed results and any unresolved work.",
-                }
-            )
+    def _turn(self, tools):
         try:
-            result = self.model.generate(self.history, tools=None if final else tools)
+            result = self.model.generate(self.history, tools=tools)
         except ModelLengthError:
-            if self.tool_budget is None:
+            if not tools:
                 raise
             # A truncated batch never enters history and never authorizes a tool.
             self.length_limited = True
-            if not final:
-                self.ending = "output_length"
+            self.ending = "output_length"
             self.history.append(
                 {
                     "role": "user",
@@ -396,9 +385,9 @@ class SerialCalls:
             result = self.model.generate(
                 self.history, tools=None, max_tokens=self.SHORT_REPORT_TOKENS
             )
-            final = True
+            tools = None
         if result.tool_call:
-            if final or not tools:
+            if not tools:
                 raise ValueError("Unexpected tool call during a text-only turn")
         elif (result.metadata or {}).get("remaining"):
             raise ValueError("Missing first native tool call")
@@ -414,19 +403,13 @@ class SerialCalls:
         # Keep one assistant turn per batch, then each observation keyed by call ID.
         self.history.extend(row for row in messages[self.consumed :] if row["role"] != "assistant")
         self.consumed = len(messages)
-        final = self.tool_budget is not None and self.calls >= self.tool_budget
-        result = self._turn(tools, final)
+        result = self._turn(tools)
         turn = {"role": "assistant", "content": result.content}
         metadata = result.metadata or {}
         if metadata.get("reasoning_content"):
             turn["reasoning_content"] = metadata["reasoning_content"]
         if result.tool_call:
             batch = _native_calls([result.tool_call, *metadata.get("remaining", ())])
-            if len(batch) > self.MAX_BATCH:
-                raise ValueError("Tool batch exceeds the per-response limit")
-            if self.tool_budget is not None and self.calls + len(batch) > self.tool_budget:
-                # Reject the entire proposal before TinyAgent can perform its first side effect.
-                raise ValueError("Tool batch exceeds the remaining tool budget")
             self.pending = batch[1:]
             self.calls += len(batch)
             turn["tool_calls"] = batch
@@ -441,6 +424,15 @@ class _StructuredTools(NativeTools):
     def __init__(self, tools):
         super().__init__(requires_approval=tools.requires_approval)
         self.registry = tools.registry
+
+    @property
+    def schemas(self):
+        schemas = super().schemas
+        for spec in schemas:
+            params = spec["function"]["parameters"]
+            if not params["properties"]:
+                params["additionalProperties"] = False
+        return schemas
 
     def observation(self, result):
         if isinstance(result, str):
@@ -459,23 +451,9 @@ class ToolMemory(Memory):
             super().add(role, content, tool_call=tool_call, **kwargs)
 
 
-def run_agent(
-    system,
-    task,
-    model,
-    *,
-    tools=None,
-    max_steps=1,
-    transcript=None,
-    finish_tool_batch=False,
-    execution=None,
-):
-    """Offer optional native tools, leaving the decision to the supplied model."""
-    if type(max_steps) is not int or max_steps < 1:
-        raise ValueError("Expected a positive step budget")
-    llm = SerialCalls(model, tool_budget=max_steps if finish_tool_batch else None)
-    # The completion step is text-only and cannot spend another tool call.
-    steps_limit = max_steps + 1 if finish_tool_batch else max_steps
+def run_agent(system, task, model, *, tools=None, transcript=None, execution=None):
+    """End on a model answer or an error, regardless of the number of tool calls."""
+    llm = SerialCalls(model)
     if tools is None:
         tools = NativeTools()
     elif type(tools) is NativeTools:
@@ -484,18 +462,23 @@ def run_agent(
         llm=llm,
         memory=ToolMemory(),
         tools=tools,
-        planner=NativeReAct(max_steps=steps_limit),
+        planner=NativeReAct(),
         display=lambda *_: None,
     )
     agent.memory.messages[0]["content"] += "\n" + system
-    answer = agent.run(task)
-    steps = agent.trajectory.runs[-1]["steps"]
-    if not steps or steps[-1].answer is None or not isinstance(answer, str) or not answer.strip():
-        raise RuntimeError("TinyAgent did not complete the activity within the step budget")
-    if transcript is not None:
-        transcript.extend(
-            {k: v for k, v in row.items() if k != "reasoning_content"} for row in agent.llm.history
-        )
-    if execution is not None:
-        execution.update(ending=llm.ending, calls=llm.calls, length_limited=llm.length_limited)
-    return answer
+    # TinyAgent 0.1.1's run() unconditionally iterates range(planner.max_steps).
+    # Use its native step primitive so even a multi-call response finishes in order.
+    agent.memory.add("user", task)
+    agent.trajectory.initialize(task)
+    try:
+        while True:
+            answer = agent._step()
+            if answer is not None:
+                return answer
+    finally:
+        if transcript is not None:
+            transcript.extend(
+                {k: v for k, v in row.items() if k != "reasoning_content"} for row in llm.history
+            )
+        if execution is not None:
+            execution.update(ending=llm.ending, calls=llm.calls, length_limited=llm.length_limited)

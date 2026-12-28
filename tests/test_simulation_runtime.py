@@ -216,3 +216,31 @@ def test_real_services_replay_without_model_or_network(tmp_path, monkeypatch):
     (out / "results.json").write_text(encode(raw))
     with pytest.raises(ValueError, match="checksum"):
         normal.verify(out)
+
+
+def test_unlimited_delegation_preserves_proposals_and_replays_after_old_cutoff(tmp_path):
+    steps = [
+        ("load_skill", {"_placeholder": "load"}),
+        ("read_messages", {"_placeholder": ""}),
+        ("list_mail", {"_placeholder": "list"}),
+        ("retrieve_memory", {"query": "release 结算周期"}),
+        *[("load_skill", {}) for _ in range(10)],
+        (
+            "write_workspace",
+            dict(space="project/release", filename="done.md", base="0", text="完成"),
+        ),
+    ]
+    with office(tmp_path / "live", Decisions(["release"], steps)) as sim:
+        [e] = sim.run(1, 1, ["beng-6"], [])
+        assert e["status"] == "reviewed"
+        records = e["job"]["records"]
+        assert len(records) == len(steps) and all(r["ok"] for r in records)
+        assert records[0]["normalized_placeholder"] and records[1]["normalized_placeholder"]
+        assert records[2]["normalized_placeholder"]
+        assert records[3]["result"]["scopes"] == ["release"]
+        assert records[-1]["result"]["revision"] == 1
+        assert "_placeholder" in encode(sim.tape.entries)
+        tape = Tape(json.loads(encode(sim.tape.entries)))
+    with office(tmp_path / "replay", None, tape) as replay:
+        assert replay.run(1, 1, ["beng-6"], []) == [e]
+        assert tape.position == len(tape.entries)

@@ -8,8 +8,8 @@ import re
 
 from illustrated_agents import NativeTools
 
-from .retrieval import TinyRagIndex
-
+from .releases import visible_memory
+from .retrieval import TinyRagIndex, recall_shared
 from .snapshot import read_material
 
 
@@ -36,8 +36,16 @@ def build_tools(
 
             @wraps(func)
             def call(*args, **kwargs):
+                # Some providers synthesize a single string field for an empty schema.
+                # Keep the original proposal on the tape and bind only the actual arguments.
+                placeholder = (
+                    not signature.parameters
+                    and not args
+                    and kwargs.keys() == {"_placeholder"}
+                    and isinstance(kwargs["_placeholder"], str)
+                )
                 try:
-                    params = signature.bind(*args, **kwargs).arguments
+                    params = signature.bind(*args, **({} if placeholder else kwargs)).arguments
                 except TypeError:
                     params = None
                 if params is None or any(
@@ -61,6 +69,7 @@ def build_tools(
                         "revision": components[component]["revision"],
                         "kind": kind,
                         "args": params or {},
+                        **({"normalized_placeholder": True} if placeholder else {}),
                         "ok": "error" not in result,
                         "result": deepcopy(result),
                     }
@@ -113,10 +122,12 @@ def build_tools(
 
     @register("Memory", "recall")
     def retrieve_memory(query: str):
-        """Find a literal substring in shared memory. Use a single project ID or short keyword."""
-        entries = components["Memory"]["definition"]["entries"]
-        matches = [item for item in entries if query.strip().casefold() in item.casefold()]
-        return {"entries": matches} if matches else {"error": "No matching shared memory"}
+        """Recall shared working knowledge by project ID or keywords, not current source data."""
+        memory = visible_memory(db, employee, components["Memory"]["definition"])
+        matches = recall_shared(memory, query)
+        if not matches:
+            return {"error": "No matching shared memory"}
+        return {"entries": [text for _, text in matches], "scopes": [team for team, _ in matches]}
 
     if mail is not None:
 

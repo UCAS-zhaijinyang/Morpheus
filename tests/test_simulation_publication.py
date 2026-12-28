@@ -80,12 +80,15 @@ def test_failure_after_native_call_preserves_evidence_without_claiming_an_answer
 
     def backend(messages, tools=None, **kwargs):
         if not any(row["role"] == "tool" for row in messages):
+            skill = next(t["function"] for t in tools if t["function"]["name"] == "load_skill")
+            assert skill["parameters"]["additionalProperties"] is False
             return first
         raise ValueError("PRIVATE_TRANSPORT_DETAIL")
 
     monkeypatch.setattr(model.backend, "generate", backend)
     job = delegate(db, "incmd-1", "取得流程清单。", "partial", model, work_id="continuity")
     assert job["error"] == "ValueError" and not job["answer"]
+    assert job["prompt_observed"]
     assert [(r["tool"], r["ok"]) for r in job["records"]] == [("load_skill", True)]
     with pytest.raises(ValueError, match="request limit"):
         model.generate([])

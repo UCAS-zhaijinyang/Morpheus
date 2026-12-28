@@ -204,9 +204,13 @@ def _initial(c):
             rows["reader"].extend((uid, ref) for uid in members)
             rows["evidence"].append((resource, "initial", ref))
     rows["collaborator"] = sorted(links)
+    memory = {"entries": h["memory"]}
+    practices = {p["team"]: p["shared_memory"] for p in projects if "shared_memory" in p}
+    if practices:
+        memory["projects"] = practices
     components = dict(
         Prompt={"template": h["prompt"]},
-        Memory={"entries": h["memory"]},
+        Memory=memory,
         Skill=h["skill"],
         RAG={"retriever": "BM25", "sources": [r[0] for r in rows["evidence"]]},
         Tool={"declared": CATALOG, "connected": []},

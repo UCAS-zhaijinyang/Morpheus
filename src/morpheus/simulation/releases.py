@@ -129,6 +129,16 @@ def _strings(values):
     return isinstance(values, list) and all(map(_text, values)) and len(set(values)) == len(values)
 
 
+def visible_memory(db, employee, definition):
+    """The shared release is fixed for a delegation. Project grants are always live."""
+    teams = {r[0] for r in db.execute("SELECT team FROM group_member WHERE uid=?", (employee,))}
+    projects = definition.get("projects", {})
+    return {
+        "entries": definition["entries"],
+        "projects": {team: notes for team, notes in projects.items() if team in teams},
+    }
+
+
 def _valid(name, data, initial):
     if not isinstance(data, dict):
         return False
@@ -142,7 +152,14 @@ def _valid(name, data, initial):
             and bool(data["checks"])
         )
     if name == "Memory":
-        return data.keys() == {"entries"} and _strings(data["entries"])
+        projects = data.get("projects", {})
+        return (
+            data.keys() <= {"entries", "projects"}
+            and _strings(data.get("entries"))
+            and isinstance(projects, dict)
+            and projects.keys() <= initial.get("projects", {}).keys()
+            and all(_strings(notes) for notes in projects.values())
+        )
     if name == "RAG":
         return (
             data.keys() == {"retriever", "sources"}
@@ -208,6 +225,17 @@ def _publish(db, employee, name, base, data, author, at, restored_from):
         initial = release(db, "release-1")["components"][name]["definition"]
         if not _valid(name, data, initial):
             raise ValueError(f"invalid definition for {name}")
+        if name == "Memory" and "projects" in initial:
+            current = release(db, base)["components"][name]["definition"]
+            allowed = visible_memory(db, employee, initial)["projects"]
+            updates = data.get("projects", {})
+            if restored_from is not None:
+                updates = visible_memory(db, employee, data)["projects"]
+            if not updates.keys() <= allowed.keys():
+                raise PermissionError("no access to this project's memory")
+            # A publisher cannot inspect or erase a different team's notes by omission.
+            # An explicit empty list clears the specified, authorized scope.
+            data = dict(data, projects={**current["projects"], **updates})
         db.execute(
             "INSERT INTO harness_release VALUES (?,?,?,?,?,?)",
             (version, base, author, employee, at, restored_from),
