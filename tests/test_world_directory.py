@@ -58,3 +58,18 @@ def test_directory_respects_configured_identifiers_and_is_independent_of_workloa
     assert build(config) == staff
     config["enterprise"]["seed"] += 1
     assert build(config) != staff
+
+
+def test_adding_incident_specialists_allocates_real_case_partitions():
+    from contextlib import closing
+    import sqlite3
+    from morpheus.simulation import company
+
+    config = load_config()
+    config["enterprise"]["employees"] = 30
+    config["world"]["cases"] = 30
+    with closing(sqlite3.connect(":memory:")) as db:
+        company.generate(db, config)
+        assert not db.execute("""SELECT uid FROM responsibility r
+            WHERE function IN ('monitoring','customer') AND NOT EXISTS
+            (SELECT 1 FROM case_member m WHERE m.uid=r.uid)""").fetchall()

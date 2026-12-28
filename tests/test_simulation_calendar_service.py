@@ -70,3 +70,38 @@ def test_calendar_rejects_ambiguous_or_invalid_employee_ids():
         with pytest.raises(ValueError, match="employee IDs"):
             with local_calendar(users):
                 pytest.fail("invalid tenant was started")
+
+
+@pytest.mark.parametrize("failure", [{"error": "No readable calendar entry"}, {"day": 2}, None])
+def test_failed_calendar_lookup_records_failure_and_replays_without_losing_booking(failure):
+    from helpers import ToolTurns, company_db
+    from morpheus.simulation.assistant import delegate
+    from morpheus.simulation.collaboration import Collaboration
+    from morpheus.simulation.recording import Tape
+    from morpheus.simulation.services import ServiceCalls
+
+    class Calendar:
+        def book(self, *args):
+            return {"event_id": "calendar-event"}
+
+        def read(self, *args):
+            return failure
+
+    def run(tape, calendar):
+        with company_db() as db:
+            collab = Collaboration(db, calendar=ServiceCalls(tape, "CalDAV", calendar))
+            meeting = dict(team="continuity", day="2", minute="560", duration="15", topic="复核")
+            turns = ToolTurns([("book_meeting", meeting), ("list_calendar", {"day": "2"})])
+            job = delegate(
+                db, "incmd-1", "核对日程", "check", turns, work_id="continuity", extensions=[collab]
+            )
+            assert "error" not in job and len(collab.calendar("incmd-1", 2)) == 1
+            booked, lookup = job["records"]
+            assert booked["ok"] and not lookup["ok"]
+            assert lookup["result"] == {"error": "Unconfirmed CalDAV read"}
+            return job["records"]
+
+    live = Tape()
+    result = run(live, Calendar())
+    replay = Tape(live.entries)
+    assert run(replay, None) == result and replay.position == len(live.entries)

@@ -11,6 +11,7 @@ def build(c):
     rng = Random(enterprise["seed"])
     people = org["people"]
     projects = org["projects"][: enterprise["projects"]]
+    channels = {p["team"]: p.get("channel") for p in projects}
     merged = org["combined"] if enterprise["departments"] == 4 else {}
     reserved = set(people) | {p["team"] for p in projects}
     principals = {p["lead"] for p in projects} | set(c["harness"]["publishers"])
@@ -31,6 +32,10 @@ def build(c):
         )
         if uid not in principals:
             for team in teams:
+                # These specialists own incident partitions. Mere membership of a
+                # reporting project does not create another incident-handling role.
+                if person["function"] in {"customer", "monitoring"} and channels[team] == "impact":
+                    continue
                 # Multiple incumbents in one function do not multiply its growth weight.
                 positions.setdefault((team, person["function"]), uid)
 

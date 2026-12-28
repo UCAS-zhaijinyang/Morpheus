@@ -190,6 +190,12 @@ class Collaboration:
                 for meeting in rows:
                     meeting["event_id"] = self._remote("meeting", meeting["id"])
                     actual = self.dav.read(uid, meeting["event_id"])
+                    if (
+                        not isinstance(actual, dict)
+                        or "error" in actual
+                        or not {"day", "minute", "duration", "topic"} <= actual.keys()
+                    ):
+                        return {"error": "Unconfirmed CalDAV read"}
                     require(
                         actual["day"] == int(day)
                         and all(actual[k] == meeting[k] for k in ("minute", "duration", "topic")),
