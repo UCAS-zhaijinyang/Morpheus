@@ -1,0 +1,87 @@
+"""Project an authorized employee view and fingerprint a simulation snapshot."""
+
+import json
+from pathlib import Path
+import sqlite3
+
+from .storage import digest
+
+
+def _meta(db, key):
+    return json.loads(db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()[0])
+
+
+def _column(db, query, *args):
+    return [row[0] for row in db.execute(query, args)]
+
+
+def read_material(db, employee, ref):
+    """Require both a grant and an exact revision, even for a project coordinator."""
+    row = db.execute(
+        "SELECT content FROM material JOIN reader USING(ref) WHERE employee=? AND ref=?",
+        (employee, ref),
+    ).fetchone()
+    if row is None:
+        raise PermissionError("no readable material at the requested revision")
+    return row[0]
+
+
+def employee_view(db, employee):
+    """An allowlisted projection for one employee, never a database handle for the model."""
+    row = db.execute(
+        "SELECT department,role,mailbox,duty,preferences FROM employee WHERE id=?",
+        (employee,),
+    ).fetchone()
+    if row is None:
+        raise PermissionError("not a member of this company")
+    department, role, mailbox, duty, preferences = row
+    catalog = db.execute(
+        "SELECT ref,title FROM material JOIN reader USING(ref) WHERE employee=? ORDER BY ref",
+        (employee,),
+    )
+    return {
+        "id": employee,
+        "company": _meta(db, "company"),
+        "workday": _meta(db, "day"),
+        "department": department,
+        "role": role,
+        "mailbox": mailbox,
+        "duty": duty,
+        "preferences": json.loads(preferences),
+        "projects": {
+            team: dict(
+                goal=goal,
+                lead=lead,
+                members=_column(db, "SELECT uid FROM group_member WHERE team=? ORDER BY uid", team),
+            )
+            for team, goal, lead in db.execute(
+                "SELECT team,goal,lead FROM project JOIN group_member USING(team) WHERE uid=? ORDER BY team",
+                (employee,),
+            )
+        },
+        "collaborators": _column(
+            db, "SELECT peer FROM collaborator WHERE employee=? ORDER BY peer", employee
+        ),
+        "readable": dict(catalog),
+        "harness": {
+            "release": _meta(db, "harness_release"),
+            "components": dict(db.execute("SELECT name,revision FROM component ORDER BY name")),
+            "can_publish": _column(
+                db, "SELECT name FROM publisher WHERE employee=? ORDER BY name", employee
+            ),
+        },
+    }
+
+
+def fingerprint(db):
+    """Canonicalize logical contents rather than SQLite pages, file paths or wall time."""
+    tables = db.execute("SELECT name,sql FROM sqlite_master WHERE type='table' ORDER BY name")
+    rows = {}
+    for name, ddl in tables:
+        identifier = name.replace('"', '""')
+        rows[name] = [ddl, sorted(db.execute(f'SELECT * FROM "{identifier}"').fetchall())]
+    return digest(rows)
+
+
+def open_snapshot(path: Path):
+    return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)

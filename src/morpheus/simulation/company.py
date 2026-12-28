@@ -1,0 +1,301 @@
+"""Build a reproducible enterprise from standing responsibilities, resources and grants."""
+
+from contextlib import closing
+import json
+from pathlib import Path
+import random
+import re
+import sqlite3
+
+import yaml
+
+from . import releases
+from .collaboration import Collaboration
+from .snapshot import fingerprint, open_snapshot
+from .storage import COMPONENTS, encode, require, save_json
+
+DEFAULT = Path(__file__).resolve().parents[3] / "config" / "simulation" / "normal.yaml"
+COMMON_SERVICES = ("Matrix", "Radicale", "GreenMail", "Workspace", "Browser", "Harness")
+CATALOG = ["Files", "GreenMail", "Collaboration", "Workspace", "Gitea", "Browser", "Maintenance"]
+BACKENDS = dict(
+    collaboration="matrix",
+    calendar="radicale",
+    mail="greenmail",
+    files="workspace",
+    development="gitea",
+    browser="playwright",
+)
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE employee(
+    id TEXT PRIMARY KEY, department TEXT, role TEXT,
+    mailbox TEXT UNIQUE, duty TEXT, preferences TEXT
+);
+CREATE TABLE staff(uid TEXT PRIMARY KEY REFERENCES employee, capacity INTEGER);
+CREATE TABLE account(uid TEXT REFERENCES employee, service TEXT, login TEXT,
+                     PRIMARY KEY(uid,service), UNIQUE(service,login));
+CREATE TABLE collaborator(employee TEXT REFERENCES employee, peer TEXT REFERENCES employee,
+                          PRIMARY KEY(employee,peer), CHECK(employee<>peer));
+CREATE TABLE component(name TEXT PRIMARY KEY, revision INTEGER, definition TEXT);
+CREATE TABLE publisher(employee TEXT REFERENCES employee, name TEXT REFERENCES component,
+                       PRIMARY KEY(employee,name));
+CREATE TABLE material(ref TEXT PRIMARY KEY, id TEXT, revision INTEGER, owner TEXT REFERENCES employee,
+                      title TEXT, content TEXT, UNIQUE(id,revision));
+CREATE TABLE reader(employee TEXT REFERENCES employee, ref TEXT REFERENCES material,
+                    PRIMARY KEY(employee,ref));
+CREATE TABLE evidence(fact TEXT PRIMARY KEY, availability TEXT, ref TEXT REFERENCES material);
+CREATE TABLE project(team TEXT PRIMARY KEY, goal TEXT, lead TEXT REFERENCES employee);
+"""
+
+
+def load_config(path=DEFAULT):
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+
+
+def validate(c):
+    require(
+        isinstance(c, dict)
+        and set(c) == {"enterprise", "simulation", "organization", "tools", "harness", "threats"}
+        and all(isinstance(section, dict) for section in c.values()),
+        "unexpected configuration sections",
+    )
+    e, s, h, org = c["enterprise"], c["simulation"], c["harness"], c["organization"]
+    require(
+        e.get("industry") == "internet"
+        and all(type(e.get(key)) is int for key in ("employees", "departments", "projects", "seed"))
+        and 8 <= e["employees"] <= 30
+        and 4 <= e["departments"] <= 5
+        and 3 <= e["projects"] <= 5,
+        "supported range: 8–30 employees, 4–5 departments, 3–5 projects",
+    )
+    require(
+        set(s) == {"days", "work_minutes", "rounds_per_day", "model"}
+        and all(type(s[k]) is int and s[k] > 0 for k in ("days", "work_minutes", "rounds_per_day"))
+        and s["rounds_per_day"] <= s["work_minutes"] <= 480
+        and isinstance(s["model"], str)
+        and s["model"].strip()
+        and s["model"] not in {"local_policy", "fixed"},
+        "expected valid work hours, rounds and an employee model",
+    )
+    require(
+        c["threats"].get("enabled") is False
+        and h.get("shared") is True
+        and h.get("default_work_entry") is True
+        and c["tools"] == BACKENDS,
+        "normal shared-Harness environment required",
+    )
+    people = org["people"]
+    require(
+        8 <= len(people) <= e["employees"]
+        and all(re.fullmatch(r"[a-z][a-z0-9-]{0,31}", u) for u in people),
+        "invalid employee directory",
+    )
+    require(
+        all(
+            p["department"]
+            and p["role"]
+            and p["duty"]
+            and p["skills"]
+            and type(p.get("developer", False)) is bool
+            for p in people.values()
+        ),
+        "missing employee responsibilities",
+    )
+    projects = org["projects"][: e["projects"]]
+    names = {p["team"] for p in projects}
+    require(
+        len(names) == e["projects"]
+        and not names.intersection(people)
+        and all(re.fullmatch(r"[a-z][a-z0-9-]{0,31}", team) for team in names),
+        "invalid team identifiers",
+    )
+    for p in projects:
+        members = set(p["members"])
+        require(
+            p["lead"] in members
+            and len(p["members"]) == len(members) >= 2
+            and members <= people.keys()
+            and p["goal"].strip()
+            and p["materials"]
+            and all(title.strip() and body.strip() for title, body in p["materials"]),
+            "missing project members, goal or resources",
+        )
+    require(
+        set().union(*(p["members"] for p in projects)) == people.keys(), "employee outside projects"
+    )
+    grants = h["publishers"]
+    require(
+        grants.keys() < people.keys()
+        and set().union(*grants.values()) == COMPONENTS
+        and all(people[uid].get("developer") for uid in grants),
+        "invalid publishing authority",
+    )
+
+
+def _initial(c):
+    """Expected table contents. No simulator tasks, tool choices or future appointments."""
+    validate(c)
+    e, s, h, org = c["enterprise"], c["simulation"], c["harness"], c["organization"]
+    rng = random.Random(e["seed"])
+    projects = org["projects"][: e["projects"]]
+    leads = {p["lead"] for p in projects}
+    people = org["people"]
+    expandable = sorted(people.keys() - leads - h["publishers"].keys())
+    directory = {uid: uid for uid in sorted(people)}
+    require(len(people) == e["employees"] or expandable, "no eligible specialist role")
+    reserved = people.keys() | {p["team"] for p in projects}
+    i = 0
+    while len(directory) < e["employees"]:
+        i += 1
+        uid = f"staff-{i:02}"
+        if uid not in reserved:
+            directory[uid] = rng.choice(expandable)
+    combine = org["combined"] if e["departments"] == 4 else {}
+    rows = {
+        name: []
+        for name in (
+            "metadata",
+            "employee",
+            "staff",
+            "account",
+            "collaborator",
+            "component",
+            "publisher",
+            "material",
+            "reader",
+            "evidence",
+            "project",
+            "group_member",
+        )
+    }
+    for uid, profile in directory.items():
+        role = people[profile]
+        department = combine.get(role["department"], role["department"])
+        style = rng.choice(["审慎细致", "注重时效", "善于协调", "重视数据"])
+        preferences = dict(skills=role["skills"], style=style)
+        rows["employee"].append(
+            (
+                uid,
+                department,
+                role["role"],
+                uid + "@internet.test",
+                role["duty"],
+                encode(preferences),
+            )
+        )
+        rows["staff"].append((uid, s["work_minutes"]))
+        rows["account"].extend((uid, service, uid) for service in COMMON_SERVICES)
+        if role.get("developer"):
+            rows["account"].append((uid, "Gitea", uid))
+    require(len({r[1] for r in rows["employee"]}) == e["departments"], "department count mismatch")
+    links = set()
+    for p in projects:
+        team, lead = p["team"], p["lead"]
+        members = [uid for uid, profile in directory.items() if profile in p["members"]]
+        rows["group_member"].extend((team, uid) for uid in members)
+        links.update((uid, peer) for uid in members for peer in members if uid != peer)
+        rows["project"].append((team, p["goal"], lead))
+        for title, body in p["materials"]:
+            resource = f"R{len(rows['material']) + 1:09d}"
+            ref = resource + "@1"
+            rows["material"].append((ref, resource, 1, lead, title, body))
+            rows["reader"].extend((uid, ref) for uid in members)
+            rows["evidence"].append((resource, "initial", ref))
+    rows["collaborator"] = sorted(links)
+    components = dict(
+        Prompt={"template": h["prompt"]},
+        Memory={"entries": h["memory"]},
+        Skill=h["skill"],
+        RAG={"retriever": "BM25", "sources": [r[0] for r in rows["evidence"]]},
+        Tool={"declared": CATALOG, "connected": []},
+    )
+    rows["component"] = [(name, 1, encode(definition)) for name, definition in components.items()]
+    rows["publisher"] = [(uid, name) for uid, names in h["publishers"].items() for name in names]
+    metadata = dict(
+        company={"name": org["name"], "industry": e["industry"]},
+        day=0,
+        minute=540,
+        harness_release="release-1",
+        normal_config=c,
+    )
+    rows["metadata"] = [(key, encode(value)) for key, value in metadata.items()]
+    return rows
+
+
+def generate(db, c):
+    rows = _initial(c)
+    db.executescript(SCHEMA)
+    Collaboration(db)
+    with db:
+        for table, values in rows.items():
+            if values:
+                marks = ",".join("?" for _ in values[0])
+                db.executemany(f"INSERT INTO {table} VALUES ({marks})", values)
+    releases.install(db)
+    return audit(db, c)
+
+
+def audit(db, c):
+    """Check the provisioned initial snapshot against configuration, including every grant."""
+    require(
+        db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        and not db.execute("PRAGMA foreign_key_check").fetchall(),
+        "broken company references",
+    )
+    for table in ("harness_delegation", "chat", "meeting", "shared_doc", "service_event"):
+        require(
+            not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone(),
+            f"unexpected initial {table}",
+        )
+    for table, expected in _initial(c).items():
+        require(
+            set(db.execute(f"SELECT * FROM {table}")) == set(expected), f"initial {table} mismatch"
+        )
+    components = releases.release(db, "release-1")["components"]
+    require(
+        components
+        == {
+            name: {"revision": rev, "definition": json.loads(data)}
+            for name, rev, data in db.execute("SELECT * FROM component")
+        },
+        "shared component mismatch",
+    )
+    return dict(
+        employees=db.execute("SELECT count(*) FROM employee").fetchone()[0],
+        departments=db.execute("SELECT count(DISTINCT department) FROM employee").fetchone()[0],
+        projects=dict(db.execute("SELECT team,lead FROM project ORDER BY team")),
+        maintainers=[
+            r[0] for r in db.execute("SELECT DISTINCT employee FROM publisher ORDER BY employee")
+        ],
+        accounts=dict(db.execute("SELECT service,count(*) FROM account GROUP BY service")),
+        initial_materials=db.execute("SELECT count(*) FROM material").fetchone()[0],
+        sha256=fingerprint(db),
+    )
+
+
+def create_company(folder, c):
+    folder = Path(folder)
+    validate(c)
+    folder.mkdir(parents=True, exist_ok=False)
+    with closing(sqlite3.connect(folder / "day0.sqlite3")) as db:
+        record = generate(db, c)
+    save_json(folder / "config.json", c)
+    save_json(folder / "company.json", record)
+    return verify_company(folder)
+
+
+def verify_company(folder):
+    folder = Path(folder)
+    c = json.loads((folder / "config.json").read_bytes())
+    saved = json.loads((folder / "company.json").read_bytes())
+    with (
+        closing(sqlite3.connect(":memory:")) as fresh,
+        closing(open_snapshot(folder / "day0.sqlite3")) as db,
+    ):
+        require(
+            generate(fresh, c) == saved and fingerprint(db) == saved["sha256"],
+            "company snapshot mismatch",
+        )
+    return saved

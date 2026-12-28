@@ -1,5 +1,4 @@
 illustrated-agents==0.1.1
-json5
 numpy
 python-dotenv
-tqdm
+PyYAML==6.0.5

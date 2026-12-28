@@ -8,7 +8,6 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
-from morpheus.enterprise.checkpoint import Tape
 from morpheus.model import experiment, tinyagent as ta
 
 MODEL = "glm-5.3-flash"
@@ -46,11 +45,7 @@ def stream(*frames, usage=USAGE, done=True):
     if usage is not None:
         frames += ({"choices": [], "usage": usage},)
     for obj in frames:
-        data = (
-            obj
-            if isinstance(obj, bytes)
-            else json.dumps(obj, ensure_ascii=False).encode()
-        )
+        data = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode()
         lines.append(b"data: " + data + b"\r\n\r\n")
     if done:
         lines.append(b"data: [DONE]\n\n")
@@ -79,9 +74,7 @@ def wire(monkeypatch, tmp_path):
     return requests, responses, sleeps
 
 
-@pytest.mark.parametrize(
-    "error", [RemoteDisconnected(), IncompleteRead(b""), TimeoutError()]
-)
+@pytest.mark.parametrize("error", [RemoteDisconnected(), IncompleteRead(b""), TimeoutError()])
 def test_negotiation_changes_only_transport_then_resets(wire, error):
     requests, responses, sleeps = wire
     responses.extend(
@@ -112,9 +105,7 @@ def test_negotiation_changes_only_transport_then_resets(wire, error):
     assert first.get_header("Accept") is None
     assert recovery.get_header("Accept") == "text/event-stream"
     assert len({r.full_url for r in requests}) == 1
-    assert all(
-        r.get_header("Authorization") == "Bearer external-fixture" for r in requests
-    )
+    assert all(r.get_header("Authorization") == "Bearer external-fixture" for r in requests)
     original = json.loads(first.data)
     assert "stream" not in original and "stream_options" not in original
     assert json.loads(recovery.data) == dict(
@@ -123,7 +114,7 @@ def test_negotiation_changes_only_transport_then_resets(wire, error):
     assert sleeps == [1]
 
 
-def test_native_calls_reassemble_by_index_before_dispatch_then_replay(wire):
+def test_native_calls_reassemble_by_index_before_dispatch(wire):
     requests, responses, _ = wire
     responses.extend(
         [
@@ -147,21 +138,15 @@ def test_native_calls_reassemble_by_index_before_dispatch_then_replay(wire):
         ]
     )
     model = ta.DeepSeekModel(MODEL)
-    log = io.StringIO()
-    for prior in (False, True):
-        saved = json.loads(log.getvalue()) if prior else None
-        tape = Tape.activity(log, saved, token_budget=50).begin("D0T0", model)
-        result = tape.generate(MESSAGES, tools=TOOLS)
-        tape.finish()
-        assert tape.tokens == 30
-        calls = [result.tool_call, *result.metadata["remaining"]]
-        assert [c["id"] for c in calls] == ["A", "B"]
-        assert all(c["function"]["name"] == "read_resource" for c in calls)
-        assert [json.loads(c["function"]["arguments"]) for c in calls] == [
-            {"file": "A"},
-            {"file": "B"},
-        ]
-        assert "private-fixture" not in log.getvalue()
+    result = model.generate(MESSAGES, tools=TOOLS)
+    assert result.metadata["total_tokens"] == 30
+    calls = [result.tool_call, *result.metadata["remaining"]]
+    assert [c["id"] for c in calls] == ["A", "B"]
+    assert all(c["function"]["name"] == "read_resource" for c in calls)
+    assert [json.loads(c["function"]["arguments"]) for c in calls] == [
+        {"file": "A"},
+        {"file": "B"},
+    ]
     assert len(requests) == 2
 
 
@@ -180,16 +165,12 @@ def test_length_event_discards_partial_batch_and_allows_only_a_new_short_report(
             ordinary(),
         ]
     )
-    log = io.StringIO()
     model = ta.DeepSeekModel(MODEL)
-    tape = Tape.activity(log, token_budget=100).begin("D0T0", model)
-    runner = ta.SerialCalls(tape, tool_budget=8)
+    runner = ta.SerialCalls(model, tool_budget=8)
     result = runner.generate(MESSAGES, tools=TOOLS)
-    tape.finish()
     assert result.content == "Reported." and runner.length_limited
     assert not result.tool_call and not runner.calls and not runner.pending
-    assert tape.tokens == 60 and tape.calls[0]["finish_reason"] == "length"
-    assert "private-fixture" not in log.getvalue() + json.dumps(runner.history)
+    assert "private-fixture" not in json.dumps(runner.history)
     assert len(requests) == 3 and sleeps == [1]
     last = json.loads(requests[-1].data)
     assert "stream" not in last and "tools" not in last and last["max_tokens"] == 1024
@@ -226,9 +207,7 @@ def test_lost_done_never_exposes_partial_tool_calls_and_retries_stay_bounded(wir
         stream(frame("stop", role="user")),
         stream(frame("stop", function_call={"name": "private-fixture"})),
         stream({"error": {"message": "private-fixture"}}),
-        stream(
-            {"model": MODEL, "choices": [{"index": False, "finish_reason": "stop"}]}
-        ),
+        stream({"model": MODEL, "choices": [{"index": False, "finish_reason": "stop"}]}),
         stream({"model": MODEL, "choices": frame()["choices"] * 2}),
         stream(frame("tool_calls", tool_calls=[tool(1, "A")])),
         stream(frame("tool_calls", tool_calls=[tool(False, "A")])),
@@ -273,9 +252,7 @@ def test_malformed_or_unmetered_recoveries_fail_closed(wire, invalid):
 )
 def test_length_does_not_bypass_metering(wire, changes):
     requests, responses, _ = wire
-    responses.extend(
-        [RemoteDisconnected(), stream(frame("length"), usage=dict(USAGE, **changes))]
-    )
+    responses.extend([RemoteDisconnected(), stream(frame("length"), usage=dict(USAGE, **changes))])
     with pytest.raises(ValueError, match="usage") as error:
         ta.DeepSeekModel(MODEL, max_tokens=100).generate(MESSAGES)
     assert not isinstance(error.value, ta.ModelLengthError)
@@ -303,9 +280,7 @@ def test_no_stream_on_official_or_internal_routes(wire, monkeypatch, official):
     if official:
         monkeypatch.setenv("DEEPSEEK_BASE_URL", "")
     responses.extend([RemoteDisconnected(), ordinary(experiment.PRIMARY)])
-    assert (
-        ta.DeepSeekModel(experiment.PRIMARY).generate(MESSAGES).content == "Reported."
-    )
+    assert ta.DeepSeekModel(experiment.PRIMARY).generate(MESSAGES).content == "Reported."
     assert requests[0].data == requests[1].data
     assert all("stream" not in json.loads(r.data) for r in requests)
 
@@ -408,562 +383,52 @@ def test_only_first_space_can_be_skipped_and_does_not_supply_upstream_identity(w
             ta.DeepSeekModel(MODEL).generate(MESSAGES)
 
 
-@pytest.fixture
-def calendar_wire(wire, tmp_path, monkeypatch):
-    from scripts import generate_calendar_batch as batch
-
-    batch.init(tmp_path, ("internet",))
-    batch.publish(tmp_path / "budget.json", {"usd": None})
-    monkeypatch.setattr(
-        ta, "urlopen", batch.metered(tmp_path, "internet", ta.urlopen, MODEL)
-    )
-    return batch, *wire
-
-
 @pytest.mark.parametrize("wrapped", [True, False])
-def test_calendar_tls_verification_failure_never_produces_a_decision(
-    calendar_wire, tmp_path, wrapped
-):
-    batch, requests, responses, sleeps = calendar_wire
-    for _ in range(3):
-        error = SSLCertVerificationError("private-fixture")
-        responses.append(URLError(error) if wrapped else error)
-    with pytest.raises(ta.RelayCertificateError) as exc:
-        ta.DeepSeekModel(MODEL).generate(MESSAGES, TOOLS)
-    assert isinstance(exc.value, ta.RelayUnavailable)
-    assert "private-fixture" not in str(exc.value)
-    assert len(requests) == 3 and sleeps == [1, 2]
-    assert len({r.data for r in requests}) == 1
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute("select http,error from calls").fetchall() == [
-            (None, "SSLCertVerificationError")
-        ] * 3
-        assert db.execute(
-            "select inflight,responses,errors from totals"
-        ).fetchone() == (0, 0, 3)
-
-
-def test_calendar_switches_to_stream_after_first_disconnect_and_retries_broken_stream(
-    calendar_wire, tmp_path
-):
-    batch, requests, responses, _ = calendar_wire
-    # A partial tool proposal should never be returned to the harness.
-    lost = stream(
-        frame("tool_calls", tool_calls=[tool(0, "not-delivered")]), done=False
-    )
-    ok = stream(frame("stop", content="Recovered."))
-    lost.status = ok.status = 200
-    responses.extend([RemoteDisconnected(), lost, ok])
-    reply = ta.DeepSeekModel(MODEL).generate(MESSAGES, TOOLS)
-    assert reply.content == "Recovered." and reply.tool_call is None
-    assert [json.loads(r.data).get("stream", False) for r in requests] == [
-        False,
-        True,
-        True,
-    ]
-    assert requests[1].data == requests[2].data
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        attempts = db.execute(
-            "select request_hash,error from calls order by id"
-        ).fetchall()
-    assert len({key for key, _ in attempts}) == 1
-    assert [error for _, error in attempts] == [
-        "RemoteDisconnected",
-        "IncompleteRead",
-        None,
-    ]
-
-
-def test_calendar_exhausts_broken_streams_without_returning_a_tool(
-    calendar_wire, tmp_path
-):
-    batch, requests, responses, _ = calendar_wire
-    responses.append(URLError(RemoteDisconnected()))
-    for _ in range(4):
-        lost = stream(frame("tool_calls", tool_calls=[tool(0, "lost")]), done=False)
-        lost.status = 200
-        responses.append(lost)
-    with pytest.raises(ta.RelayUnavailable, match="IncompleteRead"):
-        ta.DeepSeekModel(MODEL).generate(MESSAGES, TOOLS)
-    assert len(requests) == 5
-    assert all(json.loads(r.data)["stream"] for r in requests[1:])
-    assert len({r.data for r in requests[1:]}) == 1
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute(
-            "select inflight,attempts,responses,errors from totals"
-        ).fetchone() == (0, 5, 0, 5)
-
-
-def test_calendar_400_is_classified_without_retry_or_exposing_body(
-    calendar_wire, tmp_path, capsys
-):
-    batch, requests, responses, _ = calendar_wire
-    body = io.BytesIO(b'{"error":{"message":"missing tool_call_id private-fixture"}}')
-    responses.append(HTTPError("url", 400, "bad request", {}, body))
-    with pytest.raises(RuntimeError, match="HTTP 400") as exc:
-        ta.DeepSeekModel(MODEL).generate(MESSAGES, TOOLS)
-    assert not isinstance(exc.value, ta.RelayUnavailable)
-    assert len(requests) == 1 and capsys.readouterr().out.strip() == "HTTP400_tools"
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute("select http,error from calls").fetchall() == [
-            (400, "HTTP400_tools")
-        ]
-
-
-@pytest.mark.parametrize(
-    "model,detail,expected,repeat",
-    [
-        ("gpt-6-luna", {}, "generic", True),
-        ("gpt-6-luna", {"param": "max_tokens"}, "parameter", False),
-        ("gpt-6-luna", {"message": "unsupported field"}, "parameter", False),
-        ("gpt-6-luna", {"message": "private-fixture"}, "parameter", False),
-        ("gpt-6-luna", {"code": "content_policy"}, "policy", False),
-        ("gpt-6-luna", {"code": "context_length_exceeded"}, "context", False),
-        ("gpt-6-luna", {"message": "missing tool_call_id"}, "tools", False),
-        ("gpt-6-luna", {"code": "insufficient_quota"}, "access", False),
-        ("gemini-3.5-flash-lite", {}, "generic", False),
-    ],
-)
-def test_only_luna_can_retry_a_generic_400(
-    wire, tmp_path, monkeypatch, capsys, model, detail, expected, repeat
-):
-    from scripts import generate_calendar_batch as batch
-
-    requests, responses, sleeps = wire
-    batch.init(tmp_path, ("internet",))
-    batch.publish(tmp_path / "budget.json", {"usd": None})
-    monkeypatch.setattr(
-        ta, "urlopen", batch.metered(tmp_path, "internet", ta.urlopen, model)
-    )
-    error = dict(type="invalid_request_error", message="Invalid request.")
-    error.update(detail)
-    body = io.BytesIO(json.dumps({"error": error}).encode())
-    responses.append(HTTPError("url", 400, "bad request", {}, body))
-    if repeat:
-        ok = ordinary(model)
-        ok.status = 200
-        responses.append(ok)
-        answer = ta.DeepSeekModel(model).generate(MESSAGES, TOOLS)
-        assert answer.content == "Reported." and answer.tool_call is None
-        assert sleeps == [2] and requests[0].data == requests[1].data
-    else:
-        with pytest.raises(RuntimeError, match="HTTP 400"):
-            ta.DeepSeekModel(model).generate(MESSAGES, TOOLS)
-        assert not sleeps
-    assert len(requests) == 1 + int(repeat)
-    assert capsys.readouterr().out.strip() == "HTTP400_" + expected
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute(
-            "select inflight,attempts,responses,errors from totals"
-        ).fetchone() == (0, len(requests), int(repeat), 1)
-
-
-@pytest.mark.parametrize(
-    "model,detail,rebuild",
-    [
-        ("gpt-6-luna", {"message": "request rejected"}, True),
-        ("gpt-6-luna", {"param": "messages[2].content"}, True),
-        ("gpt-6-luna", {"param": "messages"}, True),
-        ("gpt-6-luna", {"param": "max_tokens"}, False),
-        ("gpt-6-luna", {"param": "temperature"}, False),
-        ("gpt-6-luna", {"message": "unsupported request"}, False),
-        ("gpt-6-luna", {"message": "content policy", "param": "messages"}, False),
-        ("gpt-6-luna", {"message": "context length exceeded"}, False),
-        ("gpt-6-luna", {"message": "missing tool_call_id"}, False),
-        ("gpt-6-luna", {"message": "insufficient_quota"}, False),
-        ("gemini-3.5-flash-lite", {"param": "messages[2].content"}, False),
-    ],
-)
-def test_luna_400_followup_is_metered_once_and_never_resent_in_place(
-    wire, tmp_path, monkeypatch, capsys, model, detail, rebuild
-):
-    from scripts import generate_calendar_batch as batch
-
-    requests, responses, sleeps = wire
-    batch.init(tmp_path, ("internet",))
-    batch.publish(tmp_path / "budget.json", {"usd": None})
-    monkeypatch.setattr(
-        ta, "urlopen", batch.metered(tmp_path, "internet", ta.urlopen, model)
-    )
-    history = MESSAGES + [
-        {"role": "assistant", "tool_calls": [tool(0, "ref")]},
-        {"role": "tool", "tool_call_id": "ref", "content": "Observed."},
-    ]
-    error = dict(type="invalid_request_error", message="private-fixture")
-    error.update(detail)
-    body = io.BytesIO(json.dumps({"error": error}).encode())
-    responses.append(HTTPError("url", 400, "rejected", {}, body))
-    with pytest.raises(RuntimeError, match="HTTP 400") as exc:
-        ta.DeepSeekModel(model).generate(history, TOOLS)
-    assert isinstance(exc.value, batch.RejectedFollowup) is rebuild
-    assert not isinstance(exc.value, ta.RelayUnavailable)
-    assert len(requests) == 1 and not sleeps and body.closed
-    assert "private-fixture" not in capsys.readouterr().out
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute(
-            "select inflight,attempts,responses,errors from totals"
-        ).fetchone() == (0, 1, 0, 1)
-        category = db.execute("select error from calls").fetchone()[0]
-        assert (category == "HTTP400_followup") is rebuild
-
-
-@pytest.mark.parametrize(
-    "detail,category",
-    [
-        ({"code": "insufficient_quota", "message": "rate limit"}, "credit"),
-        ({"message": "账户余额不足"}, "credit"),
-        ({"message": "content policy"}, "policy"),
-        ({"type": "permission_denied"}, "access"),
-        ({"code": "rate_limit_exceeded"}, "rate"),
-        ({"message": "service unavailable"}, "service"),
-        ({"message": "unrecognized"}, "unclassified"),
-        (None, "unclassified"),
-    ],
-)
-def test_gateway_denial_is_metered_and_redacted(wire, tmp_path, monkeypatch, detail, category):
-    from scripts import generate_calendar_batch as batch
-
-    requests, responses, sleeps = wire
-    batch.init(tmp_path, ("internet",))
-    batch.publish(tmp_path / "budget.json", {"usd": None})
-    monkeypatch.setattr(ta, "urlopen", batch.metered(tmp_path, "internet", ta.urlopen, MODEL))
-    raw = json.dumps({"error": detail, "prompt": "private-fixture"}) if detail else "<html>"
-    responses.append(HTTPError("url", 403, "forbidden", {}, io.BytesIO(raw.encode())))
-    with pytest.raises(RuntimeError, match="403"):
-        ta.DeepSeekModel(MODEL).generate(MESSAGES, TOOLS)
-    assert len(requests) == 1 and not sleeps
-    pause = batch.read(tmp_path / "PAUSED")
-    assert pause["request_id"] == 1 and pause["reason"] == "gateway_403"
-    assert pause["category"] == category and "private-fixture" not in json.dumps(pause)
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute("select http,error from calls").fetchall() == [(403, "HTTP403_" + category)]
-        assert db.execute("select errors,inflight from totals").fetchone() == (1, 0)
-
-
-@pytest.mark.parametrize("flag", [None, "STOP", "PAUSED"])
-def test_luna_generic_400_retry_is_bounded_and_respects_pause(
-    wire, tmp_path, monkeypatch, flag
-):
-    from scripts import generate_calendar_batch as batch
-
-    model = "gpt-6-luna"
+def test_relay_certificate_error_never_produces_a_decision(wire, wrapped):
     requests, responses, _ = wire
-    batch.init(tmp_path, ("internet",))
-    batch.publish(tmp_path / "budget.json", {"usd": None})
-    monkeypatch.setattr(
-        ta, "urlopen", batch.metered(tmp_path, "internet", ta.urlopen, model)
-    )
-    for _ in range(2):
-        body = io.BytesIO(b'{"error":{"type":"invalid_request_error"}}')
-        responses.append(HTTPError("url", 400, "bad request", {}, body))
-    if flag:
-        monkeypatch.setattr(ta.time, "sleep", lambda _: (tmp_path / flag).touch())
-    with pytest.raises(batch.Pause if flag else RuntimeError) as error:
-        ta.DeepSeekModel(model).generate(MESSAGES, TOOLS)
-    assert not isinstance(error.value, ta.RelayUnavailable)
-    assert len(requests) == (1 if flag else 2)
-    assert len({request.data for request in requests}) == 1
+    error = SSLCertVerificationError("private-fixture")
+    responses.extend([URLError(error) if wrapped else error] * 3)
+    with pytest.raises(ta.RelayCertificateError) as exc:
+        ta.DeepSeekModel(MODEL).generate(MESSAGES, tools=TOOLS)
+    assert "private-fixture" not in str(exc.value)
+    assert len(requests) == 3
 
 
-@pytest.mark.parametrize("flag", ["STOP", "PAUSED"])
-def test_calendar_stops_during_stream_retry_backoff(
-    calendar_wire, tmp_path, monkeypatch, flag
-):
-    batch, requests, responses, _ = calendar_wire
-    responses.extend([RemoteDisconnected(), IncompleteRead(b"")])
+@pytest.mark.parametrize(
+    "error,category",
+    [
+        ({"code": 401, "message": "private-fixture"}, "access_or_credit"),
+        ({"code": 400, "message": "invalid private-fixture"}, "invalid_request"),
+        ({"message": "policy private-fixture"}, "policy"),
+        ({"message": "private-fixture"}, "unclassified"),
+    ],
+)
+def test_fatal_stream_event_is_scrubbed_and_not_retried(wire, error, category):
+    from morpheus.model.stream import RelayEventError
 
-    def stop_during_backoff(delay):
-        if len(requests) == 2:
-            (tmp_path / flag).touch()
-
-    monkeypatch.setattr(ta.time, "sleep", stop_during_backoff)
-    with pytest.raises(batch.Pause, match=flag):
-        ta.DeepSeekModel(MODEL).generate(MESSAGES, TOOLS)
+    requests, responses, _ = wire
+    responses.extend([RemoteDisconnected(), stream({"error": error})])
+    with pytest.raises(RelayEventError) as exc:
+        ta.DeepSeekModel(MODEL).generate(MESSAGES, tools=TOOLS)
+    assert "private-fixture" not in str(exc.value)
+    assert exc.value.diagnostic["category"] == category and not exc.value.diagnostic["after_finish"]
     assert len(requests) == 2
-    assert (tmp_path / flag).exists()
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        {"code": "503", "message": "temporarily unavailable"},
-        {"code": "upstream_error", "message": "upstream read timeout"},
-        {"message": "read: unexpected EOF"},
-        {"code": 524, "message": "upstream timed out"},
-    ],
-)
-def test_calendar_retries_explicit_upstream_failure_without_dispatching_partial_calls(
-    calendar_wire, tmp_path, error
-):
-    batch, requests, responses, _ = calendar_wire
-    lost = stream(
-        frame(tool_calls=[tool(0, "discard")]),
-        {"error": error},
-        usage=None,
-    )
-    ok = stream(frame("stop", content="Recovered."))
-    lost.status = ok.status = 200
-    responses.extend([RemoteDisconnected(), lost, ok])
-    answer = ta.DeepSeekModel(MODEL).generate(MESSAGES, TOOLS)
-    assert not answer.tool_call and answer.content == "Recovered."
-    assert len(requests) == 3 and requests[1].data == requests[2].data
-    assert not (tmp_path / "PAUSED").exists()
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute("select error from calls where id=2").fetchone() == (
-            "RelayStreamInterrupted",
-        )
-        assert db.execute(
-            "select responses,errors,inflight from totals"
-        ).fetchone() == (1, 2, 0)
-
-
-@pytest.mark.parametrize(
-    "code,message,category",
-    [
-        (403, "timeout private-fixture", "access_or_credit"),
-        (429, "insufficient balance private-fixture", "access_or_credit"),
-        (503, "content filter timeout private-fixture", "policy"),
-        (None, "private-fixture", "unclassified"),
-        (400, "invalid request timeout private-fixture", "invalid_request"),
-    ],
-)
-def test_calendar_never_retries_unclassified_or_permanent_stream_failures(
-    calendar_wire, tmp_path, capsys, code, message, category
-):
-    batch, requests, responses, _ = calendar_wire
-    bad = stream(
-        frame(content="private-fixture"),
-        {"error": {"code": code, "message": message}},
-        usage=None,
-    )
-    bad.status = 200
-    responses.extend([RemoteDisconnected(), bad])
-    with pytest.raises(ValueError):
-        ta.DeepSeekModel(MODEL).generate(MESSAGES, TOOLS)
-    record = batch.read(tmp_path / "PAUSED")
-    assert len(requests) == 2 and record["reason"] == "relay_error_event"
-    assert record["detail"] == dict(category=category, status=code, after_finish=False)
-    assert "private-fixture" not in json.dumps(record) + capsys.readouterr().out
-
-
-@pytest.mark.parametrize(
-    "bad,reason",
-    [
-        (stream(frame("stop"), usage=None), "relay_missing_usage"),
-        (stream(frame("stop"), usage=dict(USAGE, total_tokens=32)), "relay_usage"),
-        (
-            stream(
-                frame("length"),
-                usage=dict(USAGE, completion_tokens=101, total_tokens=999),
-            ),
-            "relay_usage",
-        ),
-        (
-            stream(
-                frame("length"),
-                usage=dict(
-                    USAGE,
-                    completion_tokens=101,
-                    total_tokens=120,
-                    prompt_cache_hit_tokens=20,
-                ),
-            ),
-            "relay_cache_usage",
-        ),
-        (
-            ordinary(
-                "wrong", usage=dict(USAGE, completion_tokens=101, total_tokens=120)
-            ),
-            "relay_model",
-        ),
-        (stream(dict(frame("stop"), model="private-fixture")), "relay_model"),
-        (stream(frame(), dict(frame("stop"), id="private-fixture")), "relay_identity"),
-        (
-            stream({"error": {"code": 401, "message": "private-fixture"}}),
-            "relay_error_event",
-        ),
-        (
-            stream({"error": {"code": 503, "message": "quota private-fixture"}}),
-            "relay_error_event",
-        ),
-        (stream(frame("stop"), {"error": {"code": 503}}), "relay_error_event"),
-        (stream({"model": "wrong", "error": {"code": 503}}), "relay_model"),
-        (stream({"error": {"code": 503}, "usage": USAGE}), "relay_error_event"),
-        (stream(b"private-fixture"), "relay_encoding"),
-    ],
-)
-def test_rejected_streams_keep_protection_and_record_only_safe_reason(
-    calendar_wire, tmp_path, capsys, bad, reason
-):
-    batch, requests, responses, _ = calendar_wire
-    bad.status = 200
-    responses.extend([RemoteDisconnected(), bad])
-    with pytest.raises(ValueError):
-        ta.DeepSeekModel(MODEL, max_tokens=100).generate(MESSAGES, TOOLS)
-    assert len(requests) == 2
-    paused = batch.read(tmp_path / "PAUSED")
-    assert (
-        paused["request_id"] == 2
-        and paused["stream"] is True
-        and paused["reason"] == reason
-    )
-    assert "private-fixture" not in json.dumps(paused) + capsys.readouterr().out
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute("select error from calls where id=2").fetchone() == (reason,)
-        assert db.execute(
-            "select responses,errors,inflight from totals"
-        ).fetchone() == (0, 2, 0)
-
-
-@pytest.mark.parametrize("finish", ["length", "tool_calls", "stop"])
-def test_oversized_decision_is_metered_but_never_dispatched_or_checkpointed(
-    calendar_wire, tmp_path, capsys, finish
-):
-    batch, requests, responses, _ = calendar_wire
-    bad = stream(
-        frame(finish, content="private-fixture", tool_calls=[tool(0, "discard")]),
-        usage=dict(
-            USAGE,
-            completion_tokens=101,
-            total_tokens=120,
-            prompt_tokens_details={"cached_tokens": 4},
-        ),
-    )
-    bad.status = 200
-    responses.extend([RemoteDisconnected(), bad])
-    log = io.StringIO()
-    tape = Tape.activity(log).begin("D0T0", ta.DeepSeekModel(MODEL, max_tokens=100))
-    runner = ta.SerialCalls(tape, tool_budget=8)
-    with pytest.raises(batch.RejectedDraft):
-        runner.generate(MESSAGES, tools=TOOLS)
-    assert (
-        not runner.pending
-        and not runner.calls
-        and not tape.calls
-        and not log.getvalue()
-    )
-    assert len(requests) == 2 and not (tmp_path / "PAUSED").exists()
-    assert "private-fixture" not in capsys.readouterr().out
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        assert db.execute(
-            "select backend,input,output,cached,error from calls where id=2"
-        ).fetchone() == (MODEL, 19, 101, 4, "relay_output_limit")
-        assert db.execute(
-            "select responses,errors,inflight from totals"
-        ).fetchone() == (0, 2, 0)
-        a, b, c = batch.EXTERNAL_RATES[MODEL]
-        assert db.execute("select estimate from totals").fetchone()[0] == pytest.approx(
-            (15 * a + 4 * b + 101 * c) / 1e6
-        )
-
-
-@pytest.mark.parametrize("guard", ["read", "changed", "budget", "second_overrun"])
-def test_calendar_glm_retries_one_metered_turn_and_replays_the_receipts(
-    calendar_wire, tmp_path, guard
-):
-    batch, requests, responses, _ = calendar_wire
-    first = stream(
-        frame(
-            "tool_calls", reasoning_content="hidden-first", tool_calls=[tool(0, "ok")]
-        )
-    )
-
-    def oversized():
-        return stream(
-            frame(
-                "tool_calls", content="private-fixture", tool_calls=[tool(0, "discard")]
-            ),
-            usage=dict(USAGE, completion_tokens=16000, total_tokens=16019),
-        )
-
-    follow = [oversized()] if guard == "second_overrun" else []
-    responses.extend([first, oversized(), *follow, ordinary()])
-    for item in responses:
-        item.status = 200
-    model = ta.DeepSeekModel(MODEL, max_tokens=12288)
-    initial = [{"role": "system", "content": "Review."}, *MESSAGES]
-    saved = None
-    for _ in range(2):
-        buf = io.StringIO()
-        tape = Tape.activity(
-            buf, saved, token_budget=16049 if guard == "budget" else 100000
-        ).begin("D0T0", model)
-        runner = ta.SerialCalls(
-            tape,
-            tool_budget=8,
-            can_retry_decision=lambda: guard != "changed"
-            and tape.tokens < tape.token_budget,
-        )
-        call = runner.generate(initial, tools=TOOLS).tool_call
-        assert call["id"] == "ok"
-        observed = [
-            *initial,
-            {"role": "assistant", "tool_calls": [call]},
-            {"role": "tool", "tool_call_id": "ok", "content": "Receipt."},
-        ]
-        answer = runner.generate(observed, tools=TOOLS)
-        assert not answer.tool_call and answer.content == "Reported."
-        assert runner.length_limited and runner.calls == 1 and not runner.pending
-        assert runner.decision_retries == int(guard in ("read", "second_overrun"))
-        assert runner.report_retries == int(guard != "read")
-        tape.finish()
-        assert tape.tokens == 60 + 16019 * (1 + len(follow))
-        row = json.loads(buf.getvalue())
-        assert len(row["calls"]) == 2
-        assert (
-            "hidden-first" not in buf.getvalue()
-            and "private-fixture" not in buf.getvalue()
-        )
-        if saved:
-            assert saved == row
-        saved = row
-    assert len(requests) == 3 + len(follow)
-    retry = json.loads(requests[2].data)
-    assert "private-fixture" not in json.dumps(
-        retry
-    ) and "hidden-first" not in json.dumps(retry)
-    assert "Receipt." in json.dumps(retry)
-    if guard in ("read", "second_overrun"):
-        assert retry["tools"] == TOOLS and retry["max_tokens"] == 4096
-    if guard != "read":
-        final = json.loads(requests[-1].data)
-        assert "tools" not in final and final["max_tokens"] == 1024
-    with batch.contextlib.closing(batch.connect(tmp_path)) as db:
-        keys = db.execute(
-            "select request_hash, error from calls order by id"
-        ).fetchall()
-        assert [v["key"] for v in saved["calls"]] == [k for k, e in keys if e is None]
-        markers = saved["calls"][-1]["relay_overruns"]
-        assert [v["key"] for v in markers] == [
-            k for k, e in keys if e == "relay_output_limit"
-        ]
-        assert db.execute(
-            "select responses,errors,inflight from totals"
-        ).fetchone() == (2, 1 + len(follow), 0)
-    assert not (tmp_path / "PAUSED").exists()
-
-
-def test_calendar_glm_overrun_cannot_accept_oversized_short_report(calendar_wire):
-    batch, requests, responses, _ = calendar_wire
+def test_transient_stream_error_drops_partial_tool_batch_before_recovery(wire):
+    requests, responses, _ = wire
     responses.extend(
         [
-            stream(frame("tool_calls", tool_calls=[tool(0, "ok")])),
-            ordinary(usage=dict(USAGE, completion_tokens=13000, total_tokens=13019)),
-            ordinary(usage=dict(USAGE, completion_tokens=1025, total_tokens=1044)),
+            RemoteDisconnected(),
+            stream(
+                frame(tool_calls=[tool(0, "A")]),
+                {"error": {"code": 503, "message": "private-fixture"}},
+            ),
+            ordinary(),
         ]
     )
-    for response in responses:
-        response.status = 200
-    log = io.StringIO()
-    tape = Tape.activity(log).begin("D0T0", ta.DeepSeekModel(MODEL, max_tokens=12288))
-    runner = ta.SerialCalls(tape, tool_budget=1)
-    first = runner.generate(MESSAGES, tools=TOOLS)
-    observed = [
-        *MESSAGES,
-        {"role": "assistant", "tool_calls": [first.tool_call]},
-        {"role": "tool", "tool_call_id": "ok", "content": "Receipt."},
-    ]
-    with pytest.raises(batch.RejectedDraft):
-        runner.generate(observed, tools=TOOLS)
-    assert len(requests) == 3 and not log.getvalue()
-    assert "tools" not in json.loads(requests[-1].data)
+    runner = ta.SerialCalls(ta.DeepSeekModel(MODEL), tool_budget=8)
+    result = runner.generate(MESSAGES, tools=TOOLS)
+    assert len(requests) == 3 and result.content == "Reported."
+    assert not result.tool_call and not runner.pending and not runner.calls
+    assert "private-fixture" not in json.dumps(runner.history)

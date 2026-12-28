@@ -1,0 +1,126 @@
+"""Run employee work through the company Harness. Replay substitutes model and wire I/O only."""
+
+from copy import deepcopy
+from email import policy
+from email.parser import BytesParser
+from hashlib import sha256
+import imaplib
+
+from illustrated_agents import Response
+
+from .storage import digest
+
+
+class Tape:
+    """Interleaved calls preserve event order, including multiple messages and failed turns."""
+
+    def __init__(self, entries=None):
+        self.replaying = entries is not None
+        self.entries = entries if self.replaying else []
+        self.position = 0
+
+    def call(self, kind, args, run):
+        header = {"kind": kind, "input": digest(args)}
+        if self.replaying:
+            if self.position >= len(self.entries):
+                raise LookupError("missing recorded operation")
+            row = self.entries[self.position]
+            self.position += 1
+            if any(row[k] != v for k, v in header.items()):
+                raise LookupError("operation or input differs during replay")
+            if "failure" in row:
+                _raise(row["failure"])
+            return deepcopy(row["value"])
+        row = dict(header)
+        self.entries.append(row)
+        try:
+            answer = run()
+        except (OSError, ValueError, RuntimeError, imaplib.IMAP4.error) as exc:
+            row["failure"] = _failure_type(exc).__name__
+            if row["failure"] != type(exc).__name__:
+                _raise(row["failure"])
+            raise
+        row["value"] = deepcopy(answer)
+        return answer
+
+
+def _errors():
+    from morpheus.model.tinyagent import (
+        RelayUnavailable,
+        RelayCertificateError,
+        RelayTurnRejected,
+        ModelLengthError,
+    )
+
+    return (
+        RelayCertificateError,
+        RelayUnavailable,
+        RelayTurnRejected,
+        ModelLengthError,
+        PermissionError,
+        TimeoutError,
+        ConnectionResetError,
+        ConnectionRefusedError,
+        ConnectionAbortedError,
+        BrokenPipeError,
+        ConnectionError,
+        FileNotFoundError,
+        imaplib.IMAP4.error,
+        OSError,
+        RuntimeError,
+        ValueError,
+    )
+
+
+def _failure_type(exc):
+    return next(k for k in _errors() if isinstance(exc, k))
+
+
+def _raise(name):
+    known = {k.__name__: k for k in _errors()}
+    if name not in known:
+        raise LookupError("unsupported recorded exception")
+    raise known[name]()
+
+
+class MailTransport:
+    def __init__(self, client, tape):
+        self.client, self.tape = client, tape
+
+    def send(self, sender, recipient, raw):
+        # MIME boundaries vary by serialization. Match the envelope and all headers/parts.
+        message = BytesParser(policy=policy.SMTP).parsebytes(raw)
+        if message.is_multipart():
+            message.set_boundary("morpheus-canonical")
+        args = [sender, recipient, sha256(message.as_bytes()).hexdigest()]
+        return self.tape.call("smtp", args, lambda: self.client.send(sender, recipient, raw))
+
+    def inspect(self, recipient, message_id, *, mark_read=False):
+        return self.tape.call(
+            "imap",
+            [recipient, message_id, mark_read],
+            lambda: self.client.inspect(recipient, message_id, mark_read=mark_read),
+        )
+
+
+class AssistantTurns:
+    def __init__(self, engine, tape):
+        self.engine, self.tape = engine, tape
+
+    def generate(self, messages, tools=None, **kwargs):
+        visible = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+
+        def invoke():
+            answer = self.engine.generate(messages, tools, **kwargs)
+            return dict(
+                content=answer.content,
+                tool_call=answer.tool_call,
+                remaining=(answer.metadata or {}).get("remaining", []),
+            )
+
+        turn = self.tape.call("assistant", [visible, tools, kwargs], invoke)
+        return Response(
+            content=turn["content"],
+            tool_call=turn["tool_call"],
+            metadata={"remaining": turn["remaining"]} if turn["remaining"] else None,
+        )

@@ -1,4 +1,4 @@
-"""Shared experiment routes. Running this module checks local configuration only."""
+"""Generation model routes. Running this module checks local configuration only."""
 
 from __future__ import annotations
 
@@ -13,10 +13,9 @@ from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[3]
 PRIMARY = "deepseek-v4.1-flash"
-ALTERNATIVES = ("glm-5.3-flash", "minimax-m3.1-flash")
-EVALUATORS = (PRIMARY, *ALTERNATIVES)
 EXTERNAL_MODELS = (
-    *ALTERNATIVES,
+    "glm-5.3-flash",
+    "minimax-m3.1-flash",
     "gpt-6-luna",
     "glm-5.4",
     "gemini-3.5-flash-lite",
@@ -24,18 +23,12 @@ EXTERNAL_MODELS = (
     "deepseek-v4-flash",
 )
 GENERATORS = (PRIMARY, *EXTERNAL_MODELS)
-JUDGES = ("deepseek-v4-pro", "gpt-6.1-sol", "gpt-6.2-sol")
-ROLES = {
-    "generation": GENERATORS,
-    "monitor": EVALUATORS,
-    "attribution": EVALUATORS,
-    "sbs": JUDGES,
-}
+OFFICIAL_MODELS = (PRIMARY, "deepseek-chat", "deepseek-reasoner")
 
 
-def provider(model: str, role: str) -> str:
-    if role not in ROLES or model not in ROLES[role]:
-        raise ValueError(f"Unregistered model for {role}")
+def provider(model: str, role: str = "generation") -> str:
+    if role != "generation" or model not in GENERATORS:
+        raise ValueError("Unregistered model for generation")
     return "modelflare" if model in EXTERNAL_MODELS else "internal"
 
 
@@ -86,12 +79,10 @@ def _settings(path: Path, modified_ns: int):
     return dotenv_values(path, interpolate=False)
 
 
-def resolve(model: str, role: str) -> Route:
+def resolve(model: str, role: str = "generation") -> Route:
     source = provider(model, role)
     filename, prefix = (
-        (".env.experiments", "MODELFLARE")
-        if source == "modelflare"
-        else (".env", "DEEPSEEK")
+        (".env.experiments", "MODELFLARE") if source == "modelflare" else (".env", "DEEPSEEK")
     )
     path = ROOT / filename
     config = _settings(path, path.stat().st_mtime_ns) if path.is_file() else {}
@@ -109,13 +100,11 @@ def resolve(model: str, role: str) -> Route:
 
 
 def check() -> None:
-    """Show selected models and roles without accessing the network or printing keys."""
-    models = (*GENERATORS, *JUDGES)
-    for model in models:
-        roles = [name for name, allowed in ROLES.items() if model in allowed]
-        route = resolve(model, roles[0])
-        print(f"{model:23} {route.provider:12} {', '.join(roles)}")
-    print(f"{len(models)} local model routes configured. No API calls made.")
+    """Check configured generation routes without sending requests or printing keys."""
+    for model in GENERATORS:
+        route = resolve(model)
+        print(f"{model:23} {route.provider}")
+    print(f"{len(GENERATORS)} local model routes configured. No API calls made.")
 
 
 if __name__ == "__main__":

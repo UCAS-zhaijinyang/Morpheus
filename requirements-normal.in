@@ -1,0 +1,10 @@
+-r requirements.txt
+
+# Local enterprise services, tested with CPython 3.12.
+# Synapse 1.143.0 needs the tested Prometheus collector API at startup.
+matrix-synapse==1.143.0
+prometheus-client==0.22.1
+Radicale==3.9.4
+passlib==1.9.6
+vobject==0.9.13
+playwright==1.55.0
