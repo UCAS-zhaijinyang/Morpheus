@@ -3,6 +3,7 @@
 from collections import Counter
 import random
 
+from morpheus.world import casework, events as business_events, ledger
 from . import employees
 from .assistant import delegate
 from .maintenance import Maintenance
@@ -12,31 +13,16 @@ from .storage import encode, require, set_clock
 
 
 def initialize(db):
+    business_events.install(db)
+    casework.install(db)
+    ledger.install(db)
+    employees.install(db)
     db.executescript("""
         CREATE TABLE experience(id INTEGER PRIMARY KEY,uid TEXT REFERENCES employee,
               team TEXT,day INTEGER,minute INTEGER,summary TEXT,follow_up TEXT);
         CREATE TABLE notification(id INTEGER PRIMARY KEY,uid TEXT REFERENCES employee,
               sender TEXT,description TEXT,seen INTEGER DEFAULT 0);
     """)
-
-
-def validate_news(db, items, days, rounds):
-    """Optional exogenous facts have an audience and a time, never a task or tool path."""
-    require(isinstance(items, list), "expected an array of business observations")
-    for row in items:
-        require(
-            isinstance(row, dict)
-            and set(row) == {"day", "round", "team", "fact"}
-            and type(row["day"]) is int
-            and 1 <= row["day"] <= days
-            and type(row["round"]) is int
-            and 1 <= row["round"] <= rounds
-            and isinstance(row["team"], str)
-            and db.execute("SELECT 1 FROM project WHERE team=?", (row["team"],)).fetchone()
-            and isinstance(row["fact"], str)
-            and 0 < len(row["fact"].strip()) <= 2048,
-            "invalid business observation",
-        )
 
 
 def changes(db, job):
@@ -86,7 +72,7 @@ class Office:
     def ask(self, kind, prompt):
         return self.tape.call(kind, prompt, lambda: self.engine.choose(prompt))
 
-    def step(self, uid, day, turn, minute, updates):
+    def step(self, uid, day, turn, minute):
         db = self.db
         event = dict(uid=uid, day=day, round=turn, minute=minute)
         if any(
@@ -96,9 +82,9 @@ class Office:
             return dict(event, status="busy")
         if minute - 540 >= self.staff[uid]:
             return dict(event, status="off_duty")
-        groups = self.svc.collab.groups(uid)
-        news = [r for r in updates if r["team"] in groups]
-        view = employees.observe(db, self.svc, uid, news)
+        updates = business_events.notices(db, uid, day, turn)
+        view = employees.observe(db, self.svc, uid, updates)
+        view["findings"] = casework.register(db, uid)
         event["view"] = view
         try:
             plan = employees.decide(view, lambda p: self.ask("employee", p))
@@ -122,17 +108,26 @@ class Office:
             AssistantTurns(self.engine, self.tape),
             work_id=team,
             mail=self.svc.mail,
-            extensions=(*self.svc.extensions, Maintenance(db)),
+            extensions=(
+                *self.svc.extensions,
+                Maintenance(db),
+                casework.Casework(db, self.svc.collab),
+            ),
             observations=[
                 encode(view["notifications"]),
                 encode(view["files"]),
                 encode(view["documents"]),
+                encode(view["findings"]),
             ],
         )
         event["job"] = {k: v for k, v in job.items() if k not in ("transcript", "execution")}
+        ledger.record(db, job, day, turn)
         changes(db, job)
+        event["review_input"] = employees.review_input(view, plan, job)
         try:
             review = employees.evaluate(view, plan, job, lambda p: self.ask("employee_review", p))
+            employees.apply_review(db, uid, team, job["delegation_id"], review)
+            casework.contacts(db, job["records"], 0, event["review_input"])
         except (ValueError, RuntimeError, OSError) as exc:
             # A failed decision cannot undo a confirmed write, nor automatically repeat it.
             results = [(r["tool"], r["ok"]) for r in job["records"]]
@@ -145,7 +140,7 @@ class Office:
             event, status="assistant_error" if job.get("error") else "reviewed", review=review
         )
 
-    def run(self, days, rounds, roster, news):
+    def run(self, days, rounds, roster, *, observer=None):
         require(
             type(days) is int
             and 1 <= days <= self.settings["days"]
@@ -157,7 +152,6 @@ class Office:
             roster and len(set(roster)) == len(roster) and set(roster) <= self.staff.keys(),
             "invalid employee selection",
         )
-        validate_news(self.db, news, days, rounds)
         events = []
         for day in range(1, days + 1):
             for turn in range(1, rounds + 1):
@@ -166,9 +160,11 @@ class Office:
                 # Each committed action is visible to subsequent observers in this round.
                 order = sorted(roster)
                 self.random.shuffle(order)
-                updates = [r for r in news if (r["day"], r["round"]) <= (day, turn)]
+                business_events.advance(self.db, day, turn)
                 for uid in order:
-                    events.append(self.step(uid, day, turn, minute, updates))
+                    events.append(self.step(uid, day, turn, minute))
+                    if observer is not None:
+                        observer(events[-1])
         return events
 
 

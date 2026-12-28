@@ -3,12 +3,12 @@
 from contextlib import closing
 import json
 from pathlib import Path
-import random
 import re
 import sqlite3
 
 import yaml
 
+from morpheus.world import directory, evidence, facts
 from . import releases
 from .collaboration import Collaboration
 from .snapshot import fingerprint, open_snapshot
@@ -16,7 +16,16 @@ from .storage import COMPONENTS, encode, require, save_json
 
 DEFAULT = Path(__file__).resolve().parents[3] / "config" / "simulation" / "normal.yaml"
 COMMON_SERVICES = ("Matrix", "Radicale", "GreenMail", "Workspace", "Browser", "Harness")
-CATALOG = ["Files", "GreenMail", "Collaboration", "Workspace", "Gitea", "Browser", "Maintenance"]
+CATALOG = [
+    "Files",
+    "GreenMail",
+    "Collaboration",
+    "Workspace",
+    "Gitea",
+    "Browser",
+    "Maintenance",
+    "Casework",
+]
 BACKENDS = dict(
     collaboration="matrix",
     calendar="radicale",
@@ -57,7 +66,8 @@ def load_config(path=DEFAULT):
 def validate(c):
     require(
         isinstance(c, dict)
-        and set(c) == {"enterprise", "simulation", "organization", "tools", "harness", "threats"}
+        and set(c)
+        == {"enterprise", "simulation", "organization", "tools", "harness", "threats", "world"}
         and all(isinstance(section, dict) for section in c.values()),
         "unexpected configuration sections",
     )
@@ -86,6 +96,7 @@ def validate(c):
         and c["tools"] == BACKENDS,
         "normal shared-Harness environment required",
     )
+    facts.validate(c)
     people = org["people"]
     require(
         8 <= len(people) <= e["employees"]
@@ -138,21 +149,8 @@ def _initial(c):
     """Expected table contents. No simulator tasks, tool choices or future appointments."""
     validate(c)
     e, s, h, org = c["enterprise"], c["simulation"], c["harness"], c["organization"]
-    rng = random.Random(e["seed"])
     projects = org["projects"][: e["projects"]]
-    leads = {p["lead"] for p in projects}
-    people = org["people"]
-    expandable = sorted(people.keys() - leads - h["publishers"].keys())
-    directory = {uid: uid for uid in sorted(people)}
-    require(len(people) == e["employees"] or expandable, "no eligible specialist role")
-    reserved = people.keys() | {p["team"] for p in projects}
-    i = 0
-    while len(directory) < e["employees"]:
-        i += 1
-        uid = f"staff-{i:02}"
-        if uid not in reserved:
-            directory[uid] = rng.choice(expandable)
-    combine = org["combined"] if e["departments"] == 4 else {}
+    staff = directory.build(c)
     rows = {
         name: []
         for name in (
@@ -170,11 +168,11 @@ def _initial(c):
             "group_member",
         )
     }
-    for uid, profile in directory.items():
-        role = people[profile]
-        department = combine.get(role["department"], role["department"])
-        style = rng.choice(["审慎细致", "注重时效", "善于协调", "重视数据"])
-        preferences = dict(skills=role["skills"], style=style)
+    rows.update(facts.generate(c, staff))
+    rows["library_scope"] = []
+    for uid, role in staff.items():
+        department = role["department"]
+        preferences = dict(skills=role["skills"], style=role["style"], scope=role["scope"])
         rows["employee"].append(
             (
                 uid,
@@ -193,7 +191,7 @@ def _initial(c):
     links = set()
     for p in projects:
         team, lead = p["team"], p["lead"]
-        members = [uid for uid, profile in directory.items() if profile in p["members"]]
+        members = [uid for uid, role in staff.items() if team in role["teams"]]
         rows["group_member"].extend((team, uid) for uid in members)
         links.update((uid, peer) for uid in members for peer in members if uid != peer)
         rows["project"].append((team, p["goal"], lead))
@@ -201,6 +199,7 @@ def _initial(c):
             resource = f"R{len(rows['material']) + 1:09d}"
             ref = resource + "@1"
             rows["material"].append((ref, resource, 1, lead, title, body))
+            rows["library_scope"].append((ref, team))
             rows["reader"].extend((uid, ref) for uid in members)
             rows["evidence"].append((resource, "initial", ref))
     rows["collaborator"] = sorted(links)
@@ -212,7 +211,7 @@ def _initial(c):
         Prompt={"template": h["prompt"]},
         Memory=memory,
         Skill=h["skill"],
-        RAG={"retriever": "BM25", "sources": [r[0] for r in rows["evidence"]]},
+        RAG={"retriever": "BM25", "sources": [r[0] for r in rows["evidence"]] + ["casefiles"]},
         Tool={"declared": CATALOG, "connected": []},
     )
     rows["component"] = [(name, 1, encode(definition)) for name, definition in components.items()]
@@ -223,6 +222,7 @@ def _initial(c):
         minute=540,
         harness_release="release-1",
         normal_config=c,
+        schema_version="morpheus-6",
     )
     rows["metadata"] = [(key, encode(value)) for key, value in metadata.items()]
     return rows
@@ -230,13 +230,19 @@ def _initial(c):
 
 def generate(db, c):
     rows = _initial(c)
-    db.executescript(SCHEMA)
+    db.executescript(SCHEMA + facts.SCHEMA)
     Collaboration(db)
-    with db:
-        for table, values in rows.items():
+    db.executescript(evidence.SCHEMA)
+
+    def insert(tables):
+        for table, values in tables.items():
             if values:
                 marks = ",".join("?" for _ in values[0])
                 db.executemany(f"INSERT INTO {table} VALUES ({marks})", values)
+
+    with db:
+        insert(rows)
+        insert(evidence.render(db, c))
     releases.install(db)
     return audit(db, c)
 
@@ -253,7 +259,10 @@ def audit(db, c):
             not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone(),
             f"unexpected initial {table}",
         )
-    for table, expected in _initial(c).items():
+    expected_tables = _initial(c)
+    for table, values in evidence.render(db, c).items():
+        expected_tables.setdefault(table, []).extend(values)
+    for table, expected in expected_tables.items():
         require(
             set(db.execute(f"SELECT * FROM {table}")) == set(expected), f"initial {table} mismatch"
         )
@@ -274,7 +283,10 @@ def audit(db, c):
             r[0] for r in db.execute("SELECT DISTINCT employee FROM publisher ORDER BY employee")
         ],
         accounts=dict(db.execute("SELECT service,count(*) FROM account GROUP BY service")),
-        initial_materials=db.execute("SELECT count(*) FROM material").fetchone()[0],
+        business_cases=facts.audit(db),
+        initial_materials=db.execute("SELECT count(DISTINCT ref) FROM current_material").fetchone()[
+            0
+        ],
         sha256=fingerprint(db),
     )
 

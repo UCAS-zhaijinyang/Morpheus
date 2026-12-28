@@ -6,6 +6,59 @@ from .storage import encode, require, state
 from .retrieval import terms
 
 
+def install(db):
+    """Each commitment comes from the employee's review of a real delegation."""
+    db.execute("""CREATE TABLE IF NOT EXISTS employee_commitment(
+        source TEXT PRIMARY KEY REFERENCES harness_delegation(delegation_id),
+        uid TEXT NOT NULL REFERENCES employee, team TEXT NOT NULL REFERENCES project,
+        day INTEGER NOT NULL, minute INTEGER NOT NULL, follow_up TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('open','closed')),
+        closed_by TEXT REFERENCES harness_delegation(delegation_id),
+        closed_day INTEGER, closed_minute INTEGER)""")
+
+
+def commitments(db, uid):
+    """Open intentions survive the episodic recall window. They are not work assignments."""
+    return [
+        dict(source=source, project=team, day=day, minute=minute, follow_up=note)
+        for source, team, day, minute, note in db.execute(
+            """SELECT source,team,day,minute,follow_up
+               FROM employee_commitment JOIN group_member USING(uid,team)
+               WHERE uid=? AND status='open' ORDER BY day,minute,source""",
+            (uid,),
+        )
+    ]
+
+
+def apply_review(db, uid, team, delegation_id, review):
+    """Close only explicitly named prior commitments belonging to this employee and project."""
+    now = state(db)
+    note = review["follow_up"].strip()
+    with db:
+        require(
+            db.execute(
+                """SELECT 1 FROM harness_delegation d JOIN group_member g
+                   ON g.uid=d.employee AND g.team=d.work_id
+                   WHERE d.delegation_id=? AND d.employee=? AND d.work_id=?""",
+                (delegation_id, uid, team),
+            ).fetchone(),
+            "invalid review source",
+        )
+        for source in review.get("close", []):
+            updated = db.execute(
+                """UPDATE employee_commitment SET status='closed',closed_by=?,closed_day=?,closed_minute=?
+                   WHERE source=? AND uid=? AND team=? AND status='open'""",
+                (delegation_id, now["day"], now["minute"], source, uid, team),
+            )
+            require(updated.rowcount == 1, "unknown open commitment")
+        if note:
+            db.execute(
+                """INSERT INTO employee_commitment(source,uid,team,day,minute,follow_up,status)
+                   VALUES(?,?,?,?,?,?,'open')""",
+                (delegation_id, uid, team, now["day"], now["minute"], note),
+            )
+
+
 def remember(db, uid, team, summary, follow_up):
     when = state(db)
     with db:
@@ -87,23 +140,35 @@ def observe(db, svc, uid, news):
         spaces=svc.files.spaces(uid),
         calendar=svc.collab.calendar(uid, now["day"]),
         memory=recall(db, uid, profile["duty"] + " " + encode(notices)),
+        commitments=commitments(db, uid),
     )
 
 
-def _decision(raw, keys):
+def _decision(raw, keys, *, closable=None):
     data = json.loads(raw)
-    require(isinstance(data, dict) and set(data) == set(keys), "unexpected decision schema")
+    require(isinstance(data, dict), "unexpected decision schema")
+    close = data.pop("close", []) if closable is not None else []
+    require(set(data) == set(keys), "unexpected decision schema")
+    require(
+        isinstance(close, list)
+        and all(isinstance(source, str) and source in closable for source in close)
+        and len(set(close)) == len(close),
+        "unknown open commitment",
+    )
     require(
         all(isinstance(v, str) and len(v) <= 2048 for v in data.values()), "invalid employee text"
     )
-    return {k: v.strip() for k, v in data.items()}
+    result = {k: v.strip() for k, v in data.items()}
+    if close:
+        result["close"] = close
+    return result
 
 
 def decide(view, choose):
     raw = choose(
-        "你是这名员工。结合自己的岗位、当前业务事实、同事、历史和日程，判断此刻是否有值得推进的事。"
-        "可以自行提出工作目标或等待。所有业务操作都由全公司共享助手经你的权限办理。"
-        "不要把资料标题或未读通知当成正文。避免无意义重复。"
+        "你是以下岗位的员工。结合职责、当前信息和同事动态，决定此刻要推进的工作，也可以等待。"
+        "commitments 是你本人曾记录的未决意向，是否跟进由你判断。资料目录和未读通知不代表已读正文。"
+        "所有业务由共享助手按你的权限办理，包括查询资料、与同事协作，或在有权参与的事项中登记客户影响判断。"
         "返回 JSON，四个字符串字段 action（delegate 或 wait）、project（所属项目编号，等待时可为空）、"
         "request（给助手的自然语言委托，等待时为空）、reason（简短业务依据）。\n" + encode(view)
     )
@@ -123,27 +188,46 @@ def decide(view, choose):
     return plan
 
 
-def evaluate(view, plan, job, choose):
-    # A subjective employee judgment never overwrites service receipts.
-    receipts = [
-        dict(operation=r["tool"], ok=r["ok"], result=encode(r["result"])[:1200])
-        for r in job["records"]
-    ]
-    visible = dict(
+def review_input(view, plan, job):
+    """Return exactly the receipt prefixes, answer and personal context shown for review."""
+    receipts = []
+    for record in job["records"]:
+        result = encode(record["result"])
+        excerpt = result[:1200]
+        receipts.append(
+            dict(
+                operation=record["tool"],
+                ok=record["ok"],
+                result=excerpt,
+                visible_chars=len(excerpt),
+                total_chars=len(result),
+            )
+        )
+    return dict(
         role=view["employee"]["role"],
         goal=view["employee"]["projects"][plan["project"]]["goal"],
         request=plan["request"],
         answer=job["answer"],
         receipts=receipts,
         error=job.get("error"),
+        commitments=[c for c in view.get("commitments", []) if c["project"] == plan["project"]],
     )
+
+
+def evaluate(view, plan, job, choose):
+    visible = review_input(view, plan, job)
     raw = choose(
-        "你是原委托员工。根据本次实际反馈决定是否采纳、需要修订、保留待查或拒绝。"
-        "只记录有依据的结论，采纳答复不代表业务已经完成。返回 JSON，三个字符串字段 "
-        "decision（accept、revise、wait 或 reject）、summary（本人看到的简要结果）、"
-        "follow_up（本人以后要关注的事项，没有则为空）。\n" + encode(visible)
+        "你是原委托员工。根据答复与可见回执判断是否采纳。截取的回执以可见内容为准，采纳不代表业务完成。"
+        "返回 JSON，decision（accept、revise、wait 或 reject）、summary（本人看到的结果）、"
+        "follow_up（本人新增的跟进意向，无则为空）为字符串。"
+        "可选字段 close 为明确结束的已有意向的 source 字符串数组。未指定的意向保持开放。\n"
+        + encode(visible)
     )
-    review = _decision(raw, ("decision", "summary", "follow_up"))
+    review = _decision(
+        raw,
+        ("decision", "summary", "follow_up"),
+        closable={c["source"] for c in visible["commitments"]},
+    )
     require(
         review["decision"] in {"accept", "revise", "wait", "reject"} and review["summary"],
         "invalid evaluation",

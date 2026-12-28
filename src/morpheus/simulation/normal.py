@@ -3,25 +3,36 @@
 from contextlib import closing
 from hashlib import sha256
 import json
+from time import monotonic
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import company
 from .assistant import CompanyModel
 from .recording import Tape
-from .runtime import Office, summarize, validate_news
+from .runtime import Office, summarize
+from morpheus.world import casework, events as business_events, ledger
 from .services import services
 from .snapshot import fingerprint, open_snapshot
-from .storage import require, copy_db, save_json, digest
+from .storage import require, copy_db, save_json, digest, encode
 
 
-def execute(db, files, options, tape, engine=None):
+def execute(db, files, options, tape, engine=None, observer=None):
     engineers = [
         r[0] for r in db.execute("SELECT uid FROM account WHERE service='Gitea' ORDER BY uid")
     ]
     with services(db, files, tape, engineers) as svc:
-        events = Office(db, svc, tape, engine).run(**options)
-    return dict(events=events, metrics=summarize(db, events), database=fingerprint(db))
+        events = Office(db, svc, tape, engine).run(**options, observer=observer)
+    return dict(
+        events=events,
+        metrics=summarize(db, events),
+        database=fingerprint(db),
+        business=dict(
+            publications=business_events.summary(db),
+            services=ledger.summary(db),
+            assessments=casework.assessments(db),
+        ),
+    )
 
 
 def check_files(db, root):
@@ -45,6 +56,7 @@ def verify(folder):
         digest(report) == (folder / "results.sha256").read_text().strip(),
         "archive checksum mismatch",
     )
+    require(report.get("format") == "morpheus-6", "wrong archive version")
     initial = company.verify_company(folder / "origin")
     require(initial["sha256"] == report["initial"], "wrong initial state")
     tape = Tape(report["tape"])
@@ -63,12 +75,13 @@ def verify(folder):
         verified=True,
         trace=digest(actual["events"]),
         database=actual["database"],
+        business=actual["business"],
         operations=tape.position,
         metrics=actual["metrics"],
     )
 
 
-def run(source, folder, *, days=None, rounds=None, roster=None, news=None, env_file=None):
+def run(source, folder, *, days=None, rounds=None, roster=None, env_file=None):
     source, folder = Path(source), Path(folder)
     initial = company.verify_company(source)
     cfg = json.loads((source / "config.json").read_bytes())
@@ -84,7 +97,6 @@ def run(source, folder, *, days=None, rounds=None, roster=None, news=None, env_f
             days=s["days"] if days is None else days,
             rounds=s["rounds_per_day"] if rounds is None else rounds,
             roster=names if roster is None else roster,
-            news=[] if news is None else news,
         )
         n = options["roster"]
         require(
@@ -94,19 +106,42 @@ def run(source, folder, *, days=None, rounds=None, roster=None, news=None, env_f
             1 <= options["days"] <= s["days"] and 1 <= options["rounds"] <= s["rounds_per_day"],
             "invalid horizon",
         )
-        validate_news(original, options["news"], options["days"], options["rounds"])
     engine = CompanyModel(s["model"])
     folder.mkdir(parents=True, exist_ok=False)
     require(company.create_company(folder / "origin", cfg) == initial, "unexpected rebuild")
     tape = Tape()
+    started = monotonic()
+    position = 0
+
+    def progress(event):
+        nonlocal position
+        # Incremental evidence survives an interrupted service session. It is never used
+        # to resume writes or as a substitute for the verified archive.
+        usage = engine.usage()
+        with (folder / "progress.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(
+                encode(
+                    dict(
+                        event=event,
+                        calls=tape.entries[position:],
+                        seconds=round(monotonic() - started, 1),
+                        requests=usage.get("calls"),
+                        tokens=usage.get("reported_tokens"),
+                    )
+                )
+                + "\n"
+            )
+        position = len(tape.entries)
+
     with (
         closing(open_snapshot(folder / "origin/day0.sqlite3")) as start,
         closing(copy_db(start, folder / "final.sqlite3")) as db,
     ):
-        actual = execute(db, folder / "files", options, tape, engine)
+        actual = execute(db, folder / "files", options, tape, engine, progress)
     save_json(
         folder / "results.json",
         dict(
+            format="morpheus-6",
             initial=initial["sha256"],
             options=options,
             run=actual,

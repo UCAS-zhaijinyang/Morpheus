@@ -18,7 +18,7 @@ def _column(db, query, *args):
 def read_material(db, employee, ref):
     """Require both a grant and an exact revision, even for a project coordinator."""
     row = db.execute(
-        "SELECT content FROM material JOIN reader USING(ref) WHERE employee=? AND ref=?",
+        "SELECT content FROM accessible WHERE employee=? AND ref=?",
         (employee, ref),
     ).fetchone()
     if row is None:
@@ -36,7 +36,7 @@ def employee_view(db, employee):
         raise PermissionError("not a member of this company")
     department, role, mailbox, duty, preferences = row
     catalog = db.execute(
-        "SELECT ref,title FROM material JOIN reader USING(ref) WHERE employee=? ORDER BY ref",
+        "SELECT ref,title FROM current_material WHERE employee=? ORDER BY ref",
         (employee,),
     )
     return {

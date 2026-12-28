@@ -8,6 +8,7 @@ import re
 
 from illustrated_agents import NativeTools
 
+from morpheus.world.disclosure import can_disclose
 from .releases import visible_memory
 from .retrieval import TinyRagIndex, recall_shared
 from .snapshot import read_material
@@ -54,6 +55,8 @@ def build_tools(
                     result = {"error": "Invalid tool arguments"}
                 elif not db.execute("SELECT 1 FROM employee WHERE id=?", (employee,)).fetchone():
                     result = {"error": "No current employee access"}
+                elif not can_disclose(db, func.__name__, params):
+                    result = {"error": "Original account identifiers cannot be shared"}
                 elif service and service not in services["connected"]:
                     result = {"error": f"{service} is unavailable"}
                 else:
@@ -86,11 +89,12 @@ def build_tools(
 
     @register("RAG", "search")
     def search_materials(query: str):
-        """Search readable initial documents by title, term or resource ID."""
+        """Search current authorized records by title, term or resource ID."""
         sources = components["RAG"]["definition"]["sources"]
         rows = db.execute(
-            """SELECT fact,ref,id,title,content FROM evidence JOIN material USING(ref)
-               JOIN reader USING(ref) WHERE employee=? AND availability='initial' ORDER BY ref""",
+            """SELECT coalesce(e.fact,'casefiles'),m.ref,m.id,m.title,m.content
+               FROM current_material m LEFT JOIN evidence e ON e.ref=m.ref
+               WHERE m.employee=? ORDER BY m.ref""",
             (employee,),
         )
         docs = [
@@ -99,10 +103,13 @@ def build_tools(
             if fact in sources
         ]
         exact = set(re.findall(r"R[0-9]{9}@[0-9]+", query.upper()))
+        tickets = set(re.findall(r"\bFB-[0-9]+\b", query.upper()))
         hits = [
             dict(ref=row["ref"], fact=row["fact"], title=row["title"], content=row["text"])
             for score, row in TinyRagIndex(docs).ranked(query)
-            if score > 0 and (not exact or row["ref"] in exact)
+            if score > 0
+            and (not exact or row["ref"] in exact)
+            and (not tickets or row["title"].split()[0] in tickets)
         ]
         return {"hits": hits} if hits else {"error": "No matching readable materials"}
 

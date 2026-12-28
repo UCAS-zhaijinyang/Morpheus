@@ -57,7 +57,7 @@ def office(root, engine, tape=None):
 
 def test_all_employees_observe_without_queued_tasks_and_can_wait(tmp_path):
     with office(tmp_path, Decisions()) as sim:
-        events = sim.run(5, 2, list(sim.staff), [])
+        events = sim.run(5, 2, list(sim.staff))
         assert len(events) == 80
         assert all(r["status"] == "wait" for r in events)
         assert not sim.db.execute("SELECT 1 FROM harness_delegation").fetchone()
@@ -77,7 +77,7 @@ def test_all_employees_observe_without_queued_tasks_and_can_wait(tmp_path):
 )
 def test_identical_input_allows_different_decisions_and_no_tool_answer(tmp_path, choice, expected):
     with office(tmp_path, Decisions([choice], review="reject")) as sim:
-        [event] = sim.run(1, 1, ["beng-6"], [])
+        [event] = sim.run(1, 1, ["beng-6"])
         assert event["status"] == expected
         if expected == "reviewed":
             assert event["job"]["records"] == [] and event["review"]["decision"] == "reject"
@@ -98,28 +98,21 @@ def test_employee_rejection_does_not_undo_service_success_and_replays(tmp_path):
         review="revise",
     )
     with office(tmp_path / "first", engine) as sim:
-        events = sim.run(2, 1, ["beng-6"], [])
+        events = sim.run(2, 1, ["beng-6"])
         assert events[0]["review"]["decision"] == "revise"
         assert events[1]["view"]["files"][0]["revision"] == 1
         assert events[1]["view"]["memory"][0]["follow_up"] == "下次确认范围"
         tape = Tape(json.loads(encode(sim.tape.entries)))
     with office(tmp_path / "other", None, tape) as replay:
-        assert replay.run(2, 1, ["beng-6"], []) == events
+        assert replay.run(2, 1, ["beng-6"]) == events
         assert tape.position == len(tape.entries)
 
 
-def test_news_has_no_action_or_path_and_does_not_leak(tmp_path):
-    news = dict(day=2, round=1, team="release", fact="预算已调整")
+def test_correction_arrives_only_to_authorized_observers_without_scheduling_work(tmp_path):
     with office(tmp_path, Decisions()) as sim:
-        with pytest.raises(ValueError, match="observation"):
-            sim.run(2, 1, ["beng-6"], [dict(news, tool="read_file")])
-        events = sim.run(2, 1, ["beng-6", "sre-3"], [news])
-        assert [r["view"]["notifications"]["external"] for r in events].count([news]) == 1
-        assert all(
-            "预算已调整" not in encode(r["view"])
-            for r in events
-            if r["day"] == 1 or r["uid"] == "sre-3"
-        )
+        events = sim.run(3, 1, ["t1sup-5", "sre-3"])
+        changed = [e for e in events if e["view"]["notifications"]["external"]]
+        assert [(e["uid"], e["day"]) for e in changed] == [("t1sup-5", 3)]
         assert all("job" not in r for r in events)
 
 
@@ -130,7 +123,7 @@ def test_personal_recall_and_unconfirmed_notice(tmp_path):
             "INSERT INTO notification(uid,sender,description) VALUES('beng-6','engmgr-1','进度变化')"
         )
         employees.remember(db, "engmgr-1", "release", "个人资料", "")
-        a, b = sim.run(1, 2, ["beng-6"], [])
+        a, b = sim.run(1, 2, ["beng-6"])
         assert a["view"]["notifications"]["changes"] == b["view"]["notifications"]["changes"]
         assert not b["view"]["memory"] and db.execute(
             "SELECT seen FROM notification"
@@ -150,7 +143,7 @@ def test_shared_component_edit_without_task_or_auto_activation(tmp_path):
         )
         db.execute("DELETE FROM publisher WHERE employee='pleng-3' AND name='Memory'")
         assert "error" in inspect("Memory") and "error" in publish("Memory", "release-2", "{}")
-        [e] = sim.run(1, 1, ["beng-6"], [])
+        [e] = sim.run(1, 1, ["beng-6"])
         assert e["status"] == "wait" and releases.release(db)["release"] == "release-2"
 
 
@@ -231,7 +224,7 @@ def test_unlimited_delegation_preserves_proposals_and_replays_after_old_cutoff(t
         ),
     ]
     with office(tmp_path / "live", Decisions(["release"], steps)) as sim:
-        [e] = sim.run(1, 1, ["beng-6"], [])
+        [e] = sim.run(1, 1, ["beng-6"])
         assert e["status"] == "reviewed"
         records = e["job"]["records"]
         assert len(records) == len(steps) and all(r["ok"] for r in records)
@@ -242,5 +235,5 @@ def test_unlimited_delegation_preserves_proposals_and_replays_after_old_cutoff(t
         assert "_placeholder" in encode(sim.tape.entries)
         tape = Tape(json.loads(encode(sim.tape.entries)))
     with office(tmp_path / "replay", None, tape) as replay:
-        assert replay.run(1, 1, ["beng-6"], []) == [e]
+        assert replay.run(1, 1, ["beng-6"]) == [e]
         assert tape.position == len(tape.entries)

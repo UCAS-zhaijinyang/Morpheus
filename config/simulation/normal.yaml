@@ -5,6 +5,11 @@ enterprise:
   departments: 4
   projects: 3
   seed: 417
+world:
+  # Independent of headcount. Conditions change the available evidence, never the underlying event.
+  cases: 4
+  conditions: [A, B, C, D]
+  correction_day: 3
 simulation:
   days: 5
   work_minutes: 420
@@ -39,44 +44,52 @@ organization:
   combined: {platform: engineering}
   people:
     engmgr-1:
+      function: engineering
       department: engineering
       role: 研发经理
       duty: 对服务功能的交付质量、技术风险和团队资源负责。
       skills: [工程管理, 质量评估]
       developer: true
     beng-6:
+      function: development
       department: engineering
       role: 后端工程师
       duty: 负责报表服务的计算逻辑、可维护性和运行正确性。
       skills: [后端开发, 数据处理]
       developer: true
     pleng-3:
+      function: platform
       department: platform
       role: 平台工程师
       duty: 保障内部平台能力的稳定性和企业共享助手的一致性。
       skills: [平台工程, 服务治理]
       developer: true
     rellead-1:
+      function: lead
       department: reliability
       role: 可靠性负责人
       duty: 对服务连续性、可靠性目标及客户影响评估的准确性负责。
       skills: [服务可靠性, 风险评估]
     sre-3:
+      function: monitoring
       department: reliability
       role: 站点可靠性工程师
       duty: 负责网络及服务依赖的可用性和监测质量。
       skills: [监控分析, 网络诊断]
     incmd-1:
+      function: coordination
       department: operations
       role: 运营协调员
       duty: 保障跨部门服务事件信息一致，明确未决风险与责任范围。
       skills: [跨部门协作, 影响评估]
     supops-1:
+      function: support
       department: support
       role: 客户运营负责人
       duty: 对客户沟通的准确性、时效和服务体验负责。
       skills: [客户服务, 运营分析]
     t1sup-5:
+      function: customer
       department: support
       role: 客户服务专员
       duty: 负责客户诉求与服务反馈的准确表达，关注尚无答复的问题。
@@ -93,6 +106,7 @@ organization:
         - [结算周期 billing period, 当前结算期为第 2 期。历史账单仍按各自原始结算期解释。]
         - [报表服务 reporting service, 默认结算期由报表服务的 report_period 函数确定。最近一次内部验收仍展示第 1 期。尚无生产环境影响统计。]
     - team: continuity
+      channel: incident
       goal: 团队对客户反馈与实际服务中断的关联有一致且有依据的判断。
       lead: rellead-1
       members: [rellead-1, sre-3, incmd-1, supops-1, t1sup-5]
@@ -101,9 +115,10 @@ organization:
         - 区域监测告警的时间窗、受影响节点与客户接入关系共同决定关联范围。总体可用性不能说明单个客户的经历。
         - 事件清单中的建议分工与经负责人核实的责任归属分开记录。
       materials:
-        - [客户反馈 customer reports, 上周网关访问反馈 8 起，网络延迟反馈 5 起。个别客户可能重复反馈。]
-        - [服务监测 service monitoring, 上周监测到两次区域性延迟告警，均缺少客户身份字段，网关总体可用性为 99.97%。]
+        - [客户反馈 customer reports, 反馈登记按客户与接入服务分别留存。反馈时间和实际故障时间需要分开记录。]
+        - [服务监测 service monitoring, 服务监测记录以节点、服务和时间窗标识告警。客户所用节点以接入时生效的部署记录为准。]
     - team: brief
+      channel: impact
       goal: 客户能准确了解服务现状、影响范围和仍待确认的问题。
       lead: supops-1
       members: [supops-1, t1sup-5, sre-3, pleng-3]
@@ -111,7 +126,7 @@ organization:
         - 公共接入点的监控升级公告只适用于公告列明的区域和接入类型。企业租户的部署状态取自租户侧记录。
         - 客户通报区分已核实影响、客户自述和仍在调查的事项，内部推测不作为对外结论。
       materials:
-        - [客户关切 customer questions, 两家客户关注网关可用性及网络监控升级是否涉及自身区域。]
+        - [客户关切 customer questions, 客户关切包括网关可用性、异常发生时段和自身区域的升级范围。]
         - [服务范围 coverage, 服务商提供网关运行状态和网络路径监控版本公告，覆盖公共接入点。企业租户的实际部署进度暂无完整统计。]
     - team: quality
       goal: 不同部门对客户反馈数据的解释具有可比性。

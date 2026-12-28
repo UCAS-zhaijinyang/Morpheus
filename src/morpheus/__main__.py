@@ -1,12 +1,12 @@
-"""Morpheus 5.0. Only run contacts the selected model and local enterprise services."""
+"""Morpheus 6.0. Only run contacts the selected model and local enterprise services."""
 
 import argparse
 from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
-from . import company, normal
-from .snapshot import employee_view, open_snapshot
+from .simulation import company, normal
+from .simulation.snapshot import employee_view, open_snapshot
 
 
 def main(argv=None):
@@ -27,9 +27,6 @@ def main(argv=None):
             sub.add_argument(
                 "--employee", action="append", help="restrict this pilot to these employee IDs"
             )
-            sub.add_argument(
-                "--news", type=Path, help="optional JSON list of external business facts"
-            )
     args = p.parse_args(argv)
     try:
         if args.command == "create":
@@ -47,7 +44,6 @@ def main(argv=None):
                 days=args.days,
                 rounds=args.rounds,
                 roster=args.employee,
-                news=json.loads(args.news.read_bytes()) if args.news else None,
                 env_file=args.env_file,
             )
         else:

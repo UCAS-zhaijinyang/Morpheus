@@ -2,8 +2,12 @@
 
 from copy import deepcopy
 import re
+import time
+import logging
 
 from morpheus.model.tinyagent import DeepSeekModel, run_agent, harness_text_provenance
+from morpheus.world import casework
+from morpheus.model.tinyagent import RelayUnavailable, RelayCertificateError
 from .actions import build_tools
 from .storage import encode, digest, require
 from .releases import begin, provenance
@@ -19,13 +23,30 @@ class CompanyModel:
         self.calls = []
         self.identity = harness_text_provenance(name)
 
+    def _request(self, row, messages, tools, kwargs):
+        # Back off on transport failures only. Never repeat a tool, a rejected completion
+        # or an employee decision already returned by the provider.
+        delays = iter((60, 180, 360, 600, 900, 1200, 1800))
+        while True:
+            try:
+                return self.backend.generate(messages, tools, **kwargs)
+            except RelayCertificateError:
+                raise
+            except RelayUnavailable:
+                delay = next(delays, None)
+                if delay is None:
+                    raise
+                row.setdefault("backoff_seconds", []).append(delay)
+                logging.warning("Model unavailable. Retrying current request in %s s", delay)
+                time.sleep(delay)
+
     def generate(self, messages, tools=None, **kwargs):
         if self.limit is not None:
             require(len(self.calls) < self.limit, "model request limit reached")
         row = {"request": digest([messages, tools]), "status": "incomplete"}
         self.calls.append(row)
         try:
-            result = self.backend.generate(messages, tools, **kwargs)
+            result = self._request(row, messages, tools, kwargs)
         except (ValueError, RuntimeError, OSError) as exc:
             # Only store stable diagnostic codes. HTTP errors may contain credentials.
             row.update(
@@ -67,6 +88,20 @@ class CompanyModel:
         }
 
 
+class Observations:
+    """Record evidence delivered between model turns, including reads from a real inbox."""
+
+    def __init__(self, db, model, records):
+        self.db, self.model, self.records = db, model, records
+        self.position = 0
+
+    def generate(self, messages, tools=None, **kwargs):
+        reply = self.model.generate(messages, tools, **kwargs)
+        casework.contacts(self.db, self.records, self.position)
+        self.position = len(self.records)
+        return reply
+
+
 def delegate(
     db,
     employee,
@@ -104,6 +139,7 @@ def delegate(
     context = {
         "员工编号": employee,
         "岗位": profile["role"],
+        "负责范围": profile["preferences"]["scope"],
         "职责": profile["duty"],
         "项目": dict(id=work_id, **profile["projects"][work_id]),
         "资料目录": profile["readable"],
@@ -131,7 +167,7 @@ def delegate(
         answer = run_agent(
             template,
             task,
-            model,
+            Observations(db, model, records) if "Casework" in available else model,
             tools=tools,
             transcript=transcript,
             execution=execution,

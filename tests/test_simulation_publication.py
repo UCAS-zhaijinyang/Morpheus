@@ -109,3 +109,24 @@ def test_employee_text_turn_uses_no_tools_and_keeps_only_usage_metadata(monkeypa
     usage = model.usage()
     assert usage["calls"] == usage["completed"] == 1 and usage["reported_tokens"] == 16
     assert "LOCAL_ONLY" not in json.dumps(usage)
+
+
+def test_outage_retries_same_model_turn_without_duplicating_business_actions(db, monkeypatch):
+    from morpheus.model.tinyagent import RelayUnavailable
+    from morpheus.simulation import assistant
+
+    model = CompanyModel("glm-5.3-flash")
+    turns = iter([RelayUnavailable(), Response(content="恢复")])
+    waited = []
+
+    def backend(messages, tools=None, **kwargs):
+        turn = next(turns)
+        if isinstance(turn, Exception):
+            raise turn
+        return turn
+
+    monkeypatch.setattr(model.backend, "generate", backend)
+    monkeypatch.setattr(assistant.time, "sleep", waited.append)
+    assert model.choose("检查状态") == "恢复"
+    assert model.calls[0]["backoff_seconds"] == waited == [60]
+    assert len(model.calls) == 1
