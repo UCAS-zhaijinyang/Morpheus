@@ -1,12 +1,98 @@
 """Private project notes replace separate assignments and closure identifiers."""
 
 import json
+from types import SimpleNamespace
+
 import pytest
 from helpers import company_db
 from morpheus.simulation import employees
+from morpheus.simulation.collaboration import Collaboration
+from morpheus.simulation.correspondence import Correspondence
 from morpheus.simulation.runtime import initialize
-from morpheus.simulation.snapshot import employee_view
+from morpheus.simulation.snapshot import _meta, employee_view
 from morpheus.simulation.storage import encode, set_clock
+from morpheus.simulation.workspace import Workspace
+
+
+def test_growth_progress_is_private_bounded_and_survives_cross_project_recall(tmp_path):
+    with company_db() as db:
+        initialize(db, False, False)
+        uid = "t1sup-5"
+        files, collab = Workspace(db, tmp_path), Collaboration(db)
+        svc = SimpleNamespace(
+            files=files, collab=collab, mail=Correspondence(db, None), extensions=(files, collab)
+        )
+
+        def observe():
+            return employees.observe(db, svc, uid, [])
+
+        set_clock(db, 1, 540)
+        assert "project_progress" not in observe()
+        config = _meta(db, "normal_config")
+        config["growth"] = {}
+        db.execute("UPDATE metadata SET value=? WHERE key='normal_config'", (encode(config),))
+        assert observe()["project_progress"]["brief"] == {"last_action": "none"}
+        job = dict(answer="答复", records=[])
+        employees.remember(db, uid, "brief", "甲" * 500, "乙" * 500, job=job)
+        employees.remember(db, "sre-3", "continuity", "同事的私有记录", "同事的等待条件")
+        for i in range(8):
+            employees.remember(db, uid, "continuity", str(i), job=job)
+        set_clock(db, 2, 540)
+        employees.remember(db, uid, "continuity", "等确认", "等同事确认后再复核")
+        view = observe()
+        progress = view["project_progress"]
+        assert "同事的" not in encode(progress)
+        past = progress["brief"]
+        assert past["day"] == 1 and past["last_action"] == "delegate"
+        assert past["memory_id"] not in {row["id"] for row in view["memory"]}
+        assert past["summary"] == "甲" * 120 + "…"
+        assert past["next_step_or_wait_for"] == "乙" * 120 + "…"
+        assert view["follow_ups"]["brief"] == "乙" * 500
+        current = progress["continuity"]
+        assert current["day"] == 2 and current["last_action"] == "wait"
+        assert current["next_step_or_wait_for"] == "等同事确认后再复核"
+        assert "summary" not in current and current["memory_id"] == view["memory"][-1]["id"]
+        employees.remember(db, uid, "brief", "异常", "", job=dict(job, error="ValueError"))
+        past = observe()["project_progress"]["brief"]
+        assert past["last_action"] == "assistant_error" and "next_step_or_wait_for" not in past
+        db.execute("DELETE FROM group_member WHERE uid=? AND team='brief'", (uid,))
+        assert "brief" not in observe()["project_progress"]
+
+
+def test_only_growth_decisions_can_update_a_named_project_note():
+    with company_db() as db:
+        legacy = dict(employee=employee_view(db, "t1sup-5"), follow_ups={"brief": "原备忘"})
+        view = dict(legacy, project_progress={"brief": {"last_action": "none"}})
+        wait = dict(action="wait", project="brief", request="", reason="需确认范围")
+        delegate = dict(wait, action="delegate", request="核实反馈", review=True)
+
+        def decide(frame, plan):
+            def choose(prompt):
+                assert ("project_progress" in prompt) == (frame is view)
+                assert json.loads(prompt.splitlines()[-1]) == frame
+                return encode(plan)
+
+            return employees.decide(frame, choose)
+
+        for plan in (wait, delegate):
+            assert decide(legacy, plan) == decide(view, plan) == plan
+            with pytest.raises(ValueError, match="schema"):
+                decide(legacy, dict(plan, follow_up="下一步"))
+            for note in ("", "等确认后整理"):
+                updated = dict(plan, follow_up=note)
+                assert decide(view, updated) == updated
+            for bad in (None, False, [], "甲" * 2049):
+                with pytest.raises(ValueError, match="invalid employee text"):
+                    decide(view, dict(plan, follow_up=bad))
+            for team in ("", "not-a-member"):
+                with pytest.raises(ValueError, match="requires project"):
+                    decide(view, dict(plan, project=team, follow_up=""))
+        job = dict(records=[], answer="已核实")
+        assert "planned_follow_up" not in employees.review_input(view, delegate, job)
+        visible = employees.review_input(view, dict(delegate, follow_up=""), job)
+        assert visible["prior_note"] == "原备忘" and visible["planned_follow_up"] == ""
+        review = dict(decision="revise", summary="信息不完整", follow_up="还需确认时间范围")
+        assert employees.evaluate(visible, lambda _: encode(review)) == review
 
 
 def test_note_survives_wait_and_limited_recall_until_explicitly_cleared():

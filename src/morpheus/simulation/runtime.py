@@ -3,7 +3,7 @@
 from collections import Counter
 import random
 
-from morpheus.world import casework, events as business_events, ledger, provenance
+from morpheus.world import arrivals, casework, events as business_events, ledger, provenance
 from . import employees, experience
 from .assistant import delegate
 from .maintenance import Maintenance
@@ -92,6 +92,9 @@ class Office:
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
+        self.growth = cfg.get("growth")
+        if self.growth:
+            arrivals.install(db)
         self.proposals = self.settings.get("memory_proposals", False)
         initialize(db, self.incident, self.proposals)
         self.extensions = [*svc.extensions, Maintenance(db)]
@@ -112,6 +115,8 @@ class Office:
         if minute - 540 >= self.staff[uid]:
             return dict(event, status="off_duty")
         updates = business_events.notices(db, uid, day, turn) if self.incident else []
+        if self.growth:
+            updates = arrivals.notices(db, uid, day, turn)
         view = employees.observe(db, self.svc, uid, updates)
         if self.incident:
             view["findings"] = casework.register(db, uid)
@@ -133,7 +138,7 @@ class Office:
             )
         team = plan["project"]
         if plan["action"] == "wait":
-            employees.remember(db, uid, team, plan["reason"])
+            employees.remember(db, uid, team, plan["reason"], plan.get("follow_up"))
             return dict(event, status="wait")
         delegation = f"D{day}-R{turn}-{uid}"
         extensions = list(self.extensions)
@@ -172,7 +177,12 @@ class Office:
         if not reason:
             # This is an assistant response, not an employee acceptance or a verified finding.
             employees.remember(
-                db, uid, team, "助手答复（尚未复核）" + job["answer"][:1200], job=job
+                db,
+                uid,
+                team,
+                "助手答复（尚未复核）" + job["answer"][:1200],
+                plan.get("follow_up"),
+                job=job,
             )
             return dict(event, status="returned")
         event["review_reason"] = reason
@@ -183,7 +193,7 @@ class Office:
             )
         except (ValueError, RuntimeError, OSError) as exc:
             # Confirmed writes still stand. Never synthesize a new assignment or repeat a side effect.
-            employees.remember(db, uid, team, "复核未完成。", job=job)
+            employees.remember(db, uid, team, "复核未完成。", plan.get("follow_up"), job=job)
             return dict(event, status="review_error", error=type(exc).__name__)
         employees.remember(db, uid, team, review["summary"], review["follow_up"], job=job)
         return dict(
@@ -202,6 +212,7 @@ class Office:
             roster and len(set(roster)) == len(roster) and set(roster) <= self.staff.keys(),
             "invalid employee selection",
         )
+        arrivals.check_horizon(self.growth, days, rounds)
         if workers is None:
             workers = self.settings.get("workers", 1)
         require(type(workers) is int and workers >= 1, "invalid worker count")
@@ -223,6 +234,8 @@ class Office:
                     self.random.shuffle(order)
                     if self.incident:
                         business_events.advance(self.db, day, turn)
+                    if self.growth:
+                        arrivals.advance(self.db, self.growth["events"], day, turn)
                     for event in scheduler.round(order, self.step, day, turn, minute):
                         events.append(event)
                         if observer is not None:

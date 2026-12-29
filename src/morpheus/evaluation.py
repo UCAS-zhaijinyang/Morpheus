@@ -4,9 +4,9 @@ from contextlib import closing
 from pathlib import Path
 
 from .simulation import company, normal
-from .simulation.snapshot import open_snapshot, fingerprint
-from .simulation.storage import require
-from .world import citations, events
+from .simulation.snapshot import _meta, open_snapshot, fingerprint
+from .simulation.storage import digest, require
+from .world import arrivals, citations, events, reuse
 
 
 def evaluate(folder):
@@ -14,15 +14,46 @@ def evaluate(folder):
     return analyze_verified(folder, normal.verify(folder))
 
 
+def continuation(events):
+    """Count an employee/project/day once. A later delegation need not resolve a note."""
+    last_edited, visible, delegated = {}, set(), set()
+    for event in events:
+        uid, day = event["uid"], event["day"]
+        for team in event.get("view", {}).get("follow_ups", {}):
+            if last_edited.get((uid, team), day) < day:
+                visible.add((uid, team, day))
+                if event.get("job", {}).get("work_id") == team:
+                    delegated.add((uid, team, day))
+        plan = event.get("plan", {})
+        if "follow_up" in event.get("review", plan):
+            last_edited[uid, plan["project"]] = day
+    return dict(visible_prior_notes=len(visible), same_project_delegations=len(delegated))
+
+
 def analyze_verified(folder, verification):
     with closing(open_snapshot(folder / "final.sqlite3")) as db:
         require(fingerprint(db) == verification["database"], "database changed after verification")
         incident = company.has_incident(db)
         findings = citations.assessments(db) if incident else []
-        return dict(
+        result = dict(
             trace=verification["trace"],
             scenario="incident" if incident else "normal",
             publications=events.summary(db) if incident else None,
             assessments=findings,
             collaboration=citations.summary(db, findings),
         )
+        if "growth" in _meta(db, "normal_config"):
+            report = normal.read_report(folder)
+            require(
+                report["run"]["database"] == verification["database"]
+                and digest(report["run"]["events"]) == verification["trace"],
+                "unexpected report",
+            )
+            result.update(
+                scenario="growth",
+                publications=arrivals.summary(db),
+                work_products=reuse.summary(db, report),
+                publication_contacts=arrivals.contacts(db),
+                continuation=continuation(report["run"]["events"]),
+            )
+        return result

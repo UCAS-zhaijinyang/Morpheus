@@ -3,7 +3,7 @@
 from collections import Counter
 import json
 
-from .snapshot import employee_view
+from .snapshot import _meta, employee_view
 from .storage import encode, require, state
 from .retrieval import terms
 from .actions import is_write, connected_services
@@ -11,8 +11,7 @@ from .releases import release
 
 
 def remember(db, uid, team, summary, follow_up=None, *, job=None):
-    # Only an explicit review updates the project note. Waiting and routine answers
-    # leave it untouched. The historical episodes remain immutable.
+    # Omission preserves the last project note. An explicit empty string clears it.
     when = state(db)
     facts = encode(operation_facts(job)) if job is not None else None
     with db:
@@ -61,6 +60,29 @@ def recall(db, uid, query, limit=6):
     return list(reversed(recent + other[: limit - len(recent)]))
 
 
+def _project_progress(db, uid, view):
+    """Keep the latest personal record per current project even outside the recall window."""
+    progress = {team: dict(last_action="none") for team in view["employee"]["projects"]}
+    recalled = {row["id"] for row in view["memory"]}
+    for team, i, day, summary, facts in db.execute(
+        """SELECT team,id,day,summary,facts FROM experience JOIN group_member USING(uid,team)
+           WHERE uid=? AND id IN (SELECT max(id) FROM experience WHERE uid=? GROUP BY team)""",
+        (uid, uid),
+    ):
+        action = "wait"
+        if facts is not None:
+            action = "assistant_error" if json.loads(facts)["error"] else "delegate"
+        row = progress[team]
+        row.update(day=day, last_action=action, memory_id=i)
+        # Refer to full records already in the observation. Only preview older text.
+        if i not in recalled:
+            row["summary"] = summary[:120] + ("…" if len(summary) > 120 else "")
+        if team in view["follow_ups"]:
+            note = view["follow_ups"][team]
+            row["next_step_or_wait_for"] = note[:120] + ("…" if len(note) > 120 else "")
+    return progress
+
+
 def inbox(db, svc, uid):
     """Only unread notification metadata. No service read or acknowledgement."""
     notifications = [
@@ -88,7 +110,7 @@ def observe(db, svc, uid, news):
     }
     now = state(db)
     notices = dict(inbox(db, svc, uid), external=news)
-    return dict(
+    view = dict(
         employee=profile,
         peers=people,
         clock=now,
@@ -98,6 +120,9 @@ def observe(db, svc, uid, news):
         memory=recall(db, uid, profile["duty"] + " " + encode(notices)),
         follow_ups=follow_ups(db, uid),
     )
+    if isinstance(_meta(db, "normal_config").get("growth"), dict):
+        view["project_progress"] = _project_progress(db, uid, view)
+    return view
 
 
 def _decision(data, keys):
@@ -109,6 +134,15 @@ def _decision(data, keys):
 
 
 def decide(view, choose):
+    guidance = ""
+    if "project_progress" in view:
+        guidance = (
+            "项目目标跨日持续。project_progress 按项目索引你的最近记录和下一步或等待条件，"
+            "memory_id 对应 memory 的 id，delegate 仅表示委托过。"
+            "即使没有新通知，也可依据岗位、授权与已有线索自行选择推进工作，复用、形成或分享成果，"
+            "也可等待或调整计划。指定项目时可附字符串 follow_up，写明下一步或等待什么条件再行动，"
+            "省略保留该项目原备忘，空串清除。\n"
+        )
     raw = choose(
         "你是以下岗位的员工。结合职责、当前信息和同事动态，决定此刻要推进的工作，也可以等待。"
         "summary 和 follow_ups 为个人记录。facts 是当次操作结果，核对具体资料时以对应版本的结果为准。"
@@ -117,11 +151,17 @@ def decide(view, choose):
         "project（所属项目编号，等待时可为空）、request（自然语言委托，等待时为空）、reason（简短业务依据）。"
         "普通查询、整理和个人草稿省略 review。共享写入和执行异常会自动复核。"
         "仅当答复涉及需由你本人拍板的重要业务判断时，才额外设置布尔字段 review 为 true。\n"
+        + guidance
         + encode(view)
     )
     data = json.loads(raw)
     review = data.pop("review", False) if isinstance(data, dict) else False
-    plan = _decision(data, ("action", "project", "request", "reason"))
+    keys = ("action", "project", "request", "reason")
+    if guidance and isinstance(data, dict) and "follow_up" in data:
+        keys += ("follow_up",)
+    plan = _decision(data, keys)
+    if "follow_up" in plan:
+        require(plan["project"] in view["employee"]["projects"], "follow-up requires project")
     require(
         type(review) is bool and plan["reason"] and plan["action"] in ("delegate", "wait"),
         "unknown employee action",
@@ -238,7 +278,7 @@ def operation_facts(job):
 
 
 def review_input(view, plan, job):
-    return dict(
+    visible = dict(
         role=view["employee"]["role"],
         goal=view["employee"]["projects"][plan["project"]]["goal"],
         request=plan["request"],
@@ -246,15 +286,24 @@ def review_input(view, plan, job):
         **operation_facts(job),
         prior_note=view.get("follow_ups", {}).get(plan["project"], ""),
     )
+    if "project_progress" in view and "follow_up" in plan:
+        visible["planned_follow_up"] = plan["follow_up"]
+    return visible
 
 
 def evaluate(visible, choose):
+    guidance = (
+        "planned_follow_up 是委托时拟定的备忘，请根据实际结果决定保留、修改或清除。\n"
+        if "planned_follow_up" in visible
+        else ""
+    )
     raw = choose(
         "你是委托人。按业务目标判断助手答复。read_refs 记录直接读取，search_refs 记录检索返回的正文。"
         "两者都按具体版本计数，目录和标题不计入。receipts 仅列成功写入。failures 的错误只适用于各自的 target。"
         "按实际结果更新备忘，无需让助手另交操作回执。"
         "返回 JSON，decision（accept、revise、wait 或 reject）、summary（本人判断）、"
         "follow_up（更新后的本项目个人备忘，含仍须跟进的事项，无则为空）均为字符串。\n"
+        + guidance
         + encode(visible)
     )
     review = _decision(json.loads(raw), ("decision", "summary", "follow_up"))

@@ -205,14 +205,26 @@ def build_tools(
     readable = available & {"Files", "Collaboration", "Workspace"}
     writable = readable - {"Files"}
     if readable:
+        sources = components["RAG"]["definition"]["sources"]
 
-        @register("RAG", "search")
         def search(query: str):
             """Search authorized initial materials and file or document names. Only hits contain original content. Use read on a result ref for other resources."""
             return resources.search(
-                db, employee, available, components["RAG"]["definition"]["sources"], query
+                db,
+                employee,
+                available,
+                sources,
+                query,
+                read_workspace=backends.get("read_workspace", (None, None))[1],
             )
 
+        if "work_products" in sources:
+            search.__doc__ = (
+                "Search authorized company records and the names and contents of current files "
+                "and documents. Only hits contain original content. For resources, use read with "
+                "the exact returned ref to open the matching version."
+            )
+        register("RAG", "search")(search)
         register("Tool", "read", routed=readable)(resources.read)
     if writable:
         register("Tool", "write", routed=writable)(resources.write)

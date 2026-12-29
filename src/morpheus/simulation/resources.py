@@ -81,15 +81,43 @@ def catalog(db, uid, services=None):
     return items
 
 
-def search(db, uid, available, sources, query):
-    """Rank authorized originals. Other services expose searchable names only."""
+def _work_text(db, uid, ref, read_workspace):
+    """Match a visible version locally. A search never opens a Matrix event."""
+    kind, scope, title, revision = _parse(ref)
+    if kind == "file":
+        if read_workspace is None:
+            return ""
+        # Use the local adapter's live access check and blob integrity verification.
+        return read_workspace(scope, title, revision).get("text", "")
+    row = db.execute(
+        """SELECT body FROM shared_doc JOIN group_member USING(team)
+           WHERE uid=? AND team=? AND title=? AND revision=?""",
+        (uid, scope, title, revision),
+    ).fetchone()
+    return row[0] if row else ""
+
+
+def matches_name(query, ref, title):
+    """Apply the directory-only rule so evaluation can distinguish full-text matches."""
+    if query.startswith(("file:", "doc:")):
+        return ref == query
+    if tickets := re.findall(r"\bFB-[0-9]+\b", query.upper()):
+        return any(ticket in title.upper() for ticket in tickets)
+    return query.casefold() in title.casefold() or bool(
+        set(terms(query)).intersection(terms(title))
+    )
+
+
+def search(db, uid, available, sources, query, *, read_workspace=None):
+    """Only company records return bodies. Work products remain versioned directory results."""
     explicit = query.startswith(("file:", "doc:"))
     exact = set(re.findall(r"R[0-9]{9}@[0-9]+", query.upper()))
     tickets = set(re.findall(r"\bFB-[0-9]+\b", query.upper()))
     hits = []
     if "Files" in available and not explicit:
         rows = db.execute(
-            """SELECT coalesce(e.fact,'casefiles'),m.ref,m.id,m.title,m.content
+            """SELECT coalesce(e.fact,CASE WHEN m.ticket IS NULL THEN 'updates' ELSE 'casefiles' END),
+                      m.ref,m.id,m.title,m.content
                FROM current_material m LEFT JOIN evidence e ON e.ref=m.ref
                WHERE m.employee=? ORDER BY m.ref""",
             (uid,),
@@ -110,14 +138,15 @@ def search(db, uid, available, sources, query):
     names = {}
     if explicit or not exact:
         for ref, title in _directory(db, uid, available):
-            if explicit:
-                matches = ref == query
-            elif tickets:
-                matches = any(ticket in title.upper() for ticket in tickets)
-            else:
-                matches = query.casefold() in title.casefold() or bool(
-                    words.intersection(terms(title))
-                )
+            matches = matches_name(query, ref, title)
+            if not matches and not explicit and "work_products" in sources:
+                body = _work_text(db, uid, ref, read_workspace)
+                if tickets:
+                    matches = any(ticket in body.upper() for ticket in tickets)
+                else:
+                    matches = query.casefold() in body.casefold() or (
+                        bool(words) and words.issubset(terms(body))
+                    )
             if matches:
                 names[ref] = title
     return (

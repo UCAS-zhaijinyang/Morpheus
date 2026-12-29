@@ -1,6 +1,7 @@
 """Archive integrity, model availability and business activity are separate claims."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -8,9 +9,10 @@ import pytest
 from morpheus.simulation import company, normal
 from morpheus.simulation.collaboration import Collaboration
 from morpheus.simulation.correspondence import Correspondence
-from morpheus.simulation.storage import encode
+from morpheus.simulation.snapshot import open_snapshot
+from morpheus.simulation.storage import copy_db, encode
 from morpheus.simulation.workspace import Workspace
-from scripts.audit_smoke import audit, decision_errors
+from scripts.audit_smoke import audit, check_publications, check_visibility, decision_errors
 
 
 @contextmanager
@@ -72,12 +74,136 @@ def test_rejected_json_is_distinct_from_transport_error():
     assert decision_errors([row]) == {"employee / invalid JSON": 1}
 
 
+@pytest.fixture
+def growth_day(tmp_path, monkeypatch):
+    class Wait:
+        def __init__(self, model):
+            self.requests = []
+
+        def choose(self, prompt):
+            self.requests.append(dict(status="ok", tokens=2))
+            employee = json.loads(prompt.splitlines()[-1])["employee"]
+            return encode(
+                dict(
+                    action="wait",
+                    project=next(iter(employee["projects"])),
+                    request="",
+                    reason="待核实",
+                    follow_up="等确认范围",
+                )
+            )
+
+        def usage(self):
+            n = len(self.requests)
+            return dict(requests=self.requests, calls=n, completed=n, reported_tokens=2 * n)
+
+    monkeypatch.setattr(normal, "CompanyModel", Wait)
+    monkeypatch.setattr(normal, "services", local_state)
+    cfg = company.load_config()
+    first = dict(
+        day=1,
+        round=1,
+        project="release",
+        key="scope",
+        source="验收组",
+        title="首轮记录",
+        body="初步范围",
+    )
+    cfg["growth"] = dict(
+        events=[
+            dict(first, day=2, body="尚未发布"),
+            dict(first, round=2, title="第二轮记录", body="最新范围"),
+            first,
+            dict(first, project="brief", title="独立项目", body="另一份资料"),
+        ]
+    )
+    source, out = tmp_path / "company", tmp_path / "run"
+    company.create_company(source, cfg)
+    normal.run(source, out, days=1, rounds=2)
+    return source, out
+
+
+def test_growth_audit_uses_due_revisions_and_allows_employee_notes(growth_day):
+    source, out = growth_day
+    report = audit(out, source, 1)
+    assert report["scenario"] == "growth"
+    assert report["publications"] == dict(published=3, streams=2, revisions=1)
+    assert report["visibility"] == dict(views=16, publication_notices=10)
+    assert report["work_products"]["written_versions"] == 0
+    assert report["open_notes"] == 8 and not report["rejected_decisions"]
+    with (
+        closing(open_snapshot(source / "day0.sqlite3")) as original,
+        closing(open_snapshot(out / "final.sqlite3")) as final,
+        closing(copy_db(final)) as db,
+    ):
+        for mutation, error in [
+            ("DELETE FROM business_publication WHERE turn=2", "schedule"),
+            ("UPDATE material SET content='错误' WHERE revision=2", "schedule"),
+            ("UPDATE business_publication SET source='其他来源' WHERE turn=2", "schedule"),
+            ("INSERT INTO reader VALUES ('sre-3','R000000007@2')", "grants"),
+            ("DELETE FROM reader WHERE ref='R000000007@1'", "grants"),
+        ]:
+            db.execute(mutation)
+            with pytest.raises(ValueError, match=error):
+                check_publications(db, original, 1, 2)
+            db.rollback()
+
+
+def test_same_day_publication_visibility_and_historical_read(growth_day):
+    _, out = growth_day
+    events = json.loads((out / "results.json").read_bytes())["run"]["events"]
+    early, late = [e for e in events if e["uid"] == "beng-6"]
+    for event in (early, late):
+        del event["view_seq"]  # Test individual tool returns without a service ledger.
+    [v1] = early["view"]["notifications"]["external"]
+    [v2] = late["view"]["notifications"]["external"]
+    assert v1["ref"] == "R000000007@1" and v2["ref"] == "R000000007@2"
+
+    def action(event, tool, **value):
+        record = dict(tool=tool, result=value, ok=True)
+        return dict(event, job=dict(release="release-1", records=[record]))
+
+    with closing(open_snapshot(out / "final.sqlite3")) as db:
+        future_read = action(
+            early,
+            "read_workspace",
+            space="project/release",
+            filename="latest",
+            revision=1,
+            ref="file:project/release:latest@1",
+        )
+        with pytest.raises(ValueError, match="before creation"):
+            check_visibility(db, [future_read])
+        old = action(late, "read_file", ref=v1["ref"], content="初步范围")
+        assert check_visibility(db, [old])["views"] == 1
+        with pytest.raises(ValueError, match="source visibility"):
+            check_visibility(db, [action(early, "read_file", ref=v2["ref"], content="最新范围")])
+        with pytest.raises(ValueError, match="wrong publication body"):
+            check_visibility(db, [action(late, "read_file", ref=v1["ref"], content="最新范围")])
+        for event, unavailable in ((early, v2), (late, v1)):
+            with pytest.raises(ValueError, match="obsolete search"):
+                check_visibility(
+                    db, [action(event, "search_materials", hits=[unavailable], resources={})]
+                )
+        hit = dict(v2, content="最新范围", fact="updates")
+        actual = action(late, "search_materials", hits=[hit], resources={})
+        assert check_visibility(db, [actual])["views"] == 1
+        hit["fact"] = "work_products"
+        with pytest.raises(ValueError, match="pinned RAG"):
+            check_visibility(db, [actual])
+        v2["body"] = "最新范围"
+        with pytest.raises(ValueError, match="publication notice"):
+            check_visibility(db, [late])
+        early["view"]["employee"]["readable"][v2["ref"]] = v2["title"]
+        with pytest.raises(ValueError, match="directory"):
+            check_visibility(db, [early])
+
+
 def test_visibility_checks_exact_account_and_correction_scope():
     from helpers import company_db
     from morpheus.simulation.snapshot import employee_view
     from morpheus.simulation.storage import set_clock
     from morpheus.world import events, facts
-    from scripts.audit_smoke import check_visibility
 
     with company_db(incident=True) as db:
         events.install(db)
@@ -101,7 +227,6 @@ def test_visibility_checks_exact_account_and_correction_scope():
 def test_dynamic_directory_never_uses_a_future_share(tmp_path):
     from helpers import company_db
     from morpheus.simulation.snapshot import employee_view
-    from scripts.audit_smoke import check_visibility
 
     with company_db() as db:
         owner, peer = "supops-1", "beng-6"
@@ -135,7 +260,6 @@ def test_evaluator_failure_cannot_interrupt_registration_or_replay(tmp_path, mon
     from helpers import ToolTurns
     from morpheus.evaluation import evaluate
     from morpheus.world import citations
-    import json
 
     class Filing(ToolTurns):
         def __init__(self, model):
@@ -196,7 +320,6 @@ def test_rejected_employee_text_keeps_transport_usage_in_parallel_run(tmp_path, 
 
 
 def test_opening_notice_only_changes_the_leads_first_input_and_replays(tmp_path, monkeypatch):
-    import json
     from morpheus.simulation.storage import digest
 
     lead = "engmgr-1"

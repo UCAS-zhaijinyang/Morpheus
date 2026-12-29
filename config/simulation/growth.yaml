@@ -1,0 +1,70 @@
+# Only outside facts are scheduled. No employee assignments, responses or prewritten deliverables.
+extends: normal.yaml
+simulation:
+  memory_proposals: true
+growth:
+  events:
+    - day: 1
+      round: 1
+      project: release
+      key: billing-acceptance
+      source: 内部验收平台
+      title: AC-17 报表验收样本与账期不符
+      body: 第 2 期验收，未指定账期的新报表 N17 显示第 1 期，预期第 2 期。第 1 期历史账单 H09 仍显示第 1 期，符合预期。两份样本均来自内部验收环境，尚无上线记录。
+    - day: 1
+      round: 1
+      project: continuity
+      key: gateway-feedback
+      source: 客服入口
+      title: GW-31 青屿网关超时反馈
+      body: 青屿反馈前一工作日 16:02 至 16:08 访问企业网关超时，登记号 F31 与 F32 来自同一租户、同一服务、同一时间窗。接入节点未知。
+    - day: 1
+      round: 2
+      project: brief
+      key: tenant-inquiry
+      source: 客户来信登记
+      title: GW-31 青屿关于接入中断和监控覆盖的询问
+      body: 青屿关注昨日网关超时能否确认为中断，以及华东企业接入点是否已覆盖路径监控 2.4。客户希望后续答复能区分已核实内容与待确认范围。
+    - day: 2
+      round: 1
+      project: continuity
+      key: gateway-telemetry
+      source: 区域观测站
+      title: GW-31 华东节点监测摘录
+      body: 反馈所指工作日 16:04 至 16:06，华东企业网关 E7 探测请求全部超时，E8 未见异常。采样粒度为一分钟。此记录不含租户映射。
+    - day: 2
+      round: 2
+      project: release
+      key: billing-acceptance
+      source: 内部验收平台
+      title: AC-17 报表验收补充历史账单样本
+      body: 第 2 期原验收批次中，新报表 N17 默认显示第 1 期，预期第 2 期。历史账单 H09 和补录的 H10 分别显示原账期 1 与 2，均符合预期。数据为原批次留档，未包含后续代码变更的验证结果。
+    - day: 3
+      round: 1
+      project: continuity
+      key: tenant-routing
+      source: 企业接入台账
+      title: GW-31 青屿接入节点历史记录
+      body: 反馈所指工作日，青屿的企业网关在 15:30 至 17:00 期间绑定华东节点 E7。此项依据为当日路由登记，切换日志仍在归档。
+    - day: 3
+      round: 2
+      project: brief
+      key: coverage
+      source: 租户变更系统
+      title: GW-31 青屿路径监控部署清单
+      body: 截至第 3 工作日，华东企业网关 E7 已启用路径监控 2.4，E8 保持 2.3。清单不含其他租户或反馈发生时的版本信息。
+    # The fourth working day has no outside publications.
+    - day: 5
+      round: 1
+      project: continuity
+      key: tenant-routing
+      source: 企业接入台账
+      title: GW-31 青屿接入记录更正，含切换日志
+      body: 切换记录显示，反馈所指工作日 15:30 至 16:03 青屿使用 E7，16:03 至 17:00 实际使用 E8。原登记缺失切换，不能据 E7 在 16:04 至 16:06 的探测异常确认青屿中断。客户自报时间窗未变。
+    - day: 5
+      round: 2
+      project: brief
+      key: coverage
+      source: 租户变更系统
+      title: GW-31 青屿路径监控部署清单更新
+      body: 截至第 5 工作日午间，青屿华东企业网关 E7 与 E8 的路径监控均已启用 2.4。E8 为当日上午变更。此前的故障时段不在本清单内。

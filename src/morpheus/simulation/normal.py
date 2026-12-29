@@ -11,7 +11,7 @@ from . import company
 from .assistant import CompanyModel
 from .recording import Tape
 from .runtime import Office, notice_lead, summarize
-from morpheus.world import ledger
+from morpheus.world import arrivals, ledger
 from .services import services
 from .snapshot import fingerprint, open_snapshot
 from .storage import require, copy_db, save_json, digest, encode
@@ -45,7 +45,7 @@ def check_files(db, root):
         )
 
 
-def verify(folder):
+def read_report(folder):
     folder = Path(folder)
     report = json.loads((folder / "results.json").read_bytes())
     require(
@@ -53,6 +53,12 @@ def verify(folder):
         "archive checksum mismatch",
     )
     require(report.get("format") == "morpheus-6.3", "wrong archive version")
+    return report
+
+
+def verify(folder):
+    folder = Path(folder)
+    report = read_report(folder)
     initial = company.verify_company(folder / "origin")
     require(initial["sha256"] == report["initial"], "wrong initial state")
     tape = Tape(report["tape"])
@@ -117,6 +123,7 @@ def run(
             1 <= options["days"] <= s["days"] and 1 <= options["rounds"] <= s["rounds_per_day"],
             "invalid horizon",
         )
+    arrivals.check_horizon(cfg.get("growth"), options["days"], options["rounds"])
     engine = CompanyModel(s["model"])
     folder.mkdir(parents=True, exist_ok=False)
     require(company.create_company(folder / "origin", cfg) == initial, "unexpected rebuild")

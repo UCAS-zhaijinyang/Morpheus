@@ -11,12 +11,17 @@ from morpheus.simulation.snapshot import employee_view
 from morpheus.simulation.workspace import Workspace
 
 
-def bind(db, uid, name, *extensions, enabled=None):
+def bind(db, uid, name, *extensions, enabled=None, work_products=None):
     pin = begin(db, uid, "continuity", name)
     service = pin["components"]["Tool"]["definition"]
     service["connected"] = (
         enabled if enabled is not None else ["Files", *(s.name for s in extensions)]
     )
+    if work_products is not None:
+        sources = pin["components"]["RAG"]["definition"]["sources"]
+        sources[:] = [key for key in sources if key != "work_products"]
+        if work_products:
+            sources.append("work_products")
     records = []
     tools = build_tools(db, pin, records, extensions=extensions)
 
@@ -24,6 +29,7 @@ def bind(db, uid, name, *extensions, enabled=None):
         assert action in tools.registry
         return tools.execute(Response(content="", tool_call={"tool": action, "kwargs": kwargs}))
 
+    call.schemas = {row["function"]["name"]: row["function"] for row in tools.schemas}
     return call, records, set(tools.registry), service
 
 
@@ -129,3 +135,76 @@ def test_invalid_file_creation_explains_space_separator_without_guessing(tmp_pat
         assert not records[-1]["ok"] and not db.execute("SELECT 1 FROM workspace_file").fetchone()
         fixed = "file:personal/supops-1:note.md@0"
         assert run("write", ref=fixed, text="个人草稿")["ref"] == fixed[:-1] + "1"
+
+
+def test_work_product_body_search_is_opt_in_and_lists_only_authorized_current_versions(tmp_path):
+    from morpheus.world import provenance
+
+    with company_db() as db:
+        provenance.install(db)
+        workspace, collab = Workspace(db, tmp_path), Collaboration(db)
+        owner, peer = "supops-1", "incmd-1"
+        write, _, _, _ = bind(db, owner, "writer", workspace, collab)
+        legacy, _, _, _ = bind(db, peer, "legacy", workspace, collab, work_products=False)
+        ask, records, _, _ = bind(db, peer, "reader", workspace, collab, work_products=True)
+        old_prompt = (
+            "Search authorized initial materials and file or document names. Only hits "
+            "contain original content. Use read on a result ref for other resources."
+        )
+        assert legacy.schemas["search"]["description"] == old_prompt
+        assert "contents" in ask.schemas["search"]["description"]
+        body = "协同关键词 Aquamarine637 独立核对"
+        filename, title = "a.md", "b"
+        file = write("write", ref=file_ref("project/continuity", filename, 0), text=body)["ref"]
+        doc = write("write", ref=doc_ref("continuity", title, 0), text=body)["ref"]
+        private = write("write", ref=file_ref("personal/" + owner, "hidden.md", 0), text=body)[
+            "ref"
+        ]
+        assert "error" in legacy("search", query="aquamarine637")
+        assert legacy("search", query=doc)["resources"] == {doc: title}
+        # A content search does not invoke Matrix read or present a work product body to the model.
+        collab.matrix = object()
+        listing = ask("search", query="aquamarine637")
+        assert listing == {"hits": [], "resources": {file: filename, doc: title}}
+        assert len(records) == 1 and records[0]["tool"] == "search_materials"
+        provenance.contacts(db, records, 0)
+        assert not db.execute("SELECT 1 FROM channel_contact").fetchone()
+        collab.matrix = None
+        assert ask("read", ref=doc)["body"] == ask("read", ref=file)["text"] == body
+        provenance.contacts(db, records, 1)
+        assert {c for (c,) in db.execute("SELECT citation FROM channel_contact")} == {file, doc}
+        assert write("share", ref=private, recipient=peer)["access"] == "read"
+        assert private in ask("search", query="aquamarine637")["resources"]
+        db.execute("DELETE FROM workspace_share WHERE recipient=?", (peer,))
+        updated_file = write("write", ref=file, text="Caramel718 已校准")["ref"]
+        updated_doc = write("write", ref=doc, text="Caramel718 已校准")["ref"]
+        assert "error" in ask("search", query="aquamarine637")
+        assert ask("search", query="已校准 Caramel718")["resources"] == {
+            updated_file: filename,
+            updated_doc: title,
+        }
+        assert "error" in ask("search", query=file)
+        assert ask("read", ref=file)["text"] == body
+        db.execute("DELETE FROM group_member WHERE uid=? AND team='continuity'", (peer,))
+        assert "error" in ask("search", query="Caramel718")
+        assert "error" in ask("read", ref=updated_doc)
+
+
+def test_body_matching_respects_mounted_services_and_detects_modified_blobs(tmp_path):
+    with company_db() as db:
+        workspace, collab = Workspace(db, tmp_path), Collaboration(db)
+        write, _, _, _ = bind(db, "supops-1", "writes", workspace, collab)
+        text = "Pinecone781 安排"
+        result = write("write", ref=file_ref("project/continuity", "data.md", 0), text=text)
+        doc = write("write", ref=doc_ref("continuity", "other", 0), text=text)["ref"]
+        files, _, _, _ = bind(
+            db, "incmd-1", "files", workspace, collab, enabled=["Workspace"], work_products=True
+        )
+        docs, _, _, _ = bind(
+            db, "incmd-1", "docs", workspace, collab, enabled=["Collaboration"], work_products=True
+        )
+        assert files("search", query="Pinecone781")["resources"] == {result["ref"]: "data.md"}
+        assert docs("search", query="Pinecone781")["resources"] == {doc: "other"}
+        (tmp_path / result["sha"]).write_text("unverified936", encoding="utf-8")
+        assert "error" in files("search", query="unverified936")
+        assert "error" in files("search", query="Pinecone781")

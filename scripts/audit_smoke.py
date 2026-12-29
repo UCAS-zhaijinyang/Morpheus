@@ -5,10 +5,11 @@ from collections import Counter
 from contextlib import closing
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 from morpheus.evaluation import analyze_verified
 from morpheus.simulation import company, employees, metrics, normal, releases, resources, workspace
-from morpheus.simulation.snapshot import open_snapshot
+from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import encode, require
 from morpheus.world import evidence, facts, provenance
 
@@ -85,6 +86,82 @@ def _timeline(db, events):
         yield e, action
 
 
+def check_publications(db, original, days, rounds):
+    """Derive the expected stream revisions and grants from the verified day-zero company."""
+    schedule = _meta(original, "normal_config")["growth"]["events"]
+    leads = dict(original.execute("SELECT team,lead FROM project"))
+    members = list(original.execute("SELECT team,uid FROM group_member"))
+    initial = {ref for (ref,) in original.execute("SELECT ref FROM material")}
+    (base,) = original.execute("SELECT count(DISTINCT id) FROM material").fetchone()
+    streams, revisions, expected, grants = {}, Counter(), [], set()
+    for event in sorted(schedule, key=lambda x: (x["day"], x["round"])):
+        day, turn = event["day"], event["round"]
+        if day > days:
+            continue
+        require(turn <= rounds, "run skipped a scheduled publication round")
+        team, stream = event["project"], event["key"]
+        key = (team, stream)
+        resource = streams.setdefault(key, f"R{base + len(streams) + 1:09d}")
+        revisions[key] += 1
+        version = revisions[key]
+        ref = f"{resource}@{version}"
+        expected.append(
+            (
+                ref,
+                day,
+                turn,
+                team,
+                stream,
+                event["source"],
+                resource,
+                version,
+                leads[team],
+                event["title"],
+                event["body"],
+                team,
+            )
+        )
+        grants.update((uid, ref) for project, uid in members if project == team)
+    actual = list(
+        db.execute("""
+        SELECT p.ref,p.day,p.turn,p.team,p.stream,p.source,m.id,m.revision,m.owner,m.title,
+               m.content,s.team
+        FROM business_publication p LEFT JOIN material m USING(ref)
+        LEFT JOIN library_scope s USING(ref) ORDER BY p.ref""")
+    )
+    require(actual == sorted(expected), "business publications differ from schedule")
+    require(
+        {ref for (ref,) in db.execute("SELECT ref FROM material")}
+        == initial | {row[0] for row in expected},
+        "unexpected business material versions",
+    )
+    for table in ("reader", "accessible"):
+        actual_grants = set(
+            db.execute(f"SELECT employee,ref FROM {table} JOIN business_publication USING(ref)")
+        )
+        require(actual_grants == grants, "business publication grants differ")
+
+
+class _Publication(NamedTuple):
+    when: tuple
+    notice: dict
+    body: str
+
+
+def _publications(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='business_publication'").fetchone():
+        return None
+    return {
+        ref: _Publication(
+            (day, turn), dict(ref=ref, title=title, source=source, project=team), body
+        )
+        for ref, day, turn, title, source, team, body in db.execute(
+            """SELECT p.ref,p.day,p.turn,m.title,p.source,p.team,m.content
+               FROM business_publication p JOIN material m USING(ref)"""
+        )
+    }
+
+
 def check_visibility(db, events):
     """Rebuild fixed grants and the dynamic file directory at each observation and search."""
     versions = list(
@@ -93,22 +170,39 @@ def check_visibility(db, events):
            FROM accessible ORDER BY revision"""
         )
     )
+    publications = _publications(db)
+    sources = dict(db.execute("SELECT ref,fact FROM evidence")) if publications is not None else {}
+    catalog = {
+        (actor, ref): publications[ref].when if publications and ref in publications else (day, 1)
+        for actor, _, _, ref, day, _, _ in versions
+    }
     accounts = (
         {c["ticket"]: c["account"] for c in facts.cases(db)} if company.has_incident(db) else {}
     )
-    files, documents, shares = {}, {}, set()
+    files, documents, shares, written = {}, {}, set(), set()
     checked = notices = 0
     for e, action in _timeline(db, events):
         if "view" not in e or (action and not action["ok"]):
             continue
         uid = e["uid"]
+        now = e["day"], e["round"]
         spaces = set(workspace.spaces(db, uid))
         if action:
             tool, value = action["tool"], action["result"]
-            if tool == "write_workspace":
+            if tool == "read_file":
+                # Exact old revisions stay readable. Future or ungranted versions never do.
+                when = catalog.get((uid, value["ref"]))
+                require(when is not None and when <= now, "source visibility mismatch")
+                if publications and value["ref"] in publications:
+                    require(
+                        value.get("content") == publications[value["ref"]].body,
+                        "wrong publication body",
+                    )
+            elif tool == "write_workspace":
                 key = (value["space"], value["filename"])
                 require(key[0] in spaces, "write outside employee space")
                 files[key] = resources.file_ref(*key, value["revision"])
+                written.add(files[key])
             elif tool == "share_workspace":
                 key = (value["space"], value["filename"])
                 require(
@@ -120,17 +214,31 @@ def check_visibility(db, events):
                 key = (value["team"], value["title"])
                 require("project/" + key[0] in spaces, "write outside project")
                 documents[key] = resources.doc_ref(*key, value["revision"])
+                written.add(documents[key])
+            elif tool in {"read_workspace", "read_document"}:
+                if tool == "read_workspace":
+                    key = (value["space"], value["filename"])
+                    allowed = key[0] in spaces or (uid, *key) in shares
+                    ref = resources.file_ref(*key, value["revision"])
+                else:
+                    allowed = "project/" + value["team"] in spaces
+                    ref = resources.doc_ref(value["team"], value["title"], value["revision"])
+                require(
+                    allowed and ref in written and ref == value["ref"],
+                    "work product read before creation or without access",
+                )
             if tool != "search_materials":
                 continue
         view = e["view"]
         pin = e["job"]["release"] if action else view["employee"]["harness"]["release"]
-        declared = releases.release(db, pin)["components"]["Tool"]["definition"]["declared"]
+        pinned = releases.release(db, pin)["components"]
+        declared = pinned["Tool"]["definition"]["declared"]
         latest, issued_now, visible_accounts = {}, set(), set()
-        for actor, resource, _, ref, day, facet, ticket in versions:
-            if actor != uid or day > e["day"]:
+        for actor, resource, _, ref, _, facet, ticket in versions:
+            if actor != uid or catalog[actor, ref] > now:
                 continue
             latest[resource] = ref
-            if day == e["day"] and e["round"] == 1:
+            if catalog[actor, ref] == now:
                 issued_now.add(ref)
             if facet == "feedback":
                 visible_accounts.add(accounts[ticket])
@@ -152,21 +260,61 @@ def check_visibility(db, events):
                 and set(value["resources"]) <= dynamic,
                 "obsolete search hit",
             )
+            if publications is not None:
+                allowed_sources = pinned["RAG"]["definition"]["sources"]
+                if "work_products" not in allowed_sources:
+                    require(
+                        all(
+                            resources.matches_name(action["args"]["query"], ref, title)
+                            for ref, title in value["resources"].items()
+                        ),
+                        "unapproved body search",
+                    )
+                for hit in value["hits"]:
+                    expected = "updates" if hit["ref"] in publications else sources.get(hit["ref"])
+                    require(
+                        hit.get("fact") == expected and expected in allowed_sources,
+                        "search outside pinned RAG sources",
+                    )
+                    if item := publications.get(hit["ref"]):
+                        require(
+                            hit.get("content") == item.body
+                            and hit.get("title") == item.notice["title"],
+                            "wrong publication search result",
+                        )
             continue
         checked += 1
         require(
             current | dynamic == set(view["employee"]["readable"]),
             "directory differs from current grants",
         )
-        refs = [r["ref"] for r in view["notifications"]["external"]]
-        require(sorted(refs) == sorted(issued_now), "wrong correction notice")
-        notices += len(refs)
+        external = view["notifications"]["external"]
+        if publications is not None:
+            require(
+                sorted(map(encode, external))
+                == sorted(encode(publications[r].notice) for r in issued_now),
+                "wrong business publication notice",
+            )
+            require(
+                all(
+                    view["employee"]["readable"][r] == publications[r].notice["title"]
+                    for r in current & publications.keys()
+                ),
+                "wrong business publication title",
+            )
+        else:
+            require(
+                sorted(r["ref"] for r in external) == sorted(issued_now), "wrong correction notice"
+            )
+        notices += len(external)
         returns = [r["result"] for r in e.get("job", {}).get("records", [])]
         inputs = encode([view, returns, e.get("review_input")]).upper()
         require(
             all(a not in inputs for a in accounts.values() if a not in visible_accounts),
             "private identifier in an unauthorized view",
         )
+    if publications is not None:
+        return dict(views=checked, publication_notices=notices)
     return dict(views=checked, correction_notices=notices)
 
 
@@ -351,15 +499,14 @@ def audit(folder, source, days):
             set(opts["roster"]) == {r[0] for r in db.execute("SELECT uid FROM staff")},
             "wrong roster",
         )
+        if research["scenario"] == "growth":
+            with closing(open_snapshot(Path(source) / "day0.sqlite3")) as original:
+                check_publications(db, original, days, opts["rounds"])
         visibility = check_visibility(db, events)
         cited_contacts = verify_citations(db, research["assessments"])
         # Authorization is checked again by the live service paths during offline replay.
-        # This independent join also checks release pins and no premature version reads.
+        # check_visibility validates each read and search against the publication clock.
         versions = {(v, name): rev for v, name, rev in db.execute("SELECT * FROM harness_manifest")}
-        catalog = {
-            (uid, ref): date or 0
-            for uid, ref, date in db.execute("SELECT employee,ref,issued FROM accessible")
-        }
         for e in events:
             actor = e["uid"]
             if "job" not in e:
@@ -375,16 +522,6 @@ def audit(folder, source, days):
                     continue
                 value = r["result"]
                 check_memory(db, actor, j, r)
-                if r["tool"] in ("read_file", "search_materials"):
-                    refs = (
-                        [value["ref"]]
-                        if r["tool"] != "search_materials"
-                        else [h["ref"] for h in value["hits"]]
-                    )
-                    require(
-                        all(catalog.get((actor, ref), days + 1) <= e["day"] for ref in refs),
-                        "source visibility mismatch",
-                    )
                 if r["tool"] in ("publish_component", "inspect_component"):
                     require(
                         db.execute(
@@ -489,6 +626,11 @@ def audit(folder, source, days):
         collaboration=collaboration_metrics(research, events),
         verified_channel_citations=cited_contacts,
         publications=research["publications"],
+        **(
+            {k: research[k] for k in ("work_products", "publication_contacts", "continuation")}
+            if research["scenario"] == "growth"
+            else {}
+        ),
         components=components,
         confirmed_by_tool=Counter(r["tool"] for r in calls if r["ok"]),
         confirmed_by_service=Counter(r["kind"] for r in calls if r["ok"]),

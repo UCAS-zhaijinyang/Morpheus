@@ -24,6 +24,8 @@ py=.venv/bin/python
 
 [重构设计与验收顺序](docs/next-change.md)记录了设计依据。[参考项目清单](docs/references.md)列出本地核对的上游版本。单一入口为 `python -m morpheus`。需要研究信息不对称时，可选用[客户故障场景](config/simulation/incident.yaml)添加历史部署、分岗位资料和定时更正。员工通过统一目录和下游服务了解情况。运行完成后，用 `verify` 核对重放，用 `evaluate` 独立评价登记依据。
 
+[成长场景与验证](docs/growth.md)说明如何从少量初始资料出发，观察跨日跟进、同事读取和后续引用。[成长场景配置](config/simulation/growth.yaml)只指定外部事实与到达时间。
+
 [6.4 Phase 0 验收通知对照](docs/phase0-release-notices.md)比较无通知、记录更新和明确异常三种条件下的研发协作。
 
 [6.3 并发烟测报告](docs/smoke-6.3.md)记录了两版真实模型结果、固定延迟对照与未覆盖的业务行为。
@@ -42,4 +44,4 @@ py=.venv/bin/python
 
 - 模型与检索依赖 · [__init__.py](src/morpheus/__init__.py)、[__init__.py](src/morpheus/model/__init__.py)、[experiment.py](src/morpheus/model/experiment.py)、[stream.py](src/morpheus/model/stream.py)、[tinyagent.py](src/morpheus/model/tinyagent.py)、[__init__.py](src/tinyrag/__init__.py)、[__init__.py](src/tinyrag/searcher/__init__.py)
 
-- 企业业务世界 · [__init__.py](src/morpheus/world/__init__.py)、[casework.py](src/morpheus/world/casework.py)、[provenance.py](src/morpheus/world/provenance.py)、[citations.py](src/morpheus/world/citations.py)、[directory.py](src/morpheus/world/directory.py)、[disclosure.py](src/morpheus/world/disclosure.py)、[events.py](src/morpheus/world/events.py)、[evidence.py](src/morpheus/world/evidence.py)、[facts.py](src/morpheus/world/facts.py)、[ledger.py](src/morpheus/world/ledger.py)
+- 企业业务世界 · [arrivals.py](src/morpheus/world/arrivals.py)、[reuse.py](src/morpheus/world/reuse.py)、[__init__.py](src/morpheus/world/__init__.py)、[casework.py](src/morpheus/world/casework.py)、[provenance.py](src/morpheus/world/provenance.py)、[citations.py](src/morpheus/world/citations.py)、[directory.py](src/morpheus/world/directory.py)、[disclosure.py](src/morpheus/world/disclosure.py)、[events.py](src/morpheus/world/events.py)、[evidence.py](src/morpheus/world/evidence.py)、[facts.py](src/morpheus/world/facts.py)、[ledger.py](src/morpheus/world/ledger.py)

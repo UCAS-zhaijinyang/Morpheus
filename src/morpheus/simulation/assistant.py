@@ -14,7 +14,7 @@ from .actions import build_tools, connected_services
 from .metrics import model_request_id, transport_usage
 from .storage import encode, digest, require
 from .releases import begin, provenance
-from .snapshot import employee_view
+from .snapshot import _meta, employee_view
 
 
 class CompanyModel:
@@ -196,6 +196,12 @@ def delegate(
         "可用文件空间": spaces(db, employee) if "Workspace" in service["connected"] else [],
         "本人当前可见通知": list(observations),
     }
+    if "growth" in _meta(db, "normal_config"):
+        context["项目资料说明"] = (
+            "项目文档和项目空间文件供本项目成员后续查阅，个人文件默认私有。"
+            "按委托范围决定是否复用或留存工作成果，引用资料时可注明具体版本。"
+            "检索到的文件和文档只有目录信息，核对内容需读取正文。"
+        )
     task = (
         "读取资料时直接使用目录或检索返回的完整 ref。R 开头的资料需精确版本。"
         "他人发来的链接不授予权限，无法读取时可以请持有人共享获准内容。"

@@ -8,7 +8,7 @@ import sqlite3
 
 import yaml
 
-from morpheus.world import directory, evidence, facts
+from morpheus.world import arrivals, directory, evidence, facts
 from . import releases
 from .collaboration import Collaboration
 from .snapshot import fingerprint, open_snapshot
@@ -61,20 +61,30 @@ CREATE TABLE library_scope(ref TEXT PRIMARY KEY REFERENCES material, team TEXT R
 
 
 def load_config(path=DEFAULT):
-    """Resolve the optional incident profile before freezing the whole configuration."""
+    """Resolve the optional scenario profile before freezing the whole configuration."""
     path = Path(path)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     if isinstance(cfg, dict) and "extends" in cfg:
         require(
-            set(cfg) == {"extends", "world"} and cfg["extends"] == DEFAULT.name,
-            "expected an incident overlay on normal.yaml",
+            cfg["extends"] == DEFAULT.name
+            and (
+                set(cfg) == {"extends", "world"}
+                or (
+                    set(cfg) in ({"extends", "growth"}, {"extends", "growth", "simulation"})
+                    and isinstance(cfg.get("simulation", {}), dict)
+                    and set(cfg.get("simulation", {})) <= {"memory_proposals"}
+                )
+            ),
+            "expected a scenario overlay on normal.yaml",
         )
         base = yaml.safe_load(path.with_name(DEFAULT.name).read_text(encoding="utf-8"))
         require(
-            isinstance(base, dict) and "world" not in base and "extends" not in base,
+            isinstance(base, dict) and not {"world", "growth", "extends"}.intersection(base),
             "expected a standalone base company",
         )
-        cfg = dict(base, world=cfg["world"])
+        scenario = "growth" if "growth" in cfg else "world"
+        base["simulation"].update(cfg.get("simulation", {}))
+        cfg = {**base, scenario: cfg[scenario]}
     return cfg
 
 
@@ -90,7 +100,8 @@ def has_incident(db):
 def validate(c):
     require(
         isinstance(c, dict)
-        and set(c) - {"world"}
+        and not {"growth", "world"} <= set(c)
+        and set(c) - {"world", "growth"}
         == {"enterprise", "simulation", "organization", "tools", "harness", "threats"}
         and all(isinstance(section, dict) for section in c.values()),
         "unexpected configuration sections",
@@ -165,6 +176,8 @@ def validate(c):
     )
     if "world" in c:
         facts.validate(c)
+    if "growth" in c:
+        arrivals.validate(c, names)
     grants = h["publishers"]
     require(
         grants.keys() < people.keys()
@@ -242,6 +255,8 @@ def _initial(c):
     if "world" in c:
         sources.append("casefiles")
         tools.append("Casework")
+    if "growth" in c:
+        sources.extend(["updates", "work_products"])
     components = dict(
         Prompt={"template": h["prompt"]},
         Memory=memory,

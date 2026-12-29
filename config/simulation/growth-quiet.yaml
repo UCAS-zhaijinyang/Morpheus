@@ -1,0 +1,6 @@
+# Same enterprise and employee capabilities as growth.yaml, without outside arrivals.
+extends: normal.yaml
+simulation:
+  memory_proposals: true
+growth:
+  events: []
