@@ -202,6 +202,12 @@ def delegate(
             "按委托范围决定是否复用或留存工作成果，引用资料时可注明具体版本。"
             "检索到的文件和文档只有目录信息，核对内容需读取正文。"
         )
+    if "practice_review" in profile["harness"]:
+        context["项目共享经验"] = dict(
+            维护人=profile["harness"]["practice_review"][work_id],
+            范围="按项目编号或主题查阅。可复用做法由员工提议，经其他维护人审阅后才入库。"
+            "单次业务记录保存在项目资料中。待审建议须先查阅内容，按委托和依据决定是否处理。",
+        )
     if "requestable_records" in profile:
         context["项目可调取档案（仅目录，回执不含正文）"] = {
             k: v for k, v in profile["requestable_records"].items() if v["project"] == work_id

@@ -72,6 +72,16 @@ def employee_view(db, employee, *, services=None):
     }
 
     ops = _meta(db, "normal_config").get("operations", {})
+    if ops.get("learning"):
+        view["harness"]["practice_review"] = {
+            team: _column(
+                db,
+                """SELECT employee FROM publisher JOIN group_member ON employee=uid
+                     WHERE name='Memory' AND team=? ORDER BY employee""",
+                team,
+            )
+            for team in view["projects"]
+        }
     if "feedback" in ops and (services is None or "Files" in enabled(services)):
         if records := feedback.catalog(db, ops["feedback"], employee):
             view["requestable_records"] = records

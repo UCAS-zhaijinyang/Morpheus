@@ -2,7 +2,10 @@
 extends: growth.yaml
 simulation:
   days: 30
+liaisons:
+  continuity: pleng-3
 operations:
+  learning: true
   reporting:
     team: release
     current: 2

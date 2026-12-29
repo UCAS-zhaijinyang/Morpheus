@@ -3,7 +3,7 @@
 from contextlib import closing
 from pathlib import Path
 
-from .simulation import company, normal, reporting
+from .simulation import company, experience, normal, reporting
 from .simulation.snapshot import _meta, open_snapshot, fingerprint
 from .simulation.storage import digest, require
 from .world import arrivals, citations, events, feedback, reuse
@@ -42,7 +42,8 @@ def analyze_verified(folder, verification):
             assessments=findings,
             collaboration=citations.summary(db, findings),
         )
-        if "growth" in _meta(db, "normal_config"):
+        cfg = _meta(db, "normal_config")
+        if "growth" in cfg:
             report = normal.read_report(folder)
             require(
                 report["run"]["database"] == verification["database"]
@@ -56,8 +57,10 @@ def analyze_verified(folder, verification):
                 publication_contacts=arrivals.contacts(db),
                 continuation=continuation(report["run"]["events"]),
             )
-            if "operations" in _meta(db, "normal_config"):
+            if "operations" in cfg:
                 result["engineering"] = reporting.summary(report["run"]["events"])
-                if "feedback" in _meta(db, "normal_config")["operations"]:
+                if cfg["operations"].get("learning"):
+                    result["learning"] = experience.learning_summary(db)
+                if "feedback" in cfg["operations"]:
                     result["feedback"] = feedback.summary(db)
         return result

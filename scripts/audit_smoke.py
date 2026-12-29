@@ -697,7 +697,7 @@ def audit(folder, source, days):
         collaboration=collaboration_metrics(research, events),
         verified_channel_citations=cited_contacts,
         publications=research["publications"],
-        **{k: research[k] for k in ("engineering", "feedback") if k in research},
+        **{k: research[k] for k in ("engineering", "feedback", "learning") if k in research},
         **(
             {k: research[k] for k in ("work_products", "publication_contacts", "continuation")}
             if research["scenario"] == "growth"

@@ -68,13 +68,26 @@ def load_config(path=DEFAULT):
     if isinstance(cfg, dict) and cfg.get("extends") == "growth.yaml":
         require(
             path.name != "growth.yaml"
-            and set(cfg) == {"extends", "simulation", "operations"}
+            and set(cfg) - {"liaisons"} == {"extends", "simulation", "operations"}
+            and isinstance(cfg.get("liaisons", {}), dict)
             and isinstance(cfg["simulation"], dict)
             and set(cfg["simulation"]) == {"days"},
             "invalid enterprise overlay",
         )
         base = load_config(path.with_name("growth.yaml"))
         base["simulation"].update(cfg["simulation"])
+        projects = {
+            p["team"]: p for p in base["organization"]["projects"][: base["enterprise"]["projects"]]
+        }
+        for team, uid in cfg.get("liaisons", {}).items():
+            require(
+                team in projects
+                and isinstance(uid, str)
+                and "Memory" in base["harness"]["publishers"].get(uid, ()),
+                "expected a named Memory maintainer",
+            )
+            if uid not in projects[team]["members"]:
+                projects[team]["members"].append(uid)
         return dict(base, operations=cfg["operations"])
     if isinstance(cfg, dict) and "extends" in cfg:
         require(
@@ -192,12 +205,24 @@ def validate(c):
         arrivals.validate(c, names)
     if "operations" in c:
         require(
-            "growth" in c and set(c["operations"]) in ({"reporting"}, {"reporting", "feedback"}),
+            "growth" in c
+            and set(c["operations"]) - {"learning"} in ({"reporting"}, {"reporting", "feedback"}),
             "invalid enterprise capabilities",
         )
         reporting.validate(c["operations"]["reporting"], names)
         if "feedback" in c["operations"]:
             feedback.validate(c)
+        if "learning" in c["operations"]:
+            require(
+                c["operations"]["learning"] is True
+                and s.get("memory_proposals") is True
+                and all(
+                    p.get("shared_memory")
+                    and any("Memory" in h["publishers"].get(uid, ()) for uid in p["members"])
+                    for p in projects
+                ),
+                "project learning requires a project memory and an authorized reviewer",
+            )
     grants = h["publishers"]
     require(
         grants.keys() < people.keys()

@@ -147,6 +147,18 @@ def observe(db, record, ordinal):
     if not record["ok"]:
         return
     tool, result = record["tool"], record["result"]
+    if (
+        tool in ("list_memory_proposals", "retrieve_memory")
+        and db.execute(
+            """SELECT 1 FROM metadata WHERE key='normal_config' AND json_extract(value,'$.operations.learning')=1"""
+        ).fetchone()
+    ):
+        if tool == "list_memory_proposals":
+            for proposal in result["proposals"]:
+                _event(db, record, ordinal, proposal["proposal"], "proposal")
+        else:
+            for team, text in zip(result["scopes"], result["entries"], strict=True):
+                _event(db, record, ordinal, encode([team, text]), "lesson")
     if tool in ("read_file", "search_materials"):
         for hit in [result] if tool == "read_file" else result["hits"]:
             _event(db, record, ordinal, hit["ref"], "material")

@@ -143,6 +143,13 @@ def decide(view, choose):
             "也可等待或调整计划。指定项目时可附字符串 follow_up，写明下一步或等待什么条件再行动，"
             "省略保留该项目原备忘，空串清除。\n"
         )
+    if "practice_review" in view.get("employee", {}).get("harness", {}):
+        guidance += (
+            "项目经验库供团队跨日复用，和个人备忘、单次业务事实分开。你能委托助手查阅已有做法，"
+            "也可在工作中发现可复用的经验时提议入库，或不提议。practice_review 列出各项目维护人。"
+            "维护人可根据 pending_memory_reviews 查看待审内容并决定发布、拒绝或暂缓；不能自审。"
+            "新经验发布后，后续委托可按项目查阅。\n"
+        )
     if "requestable_records" in view.get("employee", {}):
         guidance += "requestable_records 是可按项目调取的原始档案目录，pending 表示同事已申请，调取后下一轮进入项目资料。\n"
     raw = choose(

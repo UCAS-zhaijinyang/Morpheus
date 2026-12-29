@@ -75,6 +75,18 @@ def changes(db, row):
             for k, v in result.items()
             if k in {"number", "assignees", "state", "branch", "commit"}
         }
+    elif (
+        row["tool"] == "review_memory"
+        and result.get("release")
+        and _meta(db, "normal_config").get("operations", {}).get("learning")
+    ):
+        recipients = [
+            r[0]
+            for r in db.execute(
+                "SELECT uid FROM group_member WHERE team=? ORDER BY uid", (result["team"],)
+            )
+        ]
+        visible = {"team": result["team"], "release": result["release"], "component": "Memory"}
     elif row["tool"] == "share_workspace":
         recipients = [result["recipient"]]
         visible = result
