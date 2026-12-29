@@ -11,12 +11,27 @@ from morpheus.simulation.runtime import notice_lead
 from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import digest, require
 
+if __package__:
+    from .audit_smoke import check_timeline, check_visibility, coordination
+else:
+    from audit_smoke import check_timeline, check_visibility, coordination
+
 
 def _prefix(parent, report, anchor):
     base, opts = parent["options"], report["options"]
     for option in ("review_receipts_from", "format_retry_from"):
         if option in opts and option not in base:
             base = {**base, option: anchor["day"] + 1}
+    changes = opts.get("coordination", [])
+    if changes != base.get("coordination", []):
+        require(
+            changes
+            and changes[:-1] == base.get("coordination", [])
+            and changes[-1]
+            in [[anchor["day"] + 1, mode] for mode in ("off", "business", "review")],
+            "invalid branch coordination change",
+        )
+        base = {**base, "coordination": changes}
     days = opts["days"] - base["days"]
     old = base.get("notices", [])
     notices = opts.get("notices", [])
@@ -145,23 +160,36 @@ def _branch(snapshot, parent, anchor, path):
     with (path / "progress.jsonl").open("rb") as stream:
         saved = (snapshot / "progress.jsonl").read_bytes()
         require(stream.read(len(saved)) == saved, "branch rewrote prior progress")
-    events = report["run"]["events"][len(parent["run"]["events"]) :]
+    check_timeline(report)
+    suffix = report["run"]["events"][len(parent["run"]["events"]) :]
+    events = [e for e in suffix if e.get("kind") != "meeting"]
     jobs = [e["job"] for e in events if "job" in e]
     opts, start = report["options"], anchor["day"]
     require(
-        len(events) == days * len(opts["roster"]) * opts["rounds"]
-        and all(e["day"] > start for e in events),
+        Counter((e["day"], e["round"], e["uid"]) for e in events)
+        == Counter(
+            (day, turn, uid)
+            for day in range(start + 1, opts["days"] + 1)
+            for turn in range(1, opts["rounds"] + 1)
+            for uid in opts["roster"]
+        )
+        and all(e["day"] > start for e in suffix),
         "incorrect continuation length",
     )
     with closing(open_snapshot(path / "final.sqlite3")) as db:
+        if "coordination" in opts:
+            check_visibility(db, report["run"]["events"])
         receipts = Counter(
             t
             for (t,) in db.execute(
-                "SELECT tool FROM service_action WHERE day>? AND outcome='write'", (start,)
+                """SELECT tool FROM service_action WHERE day>? AND outcome='write'
+                   AND delegation_id NOT GLOB 'M[0-9]*-*-minutes-*'""",
+                (start,),
             )
         )
         return dict(
             path=str(path),
+            **coordination(db, report, after=start),
             days=days,
             last_day=opts["days"],
             database=verified["database"],
@@ -172,7 +200,7 @@ def _branch(snapshot, parent, anchor, path):
             format_retries=Counter(k for e in events for k in e.get("format_retries", [])),
             notice=_notice(db, extra, events, opts["roster"]),
             opportunities=len(events),
-            status=verified["new_status"],
+            status=Counter(e["status"] for e in events),
             users=len({j["employee"] for j in jobs}),
             delegations=len(jobs),
             tool_calls=sum(len(j["records"]) for j in jobs),
@@ -197,6 +225,7 @@ def audit(snapshot, paths):
     parent = normal.read_report(snapshot)
     branches = [_branch(snapshot, parent, source["boundary"], path) for path in paths]
     require(len({r["days"] for r in branches}) == 1, "different continuation lengths")
+    require(len({"coordination" in r for r in branches}) == 1, "different work request protocols")
     require(len({r["review_receipts_from"] for r in branches}) == 1, "different review protocols")
     require(len({r["format_retry_from"] for r in branches}) == 1, "different retry protocols")
     return dict(

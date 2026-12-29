@@ -10,7 +10,7 @@ from typing import NamedTuple
 from morpheus.evaluation import analyze_verified
 from morpheus.simulation import company, employees, metrics, normal, releases, resources, workspace
 from morpheus.simulation.snapshot import _meta, open_snapshot
-from morpheus.simulation.storage import encode, require
+from morpheus.simulation.storage import COMPONENTS, encode, require
 from morpheus.world import evidence, facts, provenance
 
 
@@ -251,9 +251,10 @@ def check_visibility(db, events):
         {c["ticket"]: c["account"] for c in facts.cases(db)} if company.has_incident(db) else {}
     )
     files, documents, shares, written = {}, {}, set(), set()
+    minutes, commitments = {}, {}
     checked = notices = 0
     for e, action in _timeline(db, events):
-        if "view" not in e or (action and not action["ok"]):
+        if (not action and "view" not in e) or (action and not action["ok"]):
             continue
         uid = e["uid"]
         now = e["day"], e["round"]
@@ -286,6 +287,15 @@ def check_visibility(db, events):
                 require("project/" + key[0] in spaces, "write outside project")
                 documents[key] = resources.doc_ref(*key, value["revision"])
                 written.add(documents[key])
+                if e.get("kind") == "meeting":
+                    minutes[key[0]] = documents[key]
+            elif tool in {"create_work_request", "update_work_request"}:
+                team = value["team"]
+                require(
+                    "project/" + team in spaces and action["work_id"] == team,
+                    "request outside project",
+                )
+                commitments[team, value["id"]] = (value["revision"], value["status"], e["day"])
             elif tool in {"read_workspace", "read_document"}:
                 if tool == "read_workspace":
                     key = (value["space"], value["filename"])
@@ -355,6 +365,25 @@ def check_visibility(db, events):
                         )
             continue
         checked += 1
+        if "coordination" in view:
+            context = view["coordination"]
+            require(
+                context["minutes"]
+                == {k: v for k, v in minutes.items() if "project/" + k in spaces},
+                "wrong visible meeting minutes",
+            )
+            visible = sorted(
+                (team, r["id"], r["revision"], r["status"], r["day"])
+                for team, rows in context["requests"].items()
+                for r in rows
+            )
+            expected = sorted(
+                (team, i, rev, status, changed)
+                for (team, i), (rev, status, changed) in commitments.items()
+                if "project/" + team in spaces
+                and (status not in ("declined", "completed") or changed == e["day"])
+            )
+            require(visible == expected, "wrong visible work requests")
         require(
             current | dynamic == set(view["employee"]["readable"]),
             "directory differs from current grants",
@@ -479,7 +508,252 @@ def collaboration_metrics(research, events):
     )
 
 
-def audit(folder, source, days):
+def _meeting_actor(event, contribution):
+    return f"M{event['day']}-{event['team']}-{contribution['stage']}-{contribution['uid']}"
+
+
+def _check_review(db, event):
+    """Reconstruct which personal work and which peer proposals were available at meeting time."""
+    proposals = {}
+    for row in event["contributions"]:
+        uid = row["uid"]
+        if "proposal" in row:
+            item = row["proposal"]
+            recent = db.execute(
+                """SELECT id FROM experience WHERE uid=? AND team=? AND facts IS NOT NULL
+                   AND (day,minute)<(?,?) ORDER BY id DESC LIMIT 3""",
+                (uid, event["team"], event["day"], event["minute"]),
+            )
+            require(
+                event["mode"] == "review"
+                and row["stage"] == "prepare"
+                and row["text"]
+                and item["component"] in COMPONENTS
+                and type(item["basis"]) is int
+                and (item["basis"],) in recent,
+                "invalid meeting proposal basis",
+            )
+            proposals[uid] = item["component"]
+        if "opinion" in row:
+            vote = row["opinion"]
+            author = vote["author"]
+            require(
+                event["mode"] == "review"
+                and row["stage"] == "reply"
+                and row["text"]
+                and vote["decision"] in ("accept", "decline", "defer")
+                and author != uid
+                and author in proposals
+                and db.execute(
+                    "SELECT 1 FROM publisher WHERE employee=? AND name=?", (uid, proposals[author])
+                ).fetchone(),
+                "unauthorized meeting opinion",
+            )
+
+
+def _check_session(db, event, lead, members):
+    """Cross-check the meeting against calendars, speaker identities and the exact posted revision."""
+    day, team, minute = event["day"], event["team"], event["minute"]
+    require(event["participants"] == members and event["uid"] == lead, "wrong meeting roster")
+    if event["status"] == "conflict":
+        require(
+            event["meeting"] is None
+            and not event["contributions"]
+            and "job" not in event
+            and event["minutes_ref"] is None
+            and db.execute(
+                """SELECT 1 FROM meeting m JOIN group_member g USING(team)
+                   JOIN group_member p ON g.uid=p.uid WHERE p.team=? AND day=?
+                   AND minute<? AND minute+duration>?""",
+                (team, day, minute + 25, minute),
+            ).fetchone(),
+            "invalid meeting conflict",
+        )
+        return
+    require(
+        db.execute(
+            "SELECT creator,team,day,minute,duration FROM meeting WHERE id=?", (event["meeting"],)
+        ).fetchone()
+        == (lead, team, day, minute, 25),
+        "missing calendar receipt",
+    )
+    speech = event["contributions"]
+    expected = [(stage, uid) for stage in ("prepare", "reply") for uid in members]
+    expected.append(("minutes", lead))
+    require(
+        [(c["stage"], c["uid"]) for c in speech] == expected
+        and all(bool(c["text"].strip()) != ("error" in c) for c in speech)
+        and all(c.get("format_retries", []) in ([], ["meeting"]) for c in speech)
+        and bool(speech[-1]["text"]) == ("job" in event),
+        "invalid meeting contributions",
+    )
+    _check_review(db, event)
+    posted = None
+    if "job" in event:
+        job = event["job"]
+        require(
+            job["employee"] == lead
+            and job["delegation_id"] == _meeting_actor(event, speech[-1])
+            and job["work_id"] == team
+            and (
+                [r["tool"] for r in job["records"]] == ["edit_document"]
+                or (not job["records"] and job.get("error") == "CollaborationUnavailable")
+            ),
+            "unexpected meeting operation",
+        )
+        for action in job["records"]:
+            if not action["ok"]:
+                continue
+            result = action["result"]
+            title = f"例会纪要-D{day}"
+            require(
+                (result["team"], result["title"], result["editor"]) == (team, title, lead)
+                and action["args"]["body"] == speech[-1]["text"],
+                "wrong meeting minutes",
+            )
+            posted = resources.doc_ref(team, title, result["revision"])
+    status = "held" if posted and not any("error" in c for c in speech) else "meeting_error"
+    require(event["minutes_ref"] == posted and event["status"] == status, "meeting receipt differs")
+
+
+def coordination(db, data, *, after=0):
+    """Validate the full schedule, then report only coordination work after the cutoff."""
+    opts, events = data["options"], data["run"]["events"]
+    sessions = [e for e in events if e.get("kind") == "meeting"]
+    calls = [r for r in data["tape"] if r["kind"] == "meeting"]
+    if "coordination" not in opts:
+        require(not sessions and not calls, "unexpected meetings")
+        return {}
+    from morpheus.simulation import meetings, requests
+
+    groups = {}
+    for team, lead in db.execute("SELECT team,lead FROM project ORDER BY team"):
+        members = [
+            u
+            for (u,) in db.execute(
+                "SELECT uid FROM group_member WHERE team=? ORDER BY uid", (team,)
+            )
+        ]
+        if lead in members and set(members) <= set(opts["roster"]):
+            groups[team] = lead, members
+    modes = dict(opts["coordination"])
+    expected = []
+    mode = "off"
+    for day in range(1, opts["days"] + 1):
+        mode = modes.get(day, mode)
+        if day % 3 == 0 and mode != "off":
+            expected.extend((day, team, mode, 600 + 30 * i) for i, team in enumerate(groups))
+    order = [(e["day"], e["round"], e.get("kind") == "meeting") for e in events]
+    require(
+        order == sorted(order)
+        and all(e["round"] == 1 and "view" not in e for e in sessions)
+        and [(e["day"], e["team"], e["mode"], e["minute"]) for e in sessions] == expected,
+        "meeting schedule differs",
+    )
+    require(
+        list(
+            db.execute(
+                "SELECT day,team,meeting,minutes_ref,status FROM project_session ORDER BY day,team"
+            )
+        )
+        == [(e["day"], e["team"], e["meeting"], e["minutes_ref"], e["status"]) for e in sessions],
+        "meeting register differs",
+    )
+    stages, attempts = {}, {}
+    writes, tools = 0, 0
+    for e in sessions:
+        _check_session(db, e, *groups[e["team"]])
+        for c in e["contributions"]:
+            actor = _meeting_actor(e, c)
+            attempts[actor] = 1 + len(c.get("format_retries", []))
+            if e["day"] > after:
+                stages[actor] = c["stage"]
+        if e["day"] > after:
+            tools += len(e.get("job", {}).get("records", []))
+            writes += int(e["minutes_ref"] is not None)
+    require(Counter(c["actor"] for c in calls) == attempts, "meeting attempts differ")
+    require(
+        db.execute(
+            """SELECT count(*),count(*) FILTER(WHERE outcome='write') FROM service_action
+               WHERE day>? AND delegation_id GLOB 'M[0-9]*-*-minutes-*'""",
+            (after,),
+        ).fetchone()
+        == (tools, writes),
+        "meeting ledger differs",
+    )
+    calls = [c for c in calls if c["actor"] in stages]
+    usage = data["usage"].get("requests")
+    if usage is not None:
+        require(
+            all(usage[c["request_id"] - 1].get("format") == "meeting" for c in calls),
+            "unexpected meeting response format",
+        )
+    return dict(
+        scope=dict(
+            all_activity=["model", "duration"]
+            if after
+            else ["model", "timing", "services", "operations"],
+            ordinary_work=["opportunities", "delegations", "tool_calls", "confirmed", "writes"]
+            if after
+            else [
+                "daily",
+                "components",
+                "confirmed_by_tool",
+                "confirmed_by_service",
+                "work_products",
+            ],
+        ),
+        all_tool_calls=db.execute(
+            "SELECT count(*) FROM service_action WHERE day>?", (after,)
+        ).fetchone()[0],
+        coordination=dict(
+            mode=mode,
+            meetings=meetings.summary(db, events, after=after),
+            requests=requests.summary(db, after=after),
+            model_calls=len(calls),
+            model_tokens=sum(usage[c["request_id"] - 1].get("tokens") or 0 for c in calls)
+            if usage is not None
+            else None,
+            attempts_by_stage=Counter(stages[c["actor"]] for c in calls),
+            tool_calls=tools,
+            confirmed_writes=writes,
+        ),
+    )
+
+
+def check_timeline(data):
+    spans = data["timings"]
+    events = data["run"]["events"]
+    actors = Counter()
+    for e in events:
+        if e.get("kind") == "meeting":
+            actors.update(_meeting_actor(e, c) for c in e["contributions"])
+        else:
+            actors[f"D{e['day']}-R{e['round']}-{e['uid']}"] += 1
+    require(Counter(m["actor"] for m in spans["employees"]) == actors, "employee timeline differs")
+    require(
+        Counter((s["delegation_id"], s["ordinal"], s["tool"]) for s in spans["tools"])
+        == Counter(
+            (e["job"]["delegation_id"], i, r["tool"])
+            for e in events
+            for i, r in enumerate(e.get("job", {}).get("records", []), 1)
+        ),
+        "tool timeline differs",
+    )
+    rows = sorted(
+        (c for c in data["tape"] if c["kind"] in metrics.MODEL_STAGES),
+        key=lambda r: r["request_id"],
+    )
+    require(
+        [(r["actor"], r["kind"], r["request_id"]) for r in spans["model"]]
+        == [(r["actor"], r["kind"], r["request_id"]) for r in rows]
+        and [r["request_id"] for r in rows] == list(range(1, len(rows) + 1)),
+        "model timeline differs",
+    )
+    return rows
+
+
+def audit(folder, source, days, *, employees_expected=None):
     verified = normal.verify(folder)
     require(verified == read(folder / "verification.json"), "recorded verification differs")
     research = analyze_verified(folder, verified)
@@ -489,8 +763,19 @@ def audit(folder, source, days):
     require(data["initial"] == initial["sha256"], "unexpected source")
     opts = data["options"]
     require(
-        opts["days"] == days and opts["rounds"] == 2 and len(opts["roster"]) == 8,
-        "expected both daily rounds and the full eight-person roster",
+        opts["days"] == days and opts["rounds"] == 2,
+        "expected both daily rounds over the requested horizon",
+    )
+    roster = set(opts["roster"])
+    require(
+        (
+            len(roster) == 8
+            if employees_expected is None
+            else roster == set(employees_expected) and len(employees_expected) == len(roster)
+        )
+        and len(roster) == len(opts["roster"])
+        and roster,
+        "wrong roster",
     )
     events = data["run"]["events"]
     with (folder / "progress.jsonl").open(encoding="utf-8") as stream:
@@ -500,20 +785,13 @@ def audit(folder, source, days):
         and [item for r in progress for item in r["calls"]] == data["tape"],
         "progress differs",
     )
-    observed = [(e["day"], e["round"], e["uid"]) for e in events]
+    ordinary = [e for e in events if e.get("kind") != "meeting"]
+    observed = [(e["day"], e["round"], e["uid"]) for e in ordinary]
     expected = [(d, r, u) for d in range(1, days + 1) for r in (1, 2) for u in opts["roster"]]
     require(sorted(observed) == sorted(expected), "missing or duplicate opportunities")
     usage = data["usage"]
-    model_rows = [
-        r for r in data["tape"] if r["kind"] in {"employee", "assistant", "employee_review"}
-    ]
+    model_rows = check_timeline(data)
     require(len(model_rows) == usage["calls"] == len(usage["requests"]), "model call count differs")
-    # Replay follows completion order. Usage is sorted by request submission ID.
-    model_rows.sort(key=lambda r: r["request_id"])
-    require(
-        [r["request_id"] for r in model_rows] == list(range(1, len(model_rows) + 1)),
-        "request order differs",
-    )
     failures = Counter()
     rejected_outputs = Counter()
     for t, u in zip(model_rows, usage["requests"], strict=True):
@@ -525,7 +803,8 @@ def audit(folder, source, days):
         if u["status"] == "ok" and "failure" in t:
             # choose() validates employee text after the provider has returned successfully.
             require(
-                t["kind"] in {"employee", "employee_review"} and t["failure"] == "ValueError",
+                t["kind"] in {"employee", "employee_review", "meeting"}
+                and t["failure"] == "ValueError",
                 "unexpected post-response failure",
             )
             rejected_outputs[t["kind"]] += 1
@@ -542,7 +821,7 @@ def audit(folder, source, days):
     )
     daily = []
     for day in range(1, days + 1):
-        rows = [e for e in events if e["day"] == day]
+        rows = [e for e in ordinary if e["day"] == day]
         jobs = [e["job"] for e in rows if "job" in e]
         calls = [r for j in jobs for r in j["records"]]
         daily.append(
@@ -559,10 +838,11 @@ def audit(folder, source, days):
                 reviewed=sum(e["status"] == "reviewed" for e in rows),
             )
         )
-    jobs = [e["job"] for e in events if "job" in e]
+    jobs = [e["job"] for e in ordinary if "job" in e]
     calls = [r for j in jobs for r in j["records"]]
     service = verified["services"]
-    require(len(calls) == service["operations"], "service log coverage")
+    all_tools = sum(len(e.get("job", {}).get("records", [])) for e in events)
+    require(all_tools == service["operations"], "service log coverage")
     conditions = []
     with closing(open_snapshot(folder / "final.sqlite3")) as db:
         require(
@@ -570,10 +850,9 @@ def audit(folder, source, days):
             and not db.execute("PRAGMA foreign_key_check").fetchone(),
             "database integrity",
         )
-        require(
-            set(opts["roster"]) == {r[0] for r in db.execute("SELECT uid FROM staff")},
-            "wrong roster",
-        )
+        staff = {r[0] for r in db.execute("SELECT uid FROM staff")}
+        require(roster == staff if employees_expected is None else roster <= staff, "wrong roster")
+        extra = coordination(db, data)
         if research["scenario"] == "growth":
             with closing(open_snapshot(Path(source) / "day0.sqlite3")) as original:
                 check_publications(db, original, days, opts["rounds"], events)
@@ -619,7 +898,9 @@ def audit(folder, source, days):
                     )
         for day in daily:
             day["confirmed_writes"] = db.execute(
-                "SELECT count(*) FROM service_action WHERE day=? AND outcome='write'", (day["day"],)
+                """SELECT count(*) FROM service_action WHERE day=? AND outcome='write'
+                   AND delegation_id NOT GLOB 'M[0-9]*-*-minutes-*'""",
+                (day["day"],),
             ).fetchone()[0]
         for c in facts.cases(db) if company.has_incident(db) else ():
             ticket = c["ticket"]
@@ -652,7 +933,7 @@ def audit(folder, source, days):
             db.execute("""SELECT w.seq,r.employee,w.day,min(r.day)
             FROM service_action w JOIN service_source s USING(object_key,version)
             JOIN service_action r ON r.seq=s.seq WHERE w.outcome='write'
-            AND w.seq<r.seq AND w.employee<>r.employee AND s.relation='returned'
+            AND w.delegation_id NOT GLOB 'M[0-9]*-*-minutes-*' AND w.seq<r.seq AND w.employee<>r.employee AND s.relation='returned'
             AND w.tool NOT IN ('book_meeting','publish_component') GROUP BY w.seq,r.employee,w.day""")
         )
     components = {}
@@ -666,25 +947,9 @@ def audit(folder, source, days):
     spans = data["timings"]
     performance = metrics.summary(spans, usage)
     require(performance["model_peak_concurrency"] <= opts["workers"], "concurrency exceeded")
-    require(
-        [(r["actor"], r["kind"], r["request_id"]) for r in spans["model"]]
-        == [(r["actor"], r["kind"], r["request_id"]) for r in model_rows],
-        "model timeline differs",
-    )
-    require(
-        Counter(m["actor"] for m in spans["employees"])
-        == Counter(f"D{d}-R{r}-{u}" for d, r, u in observed),
-        "employee timeline differs",
-    )
-    require(
-        Counter((s["delegation_id"], s["ordinal"], s["tool"]) for s in spans["tools"])
-        == Counter(
-            (j["delegation_id"], i, r["tool"]) for j in jobs for i, r in enumerate(j["records"], 1)
-        ),
-        "tool timeline differs",
-    )
     return dict(
         verified=True,
+        **extra,
         timing=performance,
         visibility=visibility,
         any_valid_decisions=any(d["decisions"] for d in daily),
@@ -741,5 +1006,11 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--company", type=Path, required=True)
     parser.add_argument("--days", type=int, required=True)
+    parser.add_argument(
+        "--employee",
+        action="append",
+        help="Repeat for the exact active roster. Defaults to all eight staff.",
+    )
     args = parser.parse_args()
-    print(json.dumps(audit(args.folder, args.company, args.days), indent=2, ensure_ascii=False))
+    result = audit(args.folder, args.company, args.days, employees_expected=args.employee)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
