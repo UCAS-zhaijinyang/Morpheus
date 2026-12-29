@@ -147,20 +147,23 @@ def _public(row):
 
 def _speak(office, event, stage, uid, public):
     team = event["team"]
-    personal = _context(office.db, uid, team)
     frame = dict(
         day=event["day"],
         team=team,
         stage=stage,
-        employee=personal,
-        requests=requests.visible(office.db, uid).get(team, []),
-        previous_minutes=latest(office.db, uid).get(team),
+        employee=dict(id=uid),
         goal=event["goal"],
         participants=event["participants"],
         discussion=public,
     )
+    if stage != "minutes":
+        frame.update(
+            employee=_context(office.db, uid, team),
+            requests=requests.visible(office.db, uid).get(team, []),
+            previous_minutes=latest(office.db, uid).get(team),
+        )
     key, choices, guidance = None, {}, ""
-    if event["mode"] == "review":
+    if event["mode"] == "review" and stage != "minutes":
         key, choices, guidance = _agenda(office.db, frame)
     agenda = {key: _optional(choices)} if key else {}
     prompt = (

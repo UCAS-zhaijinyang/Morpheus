@@ -29,6 +29,9 @@ class Staff(ToolTurns):
         uid = frame["employee"]["id"]
         if "stage" in frame:
             self.frames.append(frame)
+            if frame["stage"] == "minutes":
+                assert frame["employee"] == {"id": uid}
+                assert "requests" not in frame and "previous_minutes" not in frame
             assert all("basis" not in row for row in frame["discussion"])
             answer = dict(text="按原计划核对")
             fields = response_format["json_schema"]["schema"]["properties"]
