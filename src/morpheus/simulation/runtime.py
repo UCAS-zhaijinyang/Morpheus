@@ -12,7 +12,7 @@ from morpheus.world import (
     ledger,
     provenance,
 )
-from . import employees, experience
+from . import employees, experience, meetings
 from .assistant import delegate
 from .maintenance import Maintenance
 from .recording import AssistantTurns
@@ -115,6 +115,7 @@ class Office:
         self.settings = cfg["simulation"]
         self.structured = self.settings.get("decision_format") == "json_schema"
         self.receipts_from = None
+        self.coordination = None
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -276,6 +277,7 @@ class Office:
         review_receipts_from=None,
         format_retry_from=None,
         day_end=None,
+        coordination=(),
     ):
         require(
             type(days) is int
@@ -319,8 +321,19 @@ class Office:
                     (uid, project_notice[1]),
                 )
         events = []
+
+        def record(event):
+            events.append(event)
+            if observer is not None:
+                observer(event)
+
         with Scheduler(self.tape, min(workers, len(roster))) as scheduler:
             for day in range(1, days + 1):
+                if day > self.completed:
+                    mode = meetings.active(coordination, day)
+                    if mode and self.coordination is None:
+                        meetings.install(self.db)
+                    self.coordination = mode
                 if day in scheduled and day > self.completed:
                     with self.db:
                         self.db.execute(
@@ -342,9 +355,10 @@ class Office:
                     if self.feedback:
                         feedback.advance(self.db, day, turn)
                     for event in scheduler.round(order, self.step, day, turn, minute):
-                        events.append(event)
-                        if observer is not None:
-                            observer(event)
+                        record(event)
+                    if self.coordination and turn == 1:
+                        for event in meetings.hold(self, scheduler, roster, day, self.coordination):
+                            record(event)
                 if day_end is not None and day > self.completed:
                     day_end(day, events)
         return events
@@ -378,7 +392,14 @@ def summarize(db, events):
                 and row["revision"] == job["revisions"][row["component"]],
                 "incorrect component identity",
             )
+    extra = {}
+    if any(e.get("kind") == "meeting" for e in events):
+        extra["meetings"] = meetings.summary(db, events)
+        events = [e for e in events if e.get("kind") != "meeting"]
+        jobs = [e["job"] for e in events if "job" in e]
+        records = [r for j in jobs for r in j["records"]]
     return dict(
+        **extra,
         opportunities=len(events),
         status=dict(Counter(e["status"] for e in events)),
         delegates=sorted({j["employee"] for j in jobs}),

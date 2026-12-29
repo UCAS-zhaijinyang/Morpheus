@@ -8,7 +8,7 @@ from shutil import copyfile, copytree
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import checkpoint, company
+from . import checkpoint, company, meetings
 from .assistant import CompanyModel
 from .recording import Tape
 from .runtime import Office, notice_lead, summarize
@@ -83,6 +83,13 @@ def verify(folder):
     )
     history = report.get("history", [])
     opts = report["options"]
+    meetings.validate(
+        opts.get("coordination", ()),
+        opts["days"],
+        opts["rounds"],
+        json.loads((folder / "origin/config.json").read_bytes()),
+        {1, *(row["day"] + 1 for row in history)},
+    )
     for option in ("review_receipts_from", "format_retry_from"):
         if option not in opts:
             continue
@@ -137,6 +144,7 @@ def run(
     workers=None,
     env_file=None,
     project_notice=None,
+    coordination=None,
 ):
     source, folder = Path(source), Path(folder)
     initial = company.verify_company(source)
@@ -151,6 +159,8 @@ def run(
             workers=s.get("workers", 1) if workers is None else workers,
         )
         require(type(options["workers"]) is int and options["workers"] >= 1, "invalid worker count")
+        if coordination is not None:
+            options["coordination"] = [[1, coordination]]
         n = options["roster"]
         if project_notice is not None:
             notice_lead(original, n, project_notice)
@@ -166,7 +176,7 @@ def run(
     return _live(folder, cfg, initial, options, env_file)
 
 
-def resume(source, folder, *, days, env_file=None, project_notice=None):
+def resume(source, folder, *, days, env_file=None, project_notice=None, coordination=None):
     """Continue only whole verified days, with the original participants and round clock."""
     source, folder = Path(source), Path(folder)
     require(not folder.resolve().is_relative_to(source.resolve()), "branch inside snapshot")
@@ -177,6 +187,11 @@ def resume(source, folder, *, days, env_file=None, project_notice=None):
     initial = company.verify_company(source / "origin")
     prior = parent["options"]
     options = dict(prior, days=prior["days"] + days)
+    if coordination is not None:
+        options["coordination"] = [
+            *prior.get("coordination", []),
+            [prior["days"] + 1, coordination],
+        ]
     if project_notice is not None:
         with closing(open_snapshot(source / "final.sqlite3")) as db:
             notice_lead(db, prior["roster"], project_notice)
@@ -186,6 +201,12 @@ def resume(source, folder, *, days, env_file=None, project_notice=None):
 
 
 def _live(folder, cfg, initial, options, env_file, source=None, parent=None, boundary=None):
+    boundaries = {1, *(row["day"] + 1 for row in (parent or {}).get("history", []))}
+    if boundary:
+        boundaries.add(boundary["day"] + 1)
+    meetings.validate(
+        options.get("coordination", ()), options["days"], options["rounds"], cfg, boundaries
+    )
     if cfg["simulation"].get("decision_format") == "json_schema":
         options.setdefault("format_retry_from", boundary["day"] + 1 if boundary else 1)
     if cfg.get("operations", {}).get("learning"):

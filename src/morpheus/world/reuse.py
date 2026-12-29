@@ -102,7 +102,8 @@ def summary(db, report):
         _ref(key, version): _Write(seq, day, author, key, int(version))
         for seq, day, author, key, version in db.execute(
             "SELECT seq,day,employee,object_key,version FROM service_action "
-            "WHERE outcome='write' AND tool IN ('write_workspace','edit_document') ORDER BY seq"
+            "WHERE outcome='write' AND tool IN ('write_workspace','edit_document') "
+            "AND delegation_id NOT GLOB 'M[0-9]*-*-minutes-*' ORDER BY seq"
         )
     }
     searches = _searches(report)

@@ -78,7 +78,7 @@ class Collaboration:
             )
         ]
 
-    def tools(self, uid):
+    def tools(self, uid, *, scheduled=False):
         db = self.db
 
         def post_message(destination: str, text: str):
@@ -156,7 +156,12 @@ class Collaboration:
             d, start, length = map(int, (day, minute, duration))
             members = self.members(team)
             if uid not in members or not (
-                _meta(db, "day") < d and length > 0 and 540 <= start < start + length <= 1020
+                (
+                    _meta(db, "day") < d
+                    or (scheduled and d == _meta(db, "day") and start > _meta(db, "minute"))
+                )
+                and length > 0
+                and 540 <= start < start + length <= 1020
             ):
                 return {"error": "No team access or outside future work hours"}
             if any(

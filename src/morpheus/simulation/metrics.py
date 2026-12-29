@@ -93,7 +93,9 @@ def summary(timings, usage):
         model_peak_concurrency=peak,
         model_busy_seconds=round(busy, 6),
         model=durations("model"),
-        stages={name: _distribution(rows) for name, rows in stages.items() if rows or name != "meeting"},
+        stages={
+            name: _distribution(rows) for name, rows in stages.items() if rows or name != "meeting"
+        },
         queue=_distribution(r["start"] - r["queued"] for r in timings["model"]),
         tools=durations("tools"),
         employees=durations("employees"),

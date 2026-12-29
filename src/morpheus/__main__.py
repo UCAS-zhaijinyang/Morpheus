@@ -5,7 +5,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
-from .simulation import checkpoint, company, normal
+from .simulation import checkpoint, company, meetings, normal
 from .simulation.snapshot import employee_view, open_snapshot
 
 
@@ -35,6 +35,11 @@ def main(argv=None):
             sub.add_argument("--snapshot", type=Path, required=True)
         if mode in ("run", "resume"):
             sub.add_argument("--env-file", type=Path)
+            sub.add_argument(
+                "--meetings",
+                choices=meetings.MODES,
+                help="project meeting policy for new days, with voluntary project requests in all three modes",
+            )
             sub.add_argument(
                 "--days",
                 type=int,
@@ -74,6 +79,7 @@ def main(argv=None):
                 rounds=args.rounds,
                 workers=args.workers,
                 project_notice=args.project_notice,
+                coordination=args.meetings,
                 roster=args.employee,
                 env_file=args.env_file,
             )
@@ -88,6 +94,7 @@ def main(argv=None):
                 days=args.days,
                 env_file=args.env_file,
                 project_notice=args.project_notice,
+                coordination=args.meetings,
             )
         elif args.command == "evaluate":
             from .evaluation import evaluate
@@ -99,7 +106,14 @@ def main(argv=None):
         p.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.command in ("run", "resume") and any(
-        k.endswith("_error") for k in result.get("new_status", result["metrics"]["status"])
+        k.endswith("_error")
+        for k in result.get(
+            "new_status",
+            {
+                **result["metrics"]["status"],
+                **result["metrics"].get("meetings", {}).get("status", {}),
+            },
+        )
     ):
         p.exit(1, "Model or decision errors recorded. Inspect the saved run.\n")
 
