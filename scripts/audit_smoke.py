@@ -7,8 +7,17 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
-from morpheus.evaluation import analyze_verified
-from morpheus.simulation import company, employees, metrics, normal, releases, resources, workspace
+from morpheus.evaluation import analyze_verified, coordination_outcomes
+from morpheus.simulation import (
+    checkpoint,
+    company,
+    employees,
+    metrics,
+    normal,
+    releases,
+    resources,
+    workspace,
+)
 from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import COMPONENTS, encode, require
 from morpheus.world import evidence, facts, provenance
@@ -710,6 +719,7 @@ def coordination(db, data, *, after=0):
             mode=mode,
             meetings=meetings.summary(db, events, after=after),
             requests=requests.summary(db, after=after),
+            outcomes=coordination_outcomes(db, events, after=after),
             model_calls=len(calls),
             model_tokens=sum(usage[c["request_id"] - 1].get("tokens") or 0 for c in calls)
             if usage is not None
@@ -790,6 +800,8 @@ def audit(folder, source, days, *, employees_expected=None):
     expected = [(d, r, u) for d in range(1, days + 1) for r in (1, 2) for u in opts["roster"]]
     require(sorted(observed) == sorted(expected), "missing or duplicate opportunities")
     usage = data["usage"]
+    if opts.get("coordination"):
+        checkpoint.check_backend(usage, read(source / "config.json")["simulation"]["model"])
     model_rows = check_timeline(data)
     require(len(model_rows) == usage["calls"] == len(usage["requests"]), "model call count differs")
     failures = Counter()

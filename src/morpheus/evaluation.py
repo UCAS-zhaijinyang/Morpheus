@@ -30,6 +30,65 @@ def continuation(events):
     return dict(visible_prior_notes=len(visible), same_project_delegations=len(delegated))
 
 
+def coordination_outcomes(db, records, after=0):
+    """Count confirmed observations, distinct versions, and new releases in this window."""
+    contacts = list(
+        db.execute(
+            """SELECT e.uid,e.citation,s.day,min(a.day),c.author
+           FROM source_event e JOIN project_session s ON s.minutes_ref=e.citation
+           JOIN channel_record c USING(citation)
+           JOIN service_action a ON e.delegation=a.delegation_id AND e.action=a.ordinal
+           WHERE e.kind='channel' AND a.day>? GROUP BY e.uid,e.citation""",
+            (after,),
+        )
+    )
+    distinct = dict(
+        db.execute(
+            """SELECT status,count(DISTINCT deliverable) FROM work_revision
+           WHERE day>? AND status IN ('submitted','completed') GROUP BY status""",
+            (after,),
+        )
+    )
+    jobs = [
+        e["job"] for e in records if e["day"] > after and "job" in e and e.get("kind") != "meeting"
+    ]
+    versions = {}
+    for job in jobs:
+        for row in job["records"]:
+            if row["ok"] and row["tool"] in ("publish_component", "review_memory"):
+                result = row["result"]
+                if version := result.get("release"):
+                    versions[version] = (result["component"], job["employee"])
+    changes = []
+    for version, (component, publisher) in versions.items():
+        pinned = [j for j in jobs if j["origins"][component]["published_in"] == version]
+
+        def exercised(job):
+            if component == "Prompt":
+                return job["prompt_observed"]
+            return any(r["component"] == component and r["ok"] for r in job["records"])
+
+        observed = [j for j in pinned if exercised(j)]
+        changes.append(
+            dict(
+                release=version,
+                component=component,
+                publisher=publisher,
+                pinned=len(pinned),
+                activated=len(observed),
+                peers=sorted({j["employee"] for j in observed if j["employee"] != publisher}),
+            )
+        )
+    return dict(
+        minutes_reader_versions=len(contacts),
+        peer_minutes_reader_versions=sum(u != author for u, _, _, _, author in contacts),
+        prior_minutes_reader_versions=sum(d <= after for _, _, d, _, _ in contacts),
+        submitted_versions=distinct.get("submitted", 0),
+        completed_versions=distinct.get("completed", 0),
+        published_components=changes,
+    )
+
+
 def analyze_verified(folder, verification):
     with closing(open_snapshot(folder / "final.sqlite3")) as db:
         require(fingerprint(db) == verification["database"], "database changed after verification")
@@ -61,6 +120,7 @@ def analyze_verified(folder, verification):
                 result["coordination"] = dict(
                     meetings=meetings.summary(db, report["run"]["events"]),
                     requests=requests.summary(db),
+                    outcomes=coordination_outcomes(db, report["run"]["events"]),
                 )
             if "operations" in cfg:
                 result["engineering"] = reporting.summary(report["run"]["events"])

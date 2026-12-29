@@ -133,5 +133,13 @@ def test_meeting_branch_and_cross_day_handoff(tmp_path, monkeypatch):
         assert counts["pending_end"] == 0
     assert normal.verify(child)["history"] == [first["boundary"], third["boundary"]]
     [handoff] = audit(second, [child])["branches"]
+    observations = handoff["coordination"]["outcomes"]
+    assert (
+        observations["minutes_reader_versions"]
+        == observations["prior_minutes_reader_versions"]
+        == 1
+    )
+    assert observations["submitted_versions"] == observations["completed_versions"] == 1
+    assert not observations["published_components"]
     assert handoff["carryover"]["prior_peer_channel_contacts"] == {"document": 1}
     assert checkpoint.verify(frozen) == first and checkpoint.verify(second) == third

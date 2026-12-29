@@ -24,7 +24,9 @@ def test_mini_smoke_audits_meeting_separately(tmp_path, monkeypatch):
             reply = dict(
                 action="wait", project="", request="", reason="等反馈", review=False, follow_up=None
             )
-        return Response(content=encode(reply), metadata={"total_tokens": 2})
+        return Response(
+            content=encode(reply), metadata={"total_tokens": 2, "backend": "gpt-6-luna"}
+        )
 
     monkeypatch.setattr(normal, "services", local_state)
     monkeypatch.setattr("morpheus.simulation.assistant.DeepSeekModel.generate", answer)
@@ -119,3 +121,20 @@ def test_review_requires_recent_own_project_evidence_and_independent_grants():
         opinion["uid"] = author
         with pytest.raises(ValueError, match="unauthorized"):
             _check_review(db, event)
+
+
+def test_provider_route_and_served_model_must_both_match():
+    from morpheus.simulation.checkpoint import check_backend
+
+    request = dict(status="ok", backend="gpt-6.1-terra")
+    usage = dict(
+        identity=dict(agent_model="gpt-6-luna", agent_provider="modelflare"), requests=[request]
+    )
+    with pytest.raises(ValueError, match="reported model"):
+        check_backend(usage, "gpt-6-luna")
+    with pytest.raises(ValueError, match="configured model"):
+        check_backend(usage, "gpt-6.1-terra")
+    request.update(status="failed", reason="wrong_model")
+    check_backend(usage, "gpt-6-luna")
+    request.update(status="ok", backend="gpt-6-luna")
+    check_backend(usage, "gpt-6-luna")

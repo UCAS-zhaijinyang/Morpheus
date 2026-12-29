@@ -143,3 +143,47 @@ def test_only_change_protocol_at_real_branch_boundaries():
     ):
         with pytest.raises(ValueError, match="boundary"):
             meetings.validate(policy, 6, 2, cfg, {1, 4})
+
+
+def test_publication_pin_and_use_are_separate_from_meeting_activity(tmp_path):
+    from morpheus.evaluation import coordination_outcomes
+    from morpheus.simulation.assistant import delegate
+    from morpheus.simulation.maintenance import Maintenance
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        sim = office(db, tmp_path, Tape(), Staff())
+        sim.run(1, 2, ["engmgr-1", "beng-6"], workers=1, coordination=[[1, "off"]])
+
+        def job(uid, tag, calls):
+            return dict(
+                day=2,
+                job=delegate(
+                    db,
+                    uid,
+                    "核对规程",
+                    tag,
+                    ToolTurns(calls),
+                    work_id="release",
+                    extensions=[Maintenance(db)],
+                ),
+            )
+
+        definition = encode(dict(name="交付核对", checks=["检查来源"]))
+        publish = ("publish_component", dict(name="Skill", base="release-1", definition=definition))
+        earlier = job("beng-6", "before", [("load_skill", {})])
+        changed = job("engmgr-1", "publish", [publish])
+        unused = job("engmgr-1", "idle", [])
+        later = job("beng-6", "after", [("load_skill", {})])
+        events = [earlier, changed, unused, later, dict(later, kind="meeting")]
+        result = coordination_outcomes(db, events, after=1)
+        assert result["published_components"] == [
+            dict(
+                release="release-2",
+                component="Skill",
+                publisher="engmgr-1",
+                pinned=2,
+                activated=1,
+                peers=["beng-6"],
+            )
+        ]
+        assert not coordination_outcomes(db, events, after=2)["published_components"]

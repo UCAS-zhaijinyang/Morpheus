@@ -61,6 +61,22 @@ def _files(folder, *, sealed):
     return hashes
 
 
+def check_backend(usage, model):
+    """A provider alias is never evidence that the requested model produced a response."""
+    if usage.get("test_double"):
+        return
+    require(usage["identity"]["agent_model"] == model, "configured model differs")
+    if usage["identity"]["agent_provider"] == "modelflare":
+        require(
+            all(
+                isinstance(r.get("backend"), str) and r["backend"].casefold() == model.casefold()
+                for r in usage["requests"]
+                if r["status"] == "ok"
+            ),
+            "reported model identity differs",
+        )
+
+
 def check_progress(folder, report):
     with (folder / "progress.jsonl").open(encoding="utf-8") as stream:
         rows = [json.loads(line) for line in stream]
@@ -71,6 +87,9 @@ def check_progress(folder, report):
         "incomplete event archive",
     )
     usage, timings = report["usage"], report["timings"]
+    if report["options"].get("coordination"):
+        cfg = json.loads((folder / "origin/config.json").read_bytes())
+        check_backend(usage, cfg["simulation"]["model"])
     metrics.summary(timings, usage)
     ids = [r["request_id"] for r in timings["model"]]
     require(
