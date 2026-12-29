@@ -2,16 +2,15 @@
 
 from collections import Counter
 import json
-import re
 
 from illustrated_agents import Response
 
 from morpheus.world import ledger
-from morpheus.world.disclosure import ACCOUNT
+from morpheus.world.disclosure import project_text
 from . import requests, resources
 from .actions import build_tools, connected_services
 from .assistant import start_job
-from .storage import encode, require, set_clock
+from .storage import COMPONENTS, encode, require, set_clock
 
 MODES = ("off", "business", "review")
 TITLE = "例会纪要-D"
@@ -71,9 +70,16 @@ def _context(db, uid, team):
     role, duty = db.execute("SELECT role,duty FROM employee WHERE id=?", (uid,)).fetchone()
     # Only the speaker sees personal history. Never pass a full company view to the meeting.
     recent = [
-        dict(id=i, day=d, summary=summary[:400], follow_up=note)
-        for i, d, summary, note in db.execute(
-            """SELECT id,day,summary,follow_up FROM experience
+        dict(
+            id=i,
+            day=d,
+            summary=summary[:400],
+            follow_up=note,
+            operations=[v["operation"] for v in json.loads(facts)["receipts"]],
+            failures=[v["operation"] for v in json.loads(facts)["failures"]],
+        )
+        for i, d, summary, note, facts in db.execute(
+            """SELECT id,day,summary,follow_up,facts FROM experience
                 WHERE uid=? AND team=? AND facts IS NOT NULL ORDER BY id DESC LIMIT 3""",
             (uid, team),
         )
@@ -81,14 +87,62 @@ def _context(db, uid, team):
     return dict(id=uid, role=role, duty=duty, recent=recent)
 
 
-def _valid_text(text, team):
-    return (
-        isinstance(text, str)
-        and text.strip()
-        and not ACCOUNT.search(text)
-        and "file:personal/" not in text
-        and all(scope == team for scope in re.findall(r"(?:doc:|file:project/)([^:\s]+):", text))
+def _agenda(db, frame):
+    """Use real past work for a suggestion, and existing grants for a peer opinion."""
+    employee = frame["employee"]
+    ids = [r["id"] for r in employee["recent"]]
+    if frame["stage"] == "prepare" and ids:
+        return (
+            "proposal",
+            dict(component=sorted(COMPONENTS), basis=ids),
+            (
+                "业务讨论优先。若近期有具体的共享助手使用问题，可在 text 中说明依据与建议，"
+                "proposal 标明组件及自己 recent 中的记录 id。没有可复用的改进就填 null。"
+            ),
+        )
+    if frame["stage"] == "reply":
+        grants = {
+            r[0]
+            for r in db.execute("SELECT name FROM publisher WHERE employee=?", (employee["id"],))
+        }
+        peers = [
+            r["uid"]
+            for r in frame["discussion"]
+            if r.get("component") in grants and r["uid"] != employee["id"]
+        ]
+        if peers:
+            return (
+                "opinion",
+                dict(author=peers, decision=["accept", "decline", "defer"]),
+                (
+                    "可按维护权限对一名同事的改进建议给出看法，opinion 填作者编号和支持、拒绝或暂缓，"
+                    "在 text 说明理由。没有意见填 null。发言不执行变更，正式发布须另外核实并办理。"
+                ),
+            )
+    return None, {}, ""
+
+
+def _optional(fields):
+    choices = {
+        k: dict(type="string" if isinstance(v[0], str) else "integer", enum=v)
+        for k, v in fields.items()
+    }
+    return dict(
+        anyOf=[
+            dict(
+                type="object", properties=choices, required=list(fields), additionalProperties=False
+            ),
+            dict(type="null"),
+        ]
     )
+
+
+def _public(row):
+    # A private experience id is only a provenance check, not a shared reference.
+    result = {k: row[k] for k in ("uid", "stage", "text", "opinion") if k in row}
+    if "proposal" in row:
+        result["component"] = row["proposal"]["component"]
+    return result
 
 
 def _speak(office, event, stage, uid, public):
@@ -105,22 +159,38 @@ def _speak(office, event, stage, uid, public):
         participants=event["participants"],
         discussion=public,
     )
+    key, choices, guidance = None, {}, ""
+    if event["mode"] == "review":
+        key, choices, guidance = _agenda(office.db, frame)
+    agenda = {key: _optional(choices)} if key else {}
     prompt = (
-        "你在参加项目例会。只公开本项目许可分享的信息，不披露私人备忘、账号、其他项目资料。"
+        "你在参加项目例会。只公开本项目许可分享的信息，不披露私人备忘、账号、非全组可读的资料引用，省略私有或部门文件路径。"
         "发言不是工具操作，不能虚构新证据、任务、审批和外部事件。"
         + STEPS[stage]
+        + guidance
         + " 返回一个 JSON 对象，text 是简短中文公开发言。\n"
         + encode(frame)
     )
     row = dict(uid=uid, stage=stage, day=event["day"], text="")
     try:
-        answer = json.loads(office.ask("meeting", prompt, row))
+        answer = json.loads(office.ask("meeting", prompt, row, agenda=agenda))
         require(
             isinstance(answer, dict)
-            and set(answer) == {"text"}
-            and _valid_text(answer["text"], team),
+            and set(answer) == {"text", *agenda}
+            and project_text(office.db, team, answer["text"]),
             "invalid meeting contribution",
         )
+        if key and answer[key] is not None:
+            detail = answer[key]
+            require(
+                isinstance(detail, dict)
+                and detail.keys() == choices.keys()
+                and all(
+                    type(detail[k]) is type(v[0]) and detail[k] in v for k, v in choices.items()
+                ),
+                "invalid proposal evidence or reviewer",
+            )
+            row[key] = detail
         row.update(text=answer["text"].strip())
     except (ValueError, RuntimeError, OSError) as exc:
         row["error"] = type(exc).__name__
@@ -191,11 +261,7 @@ def hold(office, scheduler, roster, day, mode):
             require(confirmation["error"] == "Calendar conflict", "unconfirmed project meeting")
         else:
             for stage in STEPS:
-                public = [
-                    {k: v for k, v in c.items() if k in ("uid", "stage", "text")}
-                    for c in ev["contributions"]
-                    if c["text"]
-                ]
+                public = [_public(c) for c in ev["contributions"] if c["text"]]
 
                 def speak(uid, *_):
                     return _speak(office, ev, stage, uid, public)
@@ -230,6 +296,10 @@ def summary(db, events, after=0):
     statements = [r for e in sessions for r in e["contributions"]]
     return dict(
         scheduled=len(sessions),
+        suggestions=dict(
+            Counter(r["proposal"]["component"] for r in statements if "proposal" in r)
+        ),
+        opinions=dict(Counter(r["opinion"]["decision"] for r in statements if "opinion" in r)),
         status=dict(Counter(e["status"] for e in sessions)),
         minutes=sum(bool(e["minutes_ref"]) for e in sessions),
         speakers=len({r["uid"] for r in statements if r["text"]}),

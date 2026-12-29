@@ -137,10 +137,10 @@ class Office:
         if self.incident:
             self.extensions.append(casework.Casework(db))
 
-    def ask(self, kind, prompt, event):
+    def ask(self, kind, prompt, event, *, agenda=None):
         if not self.structured:
             return self.tape.call(kind, prompt, lambda: self.engine.choose(prompt))
-        fmt = employees.decision_format(kind)
+        fmt = employees.decision_format(kind, agenda=agenda)
 
         def request():
             return self.tape.call(

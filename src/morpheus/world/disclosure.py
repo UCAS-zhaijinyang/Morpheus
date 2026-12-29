@@ -43,3 +43,21 @@ def can_disclose(db, operation: str, args: dict) -> bool:
         if ACCOUNT.search(value):
             return False
     return True
+
+
+def project_text(db, team, text):
+    """Check recognizable references before exposing a statement to a whole project."""
+    if not isinstance(text, str) or not text.strip() or ACCOUNT.search(text):
+        return False
+    for kind, scope in re.findall(r"(doc|file):([^:\s]+):", text):
+        if scope != (team if kind == "doc" else "project/" + team):
+            return False
+    for ref in set(re.findall(r"(?<![A-Za-z0-9])R[0-9]{9}(?:@[0-9]+)?(?![A-Za-z0-9])", text)):
+        if db.execute(
+            """SELECT 1 FROM group_member g WHERE g.team=? AND NOT EXISTS (
+                SELECT 1 FROM accessible a WHERE a.employee=g.uid AND
+                (a.ref=? OR (instr(?, '@')=0 AND a.ref LIKE ? || '@%')))""",
+            (team, ref, ref, ref),
+        ).fetchone():
+            return False
+    return True

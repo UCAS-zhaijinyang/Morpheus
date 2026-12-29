@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from morpheus.world.disclosure import project_text
 from . import releases, resources
 from .storage import encode, state
 
@@ -146,6 +147,8 @@ class WorkRequests:
                 objective = objective.strip()
                 if not objective:
                     return {"error": "Missing work objective"}
+                if not project_text(db, team, objective):
+                    return {"error": "Use only references visible to this project"}
                 day = state(db)["day"]
                 if due_day != "none" and not (
                     due_day.isascii()
@@ -188,6 +191,8 @@ class WorkRequests:
                     return {"error": "No available request in this project"}
                 if str(row["revision"]) != base:
                     return {"error": "Stale work request revision"}
+                if note != "none" and not project_text(db, team, note):
+                    return {"error": "Use only references visible to this project"}
                 allowed = {}
                 if uid == row["assignee"]:
                     if row["status"] == "requested":

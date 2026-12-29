@@ -173,3 +173,20 @@ def test_request_grants_and_unlinked_decline(project):
     assert "error" in issue(PEER, "验收")
     with pytest.raises(PermissionError):
         listing()
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "file:personal/engmgr-1:机密@1",
+        "doc:brief:客户名单@3",
+        "file:department/engineering:名单@1",
+        "R999999999@1",
+    ],
+)
+def test_request_free_text_cannot_share_private_titles(project, ref):
+    db, work = project
+    assert not work(LEAD, create(objective="核对" + ref))[0]["ok"]
+    assert work(LEAD, create())[0]["ok"]
+    assert not work(DEV, update(1, "accept", note=ref))[0]["ok"]
+    assert requests.visible(db, PEER)["release"][0]["revision"] == 1

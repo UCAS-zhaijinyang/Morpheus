@@ -133,7 +133,7 @@ def _decision(data, keys):
     return {k: v.strip() for k, v in data.items()}
 
 
-def decision_format(kind):
+def decision_format(kind, *, agenda=None):
     """Constrain the response envelope only. Project and work choices remain the employee's."""
     if kind == "employee":
         fields = {
@@ -145,7 +145,7 @@ def decision_format(kind):
             "follow_up": dict(type=["string", "null"]),
         }
     elif kind == "meeting":
-        fields = {"text": dict(type="string")}
+        fields = {"text": dict(type="string"), **(agenda or {})}
     else:
         require(kind == "employee_review", "unsupported decision type")
         fields = {

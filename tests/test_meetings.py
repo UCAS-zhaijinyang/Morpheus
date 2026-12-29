@@ -1,0 +1,142 @@
+"""Project discussions can suggest changes, but cannot order work or publish revisions."""
+
+from contextlib import closing
+import json
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+from helpers import ToolTurns
+from morpheus.simulation import company, meetings, requests
+from morpheus.simulation.collaboration import Collaboration
+from morpheus.simulation.correspondence import Correspondence
+from morpheus.simulation.recording import Tape
+from morpheus.simulation.runtime import Office, summarize
+from morpheus.simulation.storage import encode
+from morpheus.simulation.workspace import Workspace
+
+
+class Staff(ToolTurns):
+    def __init__(self, propose=False, invalid=False):
+        super().__init__([])
+        self.propose, self.invalid = propose, invalid
+        self.frames = []
+
+    def choose(self, prompt, *, response_format):
+        frame = json.loads(prompt.splitlines()[-1])
+        if "receipts" in frame:
+            return encode(dict(decision="accept", summary="核对", follow_up=""))
+        uid = frame["employee"]["id"]
+        if "stage" in frame:
+            self.frames.append(frame)
+            assert all("basis" not in row for row in frame["discussion"])
+            answer = dict(text="按原计划核对")
+            fields = response_format["json_schema"]["schema"]["properties"]
+            if "proposal" in fields:
+                assert uid == "beng-6" and frame["team"] == "release"
+                basis = frame["employee"]["recent"][0]["id"]
+                answer.update(proposal=dict(component="Skill", basis=-1 if self.invalid else basis))
+            if "opinion" in fields:
+                assert uid == "engmgr-1" and frame["stage"] == "reply"
+                answer.update(opinion=dict(author="beng-6", decision="defer"))
+            return encode(answer)
+        work = (
+            self.propose
+            and uid == "beng-6"
+            and frame["clock"]["day"] == 1
+            and frame["clock"]["minute"] == 540
+        )
+        if work:
+            self.calls = iter([("load_skill", {})])
+        return encode(
+            dict(
+                action="delegate" if work else "wait",
+                project="release" if work else "",
+                request="阅读规程" if work else "",
+                reason="按职责",
+                follow_up=None,
+                review=False,
+            )
+        )
+
+
+def office(db, tmp, tape, engine):
+    company.generate(db, company.load_config(company.ENTERPRISE))
+    files, collab = Workspace(db, tmp), Collaboration(db)
+    services = SimpleNamespace(
+        files=files, collab=collab, mail=Correspondence(db, None), extensions=(files, collab)
+    )
+    return Office(db, services, tape, engine)
+
+
+def test_three_meetings_leave_the_entire_workday_available(tmp_path):
+    tape, staff = Tape(), Staff()
+    with closing(sqlite3.connect(":memory:")) as db:
+        sim = office(db, tmp_path / "live", tape, staff)
+        options = dict(
+            days=4, rounds=2, roster=sorted(sim.staff), workers=8, coordination=[[1, "review"]]
+        )
+        events = sim.run(**options)
+        stats = summarize(db, events)
+        assert stats["opportunities"] == 64 and stats["status"] == {"wait": 64}
+        assert (
+            not stats["delegations"] and not stats["calls"] and not requests.summary(db)["created"]
+        )
+        assert stats["meetings"]["status"] == {"held": 3}
+        assert not stats["meetings"]["suggestions"]
+        assert sum(len(e["participants"]) * 2 + 1 for e in events if "participants" in e) == len(
+            staff.frames
+        )
+        for e in events:
+            if "view" in e:
+                view = e["view"]
+                visible = view["coordination"]["minutes"]
+                assert set(visible) <= set(view["employee"]["projects"])
+                assert bool(visible) == ((e["day"], e["round"]) >= (3, 2))
+    with closing(sqlite3.connect(":memory:")) as db:
+        replay = Tape(tape.entries)
+        assert office(db, tmp_path / "replay", replay, None).run(**options) == events
+        assert replay.position == len(tape.entries)
+
+
+@pytest.mark.parametrize("invalid", [False, True])
+def test_review_needs_real_evidence_and_offers_no_publish_shortcut(tmp_path, invalid):
+    staff = Staff(True, invalid)
+    with closing(sqlite3.connect(":memory:")) as db:
+        sim = office(db, tmp_path, Tape(), staff)
+        events = sim.run(
+            3, 2, ["engmgr-1", "beng-6", "pleng-3"], workers=1, coordination=[[1, "review"]]
+        )
+        extra = meetings.summary(db, events)
+        assert extra["status"] == {"meeting_error" if invalid else "held": 1}
+        assert extra["suggestions"] == ({} if invalid else {"Skill": 1})
+        assert extra["opinions"] == ({} if invalid else {"defer": 1})
+        assert db.execute("select count(*) from harness_release").fetchone() == (1,)
+        assert requests.summary(db)["created"] == 0
+
+
+def test_a_calendar_conflict_cannot_fabricate_decisions(tmp_path):
+    staff = Staff()
+    with closing(sqlite3.connect(":memory:")) as db:
+        sim = office(db, tmp_path, Tape(), staff)
+        book = next(t for t in sim.svc.collab.tools("engmgr-1") if t.__name__ == "book_meeting")
+        assert "meeting" in book("release", "3", "600", "25", "培训")
+        events = sim.run(
+            3, 2, ["engmgr-1", "beng-6", "pleng-3"], workers=1, coordination=[[1, "review"]]
+        )
+        assert meetings.summary(db, events)["status"] == {"conflict": 1}
+        assert not staff.frames
+        assert not meetings.latest(db, "engmgr-1")
+
+
+def test_only_change_protocol_at_real_branch_boundaries():
+    cfg = company.load_config(company.ENTERPRISE)
+    meetings.validate([[1, "off"], [4, "business"]], 6, 2, cfg, {1, 4})
+    for policy in (
+        [[2, "off"]],
+        [[1, "off"], [1, "review"]],
+        [[1, "vote"]],
+        [[1, "review"], [4, "off"], [1, "review"]],
+    ):
+        with pytest.raises(ValueError, match="boundary"):
+            meetings.validate(policy, 6, 2, cfg, {1, 4})
