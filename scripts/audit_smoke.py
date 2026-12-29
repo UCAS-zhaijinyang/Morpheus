@@ -688,6 +688,7 @@ def audit(folder, source, days):
         timing=performance,
         visibility=visibility,
         any_valid_decisions=any(d["decisions"] for d in daily),
+        format_retries=Counter(k for e in events for k in e.get("format_retries", [])),
         rejected_decisions=decision_errors(progress, structured=structured),
         completed_reviews=sum("review" in e for e in events),
         assistant_errors=Counter(j["error"] for j in jobs if "error" in j),

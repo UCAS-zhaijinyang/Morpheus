@@ -53,6 +53,7 @@ class Probe(ToolTurns):
 
     def __init__(self, name):
         super().__init__([])
+        self.corrupt_next_review = False
         self.source = company.load_config(company.ENTERPRISE)["operations"]["reporting"]["source"]
 
     def usage(self):
@@ -61,11 +62,15 @@ class Probe(ToolTurns):
     def choose(self, prompt, *, response_format):
         v = json.loads(prompt.splitlines()[-1])
         if "receipts" in v:
+            if self.corrupt_next_review:
+                self.corrupt_next_review = False
+                return "{} {}"
             return encode(dict(decision="accept", summary="确认", follow_up="核对后续记录"))
         uid, day, minute = v["employee"]["id"], v["clock"]["day"], v["clock"]["minute"]
         self.days.append(day)
         calls = []
         if day == 1 and minute == 540 and uid == "engmgr-1":
+            self.corrupt_next_review = True
             calls = [
                 ("send_mail", dict(recipient="beng-6", subject="第一封", body="已读")),
                 ("send_mail", dict(recipient="beng-6", subject="第二封", body="待读")),
@@ -189,6 +194,9 @@ def test_complete_snapshot_with_isolated_branches_and_repeated_restore(tmp_path,
         workers=1,
     )
     parent = normal.read_report(base)
+    assert [e["format_retries"] for e in parent["run"]["events"] if "format_retries" in e] == [
+        ["employee_review"]
+    ]
     assert all(
         row["ok"] for e in parent["run"]["events"] for row in e.get("job", {}).get("records", [])
     )
@@ -231,6 +239,7 @@ def test_complete_snapshot_with_isolated_branches_and_repeated_restore(tmp_path,
         result = normal.resume(frozen, branch, days=1, project_notice=notice)
         assert result["history"] == [snap["boundary"]]
         child = normal.read_report(branch)
+        assert child["options"]["format_retry_from"] == parent["options"]["format_retry_from"] == 1
         assert child["tape"][: len(parent["tape"])] == parent["tape"]
         assert child["run"]["events"][:8] == parent["run"]["events"]
         assert all(not row["ok"] for row in records(child, 2, "sre-3"))
@@ -256,6 +265,8 @@ def test_complete_snapshot_with_isolated_branches_and_repeated_restore(tmp_path,
     a, b = pair["branches"]
     assert pair["boundary"] == snap["boundary"]
     assert a["notice"] is None and b["notice"]["recipient"] == "engmgr-1"
+    assert a["format_retry_from"] == b["format_retry_from"] == 1
+    assert not a["format_retries"] and not b["format_retries"]
     assert b["notice"]["observations"] == [
         dict(day=2, round=1, status="reviewed", project="release")
     ]

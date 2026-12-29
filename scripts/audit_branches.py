@@ -14,8 +14,9 @@ from morpheus.simulation.storage import digest, require
 
 def _prefix(parent, report, anchor):
     base, opts = parent["options"], report["options"]
-    if "review_receipts_from" in opts and "review_receipts_from" not in base:
-        base = dict(base, review_receipts_from=anchor["day"] + 1)
+    for option in ("review_receipts_from", "format_retry_from"):
+        if option in opts and option not in base:
+            base = {**base, option: anchor["day"] + 1}
     days = opts["days"] - base["days"]
     old = base.get("notices", [])
     notices = opts.get("notices", [])
@@ -167,6 +168,8 @@ def _branch(snapshot, parent, anchor, path):
             trace=verified["trace"],
             release=_meta(db, "harness_release"),
             review_receipts_from=opts.get("review_receipts_from"),
+            format_retry_from=opts.get("format_retry_from"),
+            format_retries=Counter(k for e in events for k in e.get("format_retries", [])),
             notice=_notice(db, extra, events, opts["roster"]),
             opportunities=len(events),
             status=verified["new_status"],
@@ -195,6 +198,7 @@ def audit(snapshot, paths):
     branches = [_branch(snapshot, parent, source["boundary"], path) for path in paths]
     require(len({r["days"] for r in branches}) == 1, "different continuation lengths")
     require(len({r["review_receipts_from"] for r in branches}) == 1, "different review protocols")
+    require(len({r["format_retry_from"] for r in branches}) == 1, "different retry protocols")
     return dict(
         verified=True, snapshot=digest(source), boundary=source["boundary"], branches=branches
     )

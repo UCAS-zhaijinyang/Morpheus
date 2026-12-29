@@ -83,11 +83,13 @@ def verify(folder):
     )
     history = report.get("history", [])
     opts = report["options"]
-    if "review_receipts_from" in opts:
-        first = opts["review_receipts_from"]
+    for option in ("review_receipts_from", "format_retry_from"):
+        if option not in opts:
+            continue
+        first = opts[option]
         require(
             type(first) is int and first in {1, *(row["day"] + 1 for row in history)},
-            "invalid receipt start day",
+            f"invalid protocol start day for {option}",
         )
     require(
         all(0 < item["day"] < opts["days"] for item in history)
@@ -184,6 +186,8 @@ def resume(source, folder, *, days, env_file=None, project_notice=None):
 
 
 def _live(folder, cfg, initial, options, env_file, source=None, parent=None, boundary=None):
+    if cfg["simulation"].get("decision_format") == "json_schema":
+        options.setdefault("format_retry_from", boundary["day"] + 1 if boundary else 1)
     if cfg.get("operations", {}).get("learning"):
         # Earlier verified runs did not notify authors of a rejection. Never backfill
         # a notification into an employee's already recorded observation.

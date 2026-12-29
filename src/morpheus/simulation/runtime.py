@@ -1,6 +1,7 @@
 """Round-based employees. No workflow router or automatic assignment of work."""
 
 from collections import Counter
+import json
 import random
 
 from morpheus.world import (
@@ -135,13 +136,26 @@ class Office:
         if self.incident:
             self.extensions.append(casework.Casework(db))
 
-    def ask(self, kind, prompt):
-        if self.structured:
-            fmt = employees.decision_format(kind)
+    def ask(self, kind, prompt, event):
+        if not self.structured:
+            return self.tape.call(kind, prompt, lambda: self.engine.choose(prompt))
+        fmt = employees.decision_format(kind)
+
+        def request():
             return self.tape.call(
                 kind, [prompt, fmt], lambda: self.engine.choose(prompt, response_format=fmt)
             )
-        return self.tape.call(kind, prompt, lambda: self.engine.choose(prompt))
+
+        raw = request()
+        if self.format_retry_from is not None and event["day"] >= self.format_retry_from:
+            try:
+                json.loads(raw)
+            except json.JSONDecodeError:
+                # Discard the whole malformed envelope. Never pick a fragment, change
+                # the observation, retry a valid choice, or repeat an assistant action.
+                event.setdefault("format_retries", []).append(kind)
+                return request()
+        return raw
 
     def step(self, uid, day, turn, minute):
         db = self.db
@@ -167,7 +181,7 @@ class Office:
         event["view"] = view
         try:
             plan = employees.decide(
-                view, lambda p: self.ask("employee", p), structured=self.structured
+                view, lambda p: self.ask("employee", p, event), structured=self.structured
             )
         except (ValueError, RuntimeError, OSError) as exc:
             return dict(event, status="decision_error", error=type(exc).__name__)
@@ -238,7 +252,7 @@ class Office:
         event["review_input"] = employees.review_input(view, plan, job)
         try:
             review = employees.evaluate(
-                event["review_input"], lambda p: self.ask("employee_review", p)
+                event["review_input"], lambda p: self.ask("employee_review", p, event)
             )
         except (ValueError, RuntimeError, OSError) as exc:
             # Confirmed writes still stand. Never synthesize a new assignment or repeat a side effect.
@@ -260,6 +274,7 @@ class Office:
         project_notice=None,
         notices=(),
         review_receipts_from=None,
+        format_retry_from=None,
         day_end=None,
     ):
         require(
@@ -279,6 +294,16 @@ class Office:
         require(type(workers) is int and workers >= 1, "invalid worker count")
         require(days > self.completed, "no additional days")
         self.receipts_from = review_receipts_from
+        require(
+            format_retry_from is None
+            or (
+                self.structured
+                and type(format_retry_from) is int
+                and 1 <= format_retry_from <= days
+            ),
+            "invalid format retry protocol",
+        )
+        self.format_retry_from = format_retry_from
         scheduled = {}
         for day, team, body in notices:
             require(
