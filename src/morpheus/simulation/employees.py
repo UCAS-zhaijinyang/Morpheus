@@ -143,6 +143,8 @@ def decide(view, choose):
             "也可等待或调整计划。指定项目时可附字符串 follow_up，写明下一步或等待什么条件再行动，"
             "省略保留该项目原备忘，空串清除。\n"
         )
+    if "requestable_records" in view.get("employee", {}):
+        guidance += "requestable_records 是可按项目调取的原始档案目录，pending 表示同事已申请，调取后下一轮进入项目资料。\n"
     raw = choose(
         "你是以下岗位的员工。结合职责、当前信息和同事动态，决定此刻要推进的工作，也可以等待。"
         "summary 和 follow_ups 为个人记录。facts 是当次操作结果，核对具体资料时以对应版本的结果为准。"
@@ -222,6 +224,7 @@ _WRITE_FIELDS = {
     "component",
     "release",
     "proposal",
+    "request",
     "ticket",
 }
 

@@ -3,7 +3,14 @@
 from collections import Counter
 import random
 
-from morpheus.world import arrivals, casework, events as business_events, ledger, provenance
+from morpheus.world import (
+    arrivals,
+    casework,
+    events as business_events,
+    feedback,
+    ledger,
+    provenance,
+)
 from . import employees, experience
 from .assistant import delegate
 from .maintenance import Maintenance
@@ -97,6 +104,10 @@ class Office:
             arrivals.install(db)
         self.proposals = self.settings.get("memory_proposals", False)
         initialize(db, self.incident, self.proposals)
+        self.ops = cfg.get("operations", {})
+        self.feedback = "feedback" in self.ops
+        if self.feedback:
+            feedback.install(db)
         self.extensions = [*svc.extensions, Maintenance(db)]
         if self.incident:
             self.extensions.append(casework.Casework(db))
@@ -142,12 +153,16 @@ class Office:
             return dict(event, status="wait")
         delegation = f"D{day}-R{turn}-{uid}"
         extensions = list(self.extensions)
+        if self.feedback:
+            extensions.append(feedback.Records(db, self.ops["feedback"], team))
         if self.proposals:
             extensions.append(experience.Experience(db, delegation))
 
         def commit(job, started):
             self.tape.tool_completed(job, started)
             ledger.record_latest(db, job, day, turn)
+            if self.feedback:
+                feedback.queue(db, self.ops, job["records"][-1], len(job["records"]))
             changes(db, job["records"][-1])
 
         def incoming():
@@ -236,6 +251,8 @@ class Office:
                         business_events.advance(self.db, day, turn)
                     if self.growth:
                         arrivals.advance(self.db, self.growth["events"], day, turn)
+                    if self.feedback:
+                        feedback.advance(self.db, day, turn)
                     for event in scheduler.round(order, self.step, day, turn, minute):
                         events.append(event)
                         if observer is not None:

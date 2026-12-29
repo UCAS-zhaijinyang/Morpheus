@@ -86,9 +86,80 @@ def _timeline(db, events):
         yield e, action
 
 
-def check_publications(db, original, days, rounds):
+def check_responses(db, cfg, events, days, rounds):
+    """Reconstruct deliveries from confirmed triggers without consulting queued payloads."""
+    ops = cfg["operations"]
+    specs = {item["key"]: item for item in ops["feedback"]}
+    actions = {
+        (r["delegation_id"], i): r
+        for e in events
+        for i, r in enumerate(e.get("job", {}).get("records", []), 1)
+    }
+    expected = {}
+    for seq, day, turn, actor, delegation, ordinal, tool in db.execute("""
+        SELECT seq,day,turn,employee,delegation_id,ordinal,tool FROM service_action
+        WHERE outcome IN ('write','read') AND tool IN ('request_record','test_report') ORDER BY seq"""):
+        row = actions[delegation, ordinal]
+        value = row["result"]
+        if tool == "request_record":
+            spec = specs[row["args"]["key"]]
+            require(
+                spec["project"] == row["work_id"]
+                and value["request"] == spec["key"]
+                and any(
+                    s["project"] == spec["project"]
+                    and s["key"] == spec["after"]
+                    and (s["day"], s["round"]) <= (day, turn)
+                    for s in cfg["growth"]["events"]
+                ),
+                "wrong response prerequisite",
+            )
+            response = dict(spec, key="reply/" + spec["key"])
+        else:
+            response = dict(
+                project=ops["reporting"]["team"],
+                key=f"reply/check/{value['commit']}/{value['contract']}",
+                source="报表回归服务",
+                title="账期回归回执 · " + value["commit"][:12],
+                body=encode(value),
+            )
+        require(
+            db.execute(
+                "SELECT 1 FROM group_member WHERE uid=? AND team=?", (actor, response["project"])
+            ).fetchone(),
+            "response outside membership",
+        )
+        expected.setdefault(
+            response["key"],
+            dict(response, seq=seq, day=day + int(turn == rounds), round=turn % rounds + 1),
+        )
+    actual = list(
+        db.execute("""SELECT r.stream,trigger_seq,r.team,r.source,r.title,r.body,
+             p.stream,p.day,p.turn FROM business_response r
+             LEFT JOIN business_publication p ON r.ref=p.ref ORDER BY trigger_seq""")
+    )
+    wanted = [
+        (
+            key,
+            x["seq"],
+            x["project"],
+            x["source"],
+            x["title"],
+            x["body"],
+            *((key, x["day"], x["round"]) if x["day"] <= days else (None, None, None)),
+        )
+        for key, x in expected.items()
+    ]
+    require(actual == wanted, "wrong action-triggered responses")
+    return list(expected.values())
+
+
+def check_publications(db, original, days, rounds, events=()):
     """Derive the expected stream revisions and grants from the verified day-zero company."""
-    schedule = _meta(original, "normal_config")["growth"]["events"]
+    cfg = _meta(original, "normal_config")
+    schedule = list(cfg["growth"]["events"])
+    if "feedback" in cfg.get("operations", {}):
+        schedule.extend(check_responses(db, cfg, events, days, rounds))
     leads = dict(original.execute("SELECT team,lead FROM project"))
     members = list(original.execute("SELECT team,uid FROM group_member"))
     initial = {ref for (ref,) in original.execute("SELECT ref FROM material")}
@@ -501,7 +572,7 @@ def audit(folder, source, days):
         )
         if research["scenario"] == "growth":
             with closing(open_snapshot(Path(source) / "day0.sqlite3")) as original:
-                check_publications(db, original, days, opts["rounds"])
+                check_publications(db, original, days, opts["rounds"], events)
         visibility = check_visibility(db, events)
         cited_contacts = verify_citations(db, research["assessments"])
         # Authorization is checked again by the live service paths during offline replay.
@@ -626,6 +697,7 @@ def audit(folder, source, days):
         collaboration=collaboration_metrics(research, events),
         verified_channel_citations=cited_contacts,
         publications=research["publications"],
+        **{k: research[k] for k in ("engineering", "feedback") if k in research},
         **(
             {k: research[k] for k in ("work_products", "publication_contacts", "continuation")}
             if research["scenario"] == "growth"
@@ -663,6 +735,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--company", type=Path, required=True)
-    parser.add_argument("--days", type=int, choices=[1, 3, 5], required=True)
+    parser.add_argument("--days", type=int, required=True)
     args = parser.parse_args()
     print(json.dumps(audit(args.folder, args.company, args.days), indent=2, ensure_ascii=False))

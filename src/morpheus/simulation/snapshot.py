@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .resources import catalog
+from morpheus.world import feedback
+from .resources import catalog, enabled
 from .storage import digest
 
 
@@ -37,7 +38,7 @@ def employee_view(db, employee, *, services=None):
         raise PermissionError("not a member of this company")
     department, role, mailbox, duty, preferences = row
 
-    return {
+    view = {
         "id": employee,
         "company": _meta(db, "company"),
         "workday": _meta(db, "day"),
@@ -69,6 +70,12 @@ def employee_view(db, employee, *, services=None):
             ),
         },
     }
+
+    ops = _meta(db, "normal_config").get("operations", {})
+    if "feedback" in ops and (services is None or "Files" in enabled(services)):
+        if records := feedback.catalog(db, ops["feedback"], employee):
+            view["requestable_records"] = records
+    return view
 
 
 def fingerprint(db):

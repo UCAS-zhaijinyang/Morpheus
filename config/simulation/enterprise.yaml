@@ -15,3 +15,22 @@ operations:
           if original_period is None:
               return report_period()
           return original_period
+  feedback:
+    - key: ingress-log
+      project: continuity
+      after: gateway-feedback
+      source: 客服原始登记台
+      title: GW-31 脱敏来单及原始时间戳
+      body: 统一时区 UTC+08。青屿企业网关客户端在仿真前一工作日 16:02:11 和 16:07:53 报告超时，F31、F32 分别登记于当日 16:09:08 和 16:12:31。两条记录共用会话 QY-310，客户端请求标识不同。当前记录不含服务端可用性结论。
+    - key: edge-traces
+      project: continuity
+      after: gateway-telemetry
+      source: 网关探测台
+      title: GW-31 逐节点原始探针摘要
+      body: 采样时区 UTC+08。反馈对应工作日 16:04 和 16:05，E7 两轮各 0/10 成功，E8 各 10/10 成功。16:03 与 16:06 两节点各 10/10 成功。探针位于机房内网，不包含青屿客户端链路。
+    - key: tenant-check
+      project: brief
+      after: tenant-inquiry
+      source: 租户配置归档
+      title: GW-31 青屿反馈时段部署归档
+      body: 青屿为华东企业接入租户。反馈发生的工作日 16:00 至 16:10（UTC+08），两处接入网关 E7、E8 的路径监控均为 2.3。此归档仅还原当时状态，后续变更以新台账为准。

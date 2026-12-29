@@ -10,6 +10,7 @@ from . import provenance
 # Stable object identity and, where applicable, the version confirmed by the service.
 # A Git pull is not a merge. A document revision is not a change to the underlying facts.
 _OBJECTS = {
+    "request_record": ("request", ("request",), None),
     "send_mail": ("mail", ("message_id",), None),
     "post_message": ("chat", ("message",), None),
     "edit_document": ("document", ("team", "title"), "revision"),

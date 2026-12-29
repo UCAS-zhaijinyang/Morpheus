@@ -6,7 +6,7 @@ from pathlib import Path
 from .simulation import company, normal, reporting
 from .simulation.snapshot import _meta, open_snapshot, fingerprint
 from .simulation.storage import digest, require
-from .world import arrivals, citations, events, reuse
+from .world import arrivals, citations, events, feedback, reuse
 
 
 def evaluate(folder):
@@ -58,4 +58,6 @@ def analyze_verified(folder, verification):
             )
             if "operations" in _meta(db, "normal_config"):
                 result["engineering"] = reporting.summary(report["run"]["events"])
+                if "feedback" in _meta(db, "normal_config")["operations"]:
+                    result["feedback"] = feedback.summary(db)
         return result

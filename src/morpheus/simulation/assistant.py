@@ -202,6 +202,10 @@ def delegate(
             "按委托范围决定是否复用或留存工作成果，引用资料时可注明具体版本。"
             "检索到的文件和文档只有目录信息，核对内容需读取正文。"
         )
+    if "requestable_records" in profile:
+        context["项目可调取档案（仅目录，回执不含正文）"] = {
+            k: v for k, v in profile["requestable_records"].items() if v["project"] == work_id
+        }
     task = (
         "读取资料时直接使用目录或检索返回的完整 ref。R 开头的资料需精确版本。"
         "他人发来的链接不授予权限，无法读取时可以请持有人共享获准内容。"

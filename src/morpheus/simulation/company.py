@@ -8,7 +8,7 @@ import sqlite3
 
 import yaml
 
-from morpheus.world import arrivals, directory, evidence, facts
+from morpheus.world import arrivals, directory, evidence, facts, feedback
 from . import releases, reporting
 from .collaboration import Collaboration
 from .snapshot import fingerprint, open_snapshot
@@ -192,10 +192,12 @@ def validate(c):
         arrivals.validate(c, names)
     if "operations" in c:
         require(
-            "growth" in c and set(c["operations"]) == {"reporting"},
+            "growth" in c and set(c["operations"]) in ({"reporting"}, {"reporting", "feedback"}),
             "invalid enterprise capabilities",
         )
         reporting.validate(c["operations"]["reporting"], names)
+        if "feedback" in c["operations"]:
+            feedback.validate(c)
     grants = h["publishers"]
     require(
         grants.keys() < people.keys()

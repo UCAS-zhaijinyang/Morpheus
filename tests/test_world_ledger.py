@@ -55,6 +55,7 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
         "publish_component": dict(component="Memory", release="release-3"),
         "propose_memory": dict(proposal="1", revision=1, status="pending"),
         "review_memory": dict(proposal="1", revision=2, status="published", release="release-4"),
+        "request_record": dict(request="ingress-log", team="continuity", status="pending"),
         "record_finding": dict(ticket="t1", revision=1, status="unknown", author="staff"),
     }
     assert samples.keys() == WRITES | {"record_finding"}

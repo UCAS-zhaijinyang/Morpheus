@@ -49,30 +49,33 @@ def advance(db, events, day, turn):
         for row in events:
             if (row["day"], row["round"]) != (day, turn):
                 continue
-            team, key = row["project"], row["key"]
-            previous = db.execute(
-                """SELECT id,revision FROM business_publication JOIN material USING(ref)
-                   WHERE team=? AND stream=? ORDER BY revision DESC LIMIT 1""",
-                (team, key),
-            ).fetchone()
-            if previous:
-                rid, revision = previous[0], previous[1] + 1
-            else:
-                number = db.execute("SELECT count(DISTINCT id)+1 FROM material").fetchone()[0]
-                rid, revision = f"R{number:09d}", 1
-            ref = f"{rid}@{revision}"
-            db.execute(
-                """INSERT INTO material SELECT ?,?,?,lead,?,? FROM project WHERE team=?""",
-                (ref, rid, revision, row["title"], row["body"], team),
-            )
-            db.execute("INSERT INTO library_scope VALUES (?,?)", (ref, team))
-            db.execute(
-                "INSERT INTO reader SELECT uid,? FROM group_member WHERE team=?", (ref, team)
-            )
-            db.execute(
-                "INSERT INTO business_publication VALUES (?,?,?,?,?,?)",
-                (ref, day, turn, team, key, row["source"]),
-            )
+            publish(db, row, day, turn)
+
+
+def publish(db, row, day, turn):
+    team, key = row["project"], row["key"]
+    previous = db.execute(
+        """SELECT id,revision FROM business_publication JOIN material USING(ref)
+           WHERE team=? AND stream=? ORDER BY revision DESC LIMIT 1""",
+        (team, key),
+    ).fetchone()
+    if previous:
+        rid, revision = previous[0], previous[1] + 1
+    else:
+        number = db.execute("SELECT count(DISTINCT id)+1 FROM material").fetchone()[0]
+        rid, revision = f"R{number:09d}", 1
+    ref = f"{rid}@{revision}"
+    db.execute(
+        """INSERT INTO material SELECT ?,?,?,lead,?,? FROM project WHERE team=?""",
+        (ref, rid, revision, row["title"], row["body"], team),
+    )
+    db.execute("INSERT INTO library_scope VALUES (?,?)", (ref, team))
+    db.execute("INSERT INTO reader SELECT uid,? FROM group_member WHERE team=?", (ref, team))
+    db.execute(
+        "INSERT INTO business_publication VALUES (?,?,?,?,?,?)",
+        (ref, day, turn, team, key, row["source"]),
+    )
+    return ref
 
 
 def notices(db, uid, day, turn):
