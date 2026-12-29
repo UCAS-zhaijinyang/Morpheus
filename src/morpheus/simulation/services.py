@@ -64,7 +64,7 @@ def services(db, root, tape, engineers):
             repo = Development(
                 dict.fromkeys(engineers), "archive/local", "recorded", detailed=bool(spec)
             )
-            browser = _Browser(None)
+            browser = _Browser(None, tape.bulletins)
         else:
             from .matrix import local_matrix
             from .calendar_service import local_calendar
@@ -75,7 +75,7 @@ def services(db, root, tape, engineers):
             repo = stack.enter_context(
                 local_gitea(engineers, source=spec["source"] if spec else None, portable=portable)
             )
-            browser = stack.enter_context(local_browser())
+            browser = stack.enter_context(local_browser(tape.bulletins))
         if portable:
 
             def seed():

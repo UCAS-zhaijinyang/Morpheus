@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from . import metrics, restoration
 from .snapshot import _meta, fingerprint, open_snapshot
-from .storage import digest, require, save_json, state
+from .storage import digest, require, save_json, service_data, state
 
 
 _CORE = {
@@ -24,12 +24,20 @@ _CORE = {
 }
 
 
+def schema(db):
+    """Views enforce readership. Indexes and triggers also matter to future writes."""
+    return digest(
+        list(db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"))
+    )
+
+
 def boundary(db, events, tape):
     """This identifier is reproducible at the very same point in an offline replay."""
     return dict(
         day=state(db)["day"],
         release=_meta(db, "harness_release"),
         database=fingerprint(db),
+        schema=schema(db),
         trace=digest(events),
         operations=len(tape),
         tape=digest(tape),
@@ -38,13 +46,16 @@ def boundary(db, events, tape):
 
 
 def _files(folder, *, sealed):
-    """No runtime secrets, hardlinked workspaces, symlinks or extra runtime files."""
+    """Copy only allowlisted files. A sealed snapshot must have exactly this layout."""
     require(folder.is_dir() and not folder.is_symlink(), "invalid archive directory")
     for name in ("files", "origin"):
         path = folder / name
         require(path.is_dir() and not path.is_symlink(), "invalid archive subdirectory")
     paths = _CORE | {"files/" + p.name for p in (folder / "files").iterdir()}
+    if sealed or (folder / "bulletins.json").exists():
+        paths.add("bulletins.json")
     if sealed:
+        require((folder / "snapshot.json").is_file(), "missing snapshot manifest")
         actual = {p.relative_to(folder).as_posix() for p in folder.rglob("*")}
         require(actual == paths | {"files", "origin", "snapshot.json"}, "snapshot file set differs")
         require(not (folder / "snapshot.json").is_symlink(), "invalid snapshot manifest")
@@ -135,6 +146,10 @@ def freeze(source, target):
         for name in hashes:
             copyfile(source / name, stage / name)
         require(_files(stage, sealed=False) == hashes, "archive changed while freezing")
+        if "bulletins.json" not in hashes:
+            # Early portable runs recorded the digest only. Replay below rechecks it.
+            save_json(stage / "bulletins.json", service_data()["bulletins"])
+            hashes = _files(stage, sealed=False)
         manifest = _manifest(stage, hashes)
         save_json(stage / "snapshot.json", manifest)
         if target.exists() or target.is_symlink():

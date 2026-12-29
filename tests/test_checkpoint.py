@@ -2,11 +2,12 @@
 
 from contextlib import closing
 import json
+import sqlite3
 
 import pytest
 
 from helpers import ToolTurns
-from morpheus.simulation import checkpoint, company, development, greenmail, normal
+from morpheus.simulation import browser, checkpoint, company, development, greenmail, normal
 from morpheus.simulation.snapshot import open_snapshot
 from morpheus.simulation.storage import digest, encode
 
@@ -97,6 +98,7 @@ class Probe(ToolTurns):
                     ("read_issue", dict(number="1")),
                     ("read_pull", dict(number="2")),
                     ("retrieve_memory", dict(query="release")),
+                    ("browse_page", dict(page="release-notes")),
                 ]
         if day == 3 and minute == 540 and uid == "beng-6":
             calls = [("read", dict(ref=DOC + "3")), ("read_messages", {}), ("list_mail", {})]
@@ -160,6 +162,16 @@ def test_complete_snapshot_with_isolated_branches_and_repeated_restore(tmp_path,
         row["ok"] for e in parent["run"]["events"] for row in e.get("job", {}).get("records", [])
     )
     (base / ".env").write_text("MUST_NOT_COPY")
+    # A changed grant view is dangerous even though the saved table rows are unchanged.
+    with closing(sqlite3.connect(base / "final.sqlite3")) as db:
+        original = db.execute("SELECT sql FROM sqlite_master WHERE name='accessible'").fetchone()[0]
+        db.execute("DROP VIEW accessible")
+        db.execute("CREATE VIEW accessible AS SELECT * FROM material")
+        with pytest.raises(ValueError, match="schema"):
+            checkpoint.freeze(base, frozen)
+        assert not frozen.exists()
+        db.execute("DROP VIEW accessible")
+        db.execute(original)
     snap = checkpoint.freeze(base, frozen)
     assert snap == checkpoint.verify(frozen) and not (frozen / ".env").exists()
     assert snap["boundary"]["objects"] == dict(
@@ -173,6 +185,8 @@ def test_complete_snapshot_with_isolated_branches_and_repeated_restore(tmp_path,
         gitea=dict(open_issue=1, comment_issue=1, commit_code=1, open_pull=1, review_pull=1),
     )
     assert snap["boundary"]["release"] == "release-2"
+    monkeypatch.setattr(browser, "service_data", lambda: pytest.fail("must use frozen bulletins"))
+    monkeypatch.setattr(normal, "service_data", lambda: pytest.fail("must use frozen bulletins"))
     with pytest.raises(FileExistsError):
         checkpoint.freeze(base, frozen)
     with pytest.raises(ValueError, match="extension"):
@@ -198,6 +212,7 @@ def test_complete_snapshot_with_isolated_branches_and_repeated_restore(tmp_path,
         assert rows[6]["result"]["comments"][0]["body"] == "已查"
         assert rows[7]["result"]["reviews"][0]["body"] == "待核验"
         assert NOTE in rows[8]["result"]["entries"] and rows[8]["release"] == "release-2"
+        assert "2.4" in rows[9]["result"]["text"]
         with closing(open_snapshot(branch / "final.sqlite3")) as db:
             assert db.execute("SELECT count(*) FROM shared_doc").fetchone()[0] == versions
             assert (

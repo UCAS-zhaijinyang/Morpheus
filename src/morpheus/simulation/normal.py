@@ -15,7 +15,7 @@ from .runtime import Office, notice_lead, summarize
 from morpheus.world import arrivals, ledger
 from .services import services
 from .snapshot import fingerprint, open_snapshot
-from .storage import require, copy_db, save_json, digest, encode
+from .storage import require, copy_db, save_json, digest, encode, service_data
 
 
 def execute(db, files, options, tape, engine=None, observer=None, history=()):
@@ -77,7 +77,10 @@ def verify(folder):
     report = read_report(folder)
     initial = company.verify_company(folder / "origin")
     require(initial["sha256"] == report["initial"], "wrong initial state")
-    tape = Tape(report["tape"])
+    notices = folder / "bulletins.json"
+    tape = Tape(
+        report["tape"], bulletins=json.loads(notices.read_bytes()) if notices.exists() else None
+    )
     history = report.get("history", [])
     opts = report["options"]
     require(
@@ -89,6 +92,7 @@ def verify(folder):
     )
     with closing(open_snapshot(folder / "final.sqlite3")) as final:
         require(fingerprint(final) == report["run"]["database"], "final database mismatch")
+        schema = checkpoint.schema(final)
         check_files(final, folder / "files")
     with (
         TemporaryDirectory() as tmp,
@@ -96,6 +100,7 @@ def verify(folder):
         closing(copy_db(start)) as db,
     ):
         actual = execute(db, Path(tmp) / "files", opts, tape, history=history)
+        require(checkpoint.schema(db) == schema, "final database schema mismatch")
         check_files(db, Path(tmp) / "files")
         require(actual == report["run"] and tape.position == len(tape.entries), "trace mismatch")
     verified = dict(
@@ -190,7 +195,15 @@ def _live(folder, cfg, initial, options, env_file, source=None, parent=None, bou
         )
     folder.mkdir(parents=True, exist_ok=False)
     require(company.create_company(folder / "origin", cfg) == initial, "unexpected rebuild")
-    tape = Tape()
+    bulletins = None
+    if cfg.get("operations", {}).get("portable"):
+        bulletins = (
+            json.loads((source / "bulletins.json").read_bytes())
+            if parent is not None
+            else service_data()["bulletins"]
+        )
+        save_json(folder / "bulletins.json", bulletins)
+    tape = Tape(bulletins=bulletins)
     start_path = folder / "origin/day0.sqlite3"
     if parent is not None:
         start_path = source / "final.sqlite3"

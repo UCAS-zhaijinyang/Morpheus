@@ -15,7 +15,8 @@ from .storage import digest
 class Tape:
     """Interleaved calls preserve event order, including multiple messages and failed turns."""
 
-    def __init__(self, entries=None):
+    def __init__(self, entries=None, *, bulletins=None):
+        self.bulletins = bulletins
         self.replaying = entries is not None
         self.entries = entries if self.replaying else []
         self.position = 0

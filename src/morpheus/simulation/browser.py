@@ -10,9 +10,9 @@ from playwright.sync_api import Error as BrowserError
 class _Browser:
     name = "Browser"
 
-    def __init__(self, chromium):
+    def __init__(self, chromium, notices=None):
         self.chromium = chromium
-        self.notices = service_data()["bulletins"]
+        self.notices = service_data()["bulletins"] if notices is None else notices
 
     def tools(self, uid):
         def browse_page(page: str):
@@ -59,10 +59,10 @@ class _Browser:
 
 
 @contextmanager
-def local_browser():
+def local_browser(notices=None):
     """Use the Chromium installation matching this environment's Python Playwright."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         with playwright.chromium.launch(headless=True) as chromium:
-            yield _Browser(chromium)
+            yield _Browser(chromium, notices)
