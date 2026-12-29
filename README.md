@@ -8,7 +8,7 @@ Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人�
 
 ## 使用
 
-先按[本地服务与安装](docs/normal-services.md)准备环境。公司创建、检查、离线重放和研究评价不会访问模型。只有 `run` 会调用指定模型并启动本地企业服务。
+先按[本地服务与安装](docs/normal-services.md)准备环境。公司创建、检查、离线重放和研究评价不会访问模型。只有 `run` 和 `resume` 会调用指定模型并启动本地企业服务。
 
 ```bash
 export PYTHONPATH=src
@@ -25,6 +25,8 @@ py=.venv/bin/python
 [重构设计与验收顺序](docs/next-change.md)记录了设计依据。[参考项目清单](docs/references.md)列出本地核对的上游版本。单一入口为 `python -m morpheus`。需要研究信息不对称时，可选用[客户故障场景](config/simulation/incident.yaml)添加历史部署、分岗位资料和定时更正。员工通过统一目录和下游服务了解情况。运行完成后，用 `verify` 核对重放，用 `evaluate` 独立评价登记依据。
 
 [成长场景与验证](docs/growth.md)说明如何从少量初始资料出发，观察跨日跟进、同事读取和后续引用。[成长场景配置](config/simulation/growth.yaml)只指定外部事实与到达时间。[五日对照结果](docs/growth-pilot.md)比较了有无外部新资料时的协作行为。
+
+[企业预运行与快照恢复](docs/maturation.md)说明如何用[企业场景](config/simulation/enterprise.yaml)从正常业务积累工作成果，验证测试回执和共享经验，再从同一个已核验的工作日独立分支。
 
 [6.4 Phase 0 验收通知对照](docs/phase0-release-notices.md)比较无通知、记录更新和明确异常三种条件下的研发协作。
 
