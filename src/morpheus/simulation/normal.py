@@ -1,13 +1,14 @@
 """Start a live run from a verified company, or reconstruct it offline from receipts."""
 
+from collections import Counter
 from contextlib import closing
 from hashlib import sha256
 import json
-from time import monotonic
+from shutil import copyfile, copytree
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import company
+from . import checkpoint, company
 from .assistant import CompanyModel
 from .recording import Tape
 from .runtime import Office, notice_lead, summarize
@@ -17,12 +18,27 @@ from .snapshot import fingerprint, open_snapshot
 from .storage import require, copy_db, save_json, digest, encode
 
 
-def execute(db, files, options, tape, engine=None, observer=None):
+def execute(db, files, options, tape, engine=None, observer=None, history=()):
     engineers = [
         r[0] for r in db.execute("SELECT uid FROM account WHERE service='Gitea' ORDER BY uid")
     ]
+    boundaries = iter(history)
+    expected = next(boundaries, None)
+
+    def check_day(day, events):
+        nonlocal expected
+        if expected and day == expected["day"]:
+            observed = checkpoint.boundary(db, events, tape.entries[: tape.position])
+            require(expected == observed, "branch history mismatch")
+            expected = next(boundaries, None)
+
     with services(db, files, tape, engineers) as svc:
-        events = Office(db, svc, tape, engine).run(**options, observer=observer)
+        events = Office(db, svc, tape, engine).run(
+            **options, observer=observer, day_end=check_day if history else None
+        )
+    require(expected is None, "invalid branch history")
+    if tape.parent is not None:
+        events = tape.parent["run"]["events"] + events
     return dict(
         events=events,
         metrics=summarize(db, events),
@@ -62,6 +78,15 @@ def verify(folder):
     initial = company.verify_company(folder / "origin")
     require(initial["sha256"] == report["initial"], "wrong initial state")
     tape = Tape(report["tape"])
+    history = report.get("history", [])
+    opts = report["options"]
+    require(
+        all(0 < item["day"] < opts["days"] for item in history)
+        and all(
+            day - 1 in {item["day"] for item in history} for day, *_ in opts.get("notices", [])
+        ),
+        "branch notice or boundary outside history",
+    )
     with closing(open_snapshot(folder / "final.sqlite3")) as final:
         require(fingerprint(final) == report["run"]["database"], "final database mismatch")
         check_files(final, folder / "files")
@@ -70,10 +95,10 @@ def verify(folder):
         closing(open_snapshot(folder / "origin/day0.sqlite3")) as start,
         closing(copy_db(start)) as db,
     ):
-        actual = execute(db, Path(tmp) / "files", report["options"], tape)
+        actual = execute(db, Path(tmp) / "files", opts, tape, history=history)
         check_files(db, Path(tmp) / "files")
         require(actual == report["run"] and tape.position == len(tape.entries), "trace mismatch")
-    return dict(
+    verified = dict(
         verified=True,
         trace=digest(actual["events"]),
         database=actual["database"],
@@ -81,6 +106,12 @@ def verify(folder):
         operations=tape.position,
         metrics=actual["metrics"],
     )
+    if history:
+        verified["history"] = history
+        verified["new_status"] = dict(
+            Counter(e["status"] for e in actual["events"] if e["day"] > history[-1]["day"])
+        )
+    return verified
 
 
 def run(
@@ -98,11 +129,6 @@ def run(
     initial = company.verify_company(source)
     cfg = json.loads((source / "config.json").read_bytes())
     s = cfg["simulation"]
-    if env_file is not None:
-        from dotenv import load_dotenv
-
-        require(Path(env_file).is_file(), "missing model configuration")
-        load_dotenv(env_file, override=False, interpolate=False)
     with closing(open_snapshot(source / "day0.sqlite3")) as original:
         names = [uid for (uid,) in original.execute("SELECT uid FROM staff ORDER BY uid")]
         options = dict(
@@ -124,27 +150,77 @@ def run(
             "invalid horizon",
         )
     arrivals.check_horizon(cfg.get("growth"), options["days"], options["rounds"])
-    engine = CompanyModel(s["model"])
+    return _live(folder, cfg, initial, options, env_file)
+
+
+def resume(source, folder, *, days, env_file=None, project_notice=None):
+    """Continue only whole verified days, with the original participants and round clock."""
+    source, folder = Path(source), Path(folder)
+    require(not folder.resolve().is_relative_to(source.resolve()), "branch inside snapshot")
+    manifest = checkpoint.verify(source)
+    require(type(days) is int and 1 <= days <= manifest["days_available"], "invalid extension")
+    parent = read_report(source)
+    cfg = json.loads((source / "origin/config.json").read_bytes())
+    initial = company.verify_company(source / "origin")
+    prior = parent["options"]
+    options = dict(prior, days=prior["days"] + days)
+    if project_notice is not None:
+        with closing(open_snapshot(source / "final.sqlite3")) as db:
+            notice_lead(db, prior["roster"], project_notice)
+        options["notices"] = [*prior.get("notices", []), [prior["days"] + 1, *project_notice]]
+    arrivals.check_horizon(cfg["growth"], options["days"], options["rounds"])
+    return _live(folder, cfg, initial, options, env_file, source, parent, manifest["boundary"])
+
+
+def _live(folder, cfg, initial, options, env_file, source=None, parent=None, boundary=None):
+    if env_file is not None:
+        from dotenv import load_dotenv
+
+        require(Path(env_file).is_file(), "missing model configuration")
+        load_dotenv(env_file, override=False, interpolate=False)
+    engine = CompanyModel(cfg["simulation"]["model"])
+    if parent is not None:
+        previous = parent["usage"]
+        current = engine.usage()
+        require(
+            all(
+                previous.get(k) == current.get(k) for k in ("identity", "max_tokens", "test_double")
+            ),
+            "provider differs from snapshot",
+        )
     folder.mkdir(parents=True, exist_ok=False)
     require(company.create_company(folder / "origin", cfg) == initial, "unexpected rebuild")
     tape = Tape()
-    started = monotonic()
-    position = 0
+    start_path = folder / "origin/day0.sqlite3"
+    if parent is not None:
+        start_path = source / "final.sqlite3"
+        copytree(source / "files", folder / "files", symlinks=True)
+        copyfile(source / "progress.jsonl", folder / "progress.jsonl")
+        tape.continue_from(parent)
+    position = len(tape.entries)
+
+    def usage():
+        current = engine.usage()
+        if parent is not None and not current.get("test_double"):
+            for key in ("calls", "completed", "failed", "reported_tokens"):
+                current[key] += previous[key]
+            current["requests"] = previous["requests"] + current["requests"]
+        return current
 
     def progress(event):
         nonlocal position
         # Incremental evidence survives an interrupted service session. It is never used
         # to resume writes or as a substitute for the verified archive.
-        usage = engine.usage()
+        totals = usage()
         with (folder / "progress.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(
                 encode(
                     dict(
                         event=event,
                         calls=tape.entries[position:],
-                        seconds=round(monotonic() - started, 1),
-                        requests=usage.get("calls"),
-                        tokens=usage.get("reported_tokens"),
+                        seconds=round(tape.elapsed(), 1),
+                        requests=totals.get("calls"),
+                        tokens=totals.get("reported_tokens"),
                     )
                 )
                 + "\n"
@@ -152,10 +228,20 @@ def run(
         position = len(tape.entries)
 
     with (
-        closing(open_snapshot(folder / "origin/day0.sqlite3")) as start,
+        closing(open_snapshot(start_path)) as start,
         closing(copy_db(start, folder / "final.sqlite3")) as db,
     ):
+        if parent is not None:
+            check_files(db, folder / "files")
+            require(
+                checkpoint.boundary(db, parent["run"]["events"], tape.entries) == boundary,
+                "snapshot changed during restore",
+            )
         actual = execute(db, folder / "files", options, tape, engine, progress)
+    history = {}
+    if parent is not None:
+        require(tape.restored == boundary["objects"], "incomplete service restoration")
+        history = dict(history=[*parent.get("history", []), boundary])
     save_json(
         folder / "results.json",
         dict(
@@ -164,8 +250,9 @@ def run(
             options=options,
             run=actual,
             tape=tape.entries,
-            usage=engine.usage(),
+            usage=usage(),
             timings=dict(tape.timings, elapsed=tape.elapsed()),
+            **history,
         ),
     )
     (folder / "results.sha256").write_text(

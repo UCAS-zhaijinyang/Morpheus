@@ -62,6 +62,7 @@ class Matrix:
         self._rooms = {}
         self._teams = {}
         self._events = {}
+        self._history = {}
 
     def _request(self, path, data=None, *, uid=None, method=None):
         headers = {"Content-Type": "application/json"}
@@ -148,7 +149,18 @@ class Matrix:
         self._events[eid] = (key, uid)
         return {"event_id": eid, "room_id": room, "sender": uid, "destination": destination}
 
+    def restore(self, original, author, destination, text, reader):
+        """Rebind a historical logical ID after checking the fresh room and sender."""
+        if original in self._history or original in self._events:
+            raise ValueError("Duplicate historical event")
+        physical = self.post(author, destination, text)["event_id"]
+        actual = self.read(reader, destination, physical)
+        if actual["sender"] != author or actual["text"] != text:
+            raise ValueError("Matrix history differs")
+        self._history[original] = physical
+
     def read(self, uid: str, destination: str, event_id: str):
+        event_id = self._history.get(event_id, event_id)
         if uid not in self._tokens or event_id not in self._events:
             raise PermissionError("No accessible Matrix event")
         key, sender = self._events[event_id]

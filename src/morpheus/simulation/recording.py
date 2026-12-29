@@ -23,6 +23,17 @@ class Tape:
         self.schedule = None
         self.started = monotonic()
         self.timings = {"model": [], "tools": [], "employees": []}
+        self.parent = self.restored = None
+
+    def continue_from(self, parent):
+        """Keep an immutable logical prefix. Only new work goes to live services."""
+        if self.replaying or self.entries or self.parent is not None:
+            raise ValueError("continuation requires a fresh live tape")
+        self.parent = parent
+        self.entries.extend(parent["tape"])
+        for kind, spans in self.timings.items():
+            spans.extend(parent["timings"][kind])
+        self.started -= parent["timings"]["elapsed"]
 
     def elapsed(self):
         return round(monotonic() - self.started, 6)

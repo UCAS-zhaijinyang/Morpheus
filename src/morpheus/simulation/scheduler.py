@@ -28,7 +28,7 @@ class Scheduler:
         self.tape = tape
         self.workers = workers
         self.ready = SimpleQueue()
-        self.next_id = 0
+        self.next_id = len(tape.timings["model"])
 
     def __enter__(self):
         self.pool = (

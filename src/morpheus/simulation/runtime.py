@@ -17,7 +17,7 @@ from .maintenance import Maintenance
 from .recording import AssistantTurns
 from .scheduler import Scheduler
 from .snapshot import _meta
-from .storage import encode, require, set_clock
+from .storage import encode, require, set_clock, state
 
 
 def initialize(db, incident, proposals):
@@ -112,14 +112,19 @@ class Office:
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
         self.growth = cfg.get("growth")
-        if self.growth:
-            arrivals.install(db)
         self.proposals = self.settings.get("memory_proposals", False)
-        initialize(db, self.incident, self.proposals)
         self.ops = cfg.get("operations", {})
         self.feedback = "feedback" in self.ops
-        if self.feedback:
-            feedback.install(db)
+        self.completed = 0
+        if tape.parent is not None:
+            self.completed = tape.parent["options"]["days"]
+            require(self.ops.get("portable") and state(db)["day"] == self.completed, "wrong day")
+        else:
+            if self.growth:
+                arrivals.install(db)
+            initialize(db, self.incident, self.proposals)
+            if self.feedback:
+                feedback.install(db)
         self.extensions = [*svc.extensions, Maintenance(db)]
         if self.incident:
             self.extensions.append(casework.Casework(db))
@@ -227,7 +232,18 @@ class Office:
             event, status="assistant_error" if job.get("error") else "reviewed", review=review
         )
 
-    def run(self, days, rounds, roster, *, workers=None, observer=None, project_notice=None):
+    def run(
+        self,
+        days,
+        rounds,
+        roster,
+        *,
+        workers=None,
+        observer=None,
+        project_notice=None,
+        notices=(),
+        day_end=None,
+    ):
         require(
             type(days) is int
             and 1 <= days <= self.settings["days"]
@@ -243,7 +259,14 @@ class Office:
         if workers is None:
             workers = self.settings.get("workers", 1)
         require(type(workers) is int and workers >= 1, "invalid worker count")
-        if project_notice is not None:
+        require(days > self.completed, "no additional days")
+        scheduled = {}
+        for day, team, body in notices:
+            require(
+                type(day) is int and 1 < day <= days and day not in scheduled, "invalid notice date"
+            )
+            scheduled[day] = (notice_lead(self.db, roster, [team, body]), body)
+        if project_notice is not None and not self.completed:
             uid = notice_lead(self.db, roster, project_notice)
             # Reserve zero so the ordinary service notifications still start at one.
             with self.db:
@@ -254,11 +277,20 @@ class Office:
         events = []
         with Scheduler(self.tape, min(workers, len(roster))) as scheduler:
             for day in range(1, days + 1):
+                if day in scheduled and day > self.completed:
+                    with self.db:
+                        self.db.execute(
+                            "INSERT INTO notification(id,uid,sender,description) VALUES(?,?,NULL,?)",
+                            (-day, *scheduled[day]),
+                        )
                 for turn in range(1, rounds + 1):
-                    minute = 540 + (turn - 1) * self.settings["work_minutes"] // rounds
-                    set_clock(self.db, day, minute)
                     order = sorted(roster)
                     self.random.shuffle(order)
+                    if day <= self.completed:
+                        # Advance only the private roster RNG. No past business action runs again.
+                        continue
+                    minute = 540 + (turn - 1) * self.settings["work_minutes"] // rounds
+                    set_clock(self.db, day, minute)
                     if self.incident:
                         business_events.advance(self.db, day, turn)
                     if self.growth:
@@ -269,6 +301,8 @@ class Office:
                         events.append(event)
                         if observer is not None:
                             observer(event)
+                if day_end is not None and day > self.completed:
+                    day_end(day, events)
         return events
 
 

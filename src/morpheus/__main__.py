@@ -1,34 +1,54 @@
-"""Morpheus 6.3. Only run contacts the selected model and local enterprise services."""
+"""Morpheus. Only run and resume contact the model and local enterprise services."""
 
 import argparse
 from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
-from .simulation import company, normal
+from .simulation import checkpoint, company, normal
 from .simulation.snapshot import employee_view, open_snapshot
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     commands = p.add_subparsers(dest="command", required=True)
-    for mode in ("create", "verify-company", "view", "run", "verify", "evaluate"):
+    for mode in (
+        "create",
+        "verify-company",
+        "view",
+        "run",
+        "verify",
+        "evaluate",
+        "freeze",
+        "verify-snapshot",
+        "resume",
+    ):
         sub = commands.add_parser(mode)
         sub.add_argument("folder", type=Path)
         if mode == "create":
             sub.add_argument("--config", type=Path, default=company.DEFAULT)
         if mode == "view":
             sub.add_argument("--employee", required=True)
-        if mode == "run":
-            sub.add_argument("--company", type=Path, required=True)
+        if mode == "freeze":
+            sub.add_argument("--run", type=Path, required=True)
+        if mode == "resume":
+            sub.add_argument("--snapshot", type=Path, required=True)
+        if mode in ("run", "resume"):
             sub.add_argument("--env-file", type=Path)
-            sub.add_argument("--days", type=int)
+            sub.add_argument(
+                "--days",
+                type=int,
+                required=mode == "resume",
+                help="additional working days" if mode == "resume" else "working days",
+            )
             sub.add_argument(
                 "--project-notice",
                 nargs=2,
                 metavar=("PROJECT", "TEXT"),
-                help="deliver one opening notice to this project's lead",
+                help="deliver a notice to the project lead at the next opening",
             )
+        if mode == "run":
+            sub.add_argument("--company", type=Path, required=True)
             sub.add_argument(
                 "--workers", type=int, help="maximum active employees, 1 for serial execution"
             )
@@ -57,6 +77,18 @@ def main(argv=None):
                 roster=args.employee,
                 env_file=args.env_file,
             )
+        elif args.command == "freeze":
+            result = checkpoint.freeze(args.run, args.folder)
+        elif args.command == "verify-snapshot":
+            result = checkpoint.verify(args.folder)
+        elif args.command == "resume":
+            result = normal.resume(
+                args.snapshot,
+                args.folder,
+                days=args.days,
+                env_file=args.env_file,
+                project_notice=args.project_notice,
+            )
         elif args.command == "evaluate":
             from .evaluation import evaluate
 
@@ -66,7 +98,9 @@ def main(argv=None):
     except (OSError, ValueError, RuntimeError, LookupError, sqlite3.Error) as exc:
         p.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    if args.command == "run" and any(k.endswith("_error") for k in result["metrics"]["status"]):
+    if args.command in ("run", "resume") and any(
+        k.endswith("_error") for k in result.get("new_status", result["metrics"]["status"])
+    ):
         p.exit(1, "Model or decision errors recorded. Inspect the saved run.\n")
 
 

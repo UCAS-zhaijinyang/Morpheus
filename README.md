@@ -34,11 +34,11 @@ py=.venv/bin/python
 
 ## 源码导航
 
-- 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[scheduler.py](src/morpheus/simulation/scheduler.py)、[employees.py](src/morpheus/simulation/employees.py)
+- 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[checkpoint.py](src/morpheus/simulation/checkpoint.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[scheduler.py](src/morpheus/simulation/scheduler.py)、[employees.py](src/morpheus/simulation/employees.py)
 
 - 共享助手 · [assistant.py](src/morpheus/simulation/assistant.py)、[actions.py](src/morpheus/simulation/actions.py)、[retrieval.py](src/morpheus/simulation/retrieval.py)、[reporting.py](src/morpheus/simulation/reporting.py)、[releases.py](src/morpheus/simulation/releases.py)、[maintenance.py](src/morpheus/simulation/maintenance.py)、[experience.py](src/morpheus/simulation/experience.py)
 
-- 业务服务 · [resources.py](src/morpheus/simulation/resources.py)、[services.py](src/morpheus/simulation/services.py)、[workspace.py](src/morpheus/simulation/workspace.py)、[development.py](src/morpheus/simulation/development.py)、[browser.py](src/morpheus/simulation/browser.py)、[collaboration.py](src/morpheus/simulation/collaboration.py)、[matrix.py](src/morpheus/simulation/matrix.py)、[calendar_service.py](src/morpheus/simulation/calendar_service.py)、[greenmail.py](src/morpheus/simulation/greenmail.py)、[correspondence.py](src/morpheus/simulation/correspondence.py)
+- 业务服务 · [resources.py](src/morpheus/simulation/resources.py)、[services.py](src/morpheus/simulation/services.py)、[restoration.py](src/morpheus/simulation/restoration.py)、[workspace.py](src/morpheus/simulation/workspace.py)、[development.py](src/morpheus/simulation/development.py)、[browser.py](src/morpheus/simulation/browser.py)、[collaboration.py](src/morpheus/simulation/collaboration.py)、[matrix.py](src/morpheus/simulation/matrix.py)、[calendar_service.py](src/morpheus/simulation/calendar_service.py)、[greenmail.py](src/morpheus/simulation/greenmail.py)、[correspondence.py](src/morpheus/simulation/correspondence.py)
 
 - 记录、重放与离线评价 · [evaluation.py](src/morpheus/evaluation.py)、[snapshot.py](src/morpheus/simulation/snapshot.py)、[storage.py](src/morpheus/simulation/storage.py)、[recording.py](src/morpheus/simulation/recording.py)、[metrics.py](src/morpheus/simulation/metrics.py)
 

@@ -9,6 +9,7 @@ from .collaboration import Collaboration
 from .correspondence import Correspondence
 from .development import Development, local_gitea
 from .recording import MailTransport
+from .restoration import rebuild
 from .storage import addresses, digest, require
 from .snapshot import _meta
 from .reporting import Reporting
@@ -82,7 +83,15 @@ def services(db, root, tape, engineers):
                 return read("main")
 
             params = [engineers, spec["source"], digest(browser.notices)]
-            main = tape.call("environment", params, seed)
+            if tape.parent is None:
+                main = tape.call("environment", params, seed)
+            else:
+                main = seed()
+                require(
+                    tape.entries[0] == dict(kind="environment", input=digest(params), value=main),
+                    "repository or supplier history changed",
+                )
+                tape.restored = rebuild(db, tape.parent, matrix, calendar, mailbox, repo, teams)
             require(main.get("content") == spec["source"] and main.get("commit"), "wrong seed")
         collab.matrix = ServiceCalls(tape, "Matrix", matrix)
         collab.dav = ServiceCalls(tape, "CalDAV", calendar)
