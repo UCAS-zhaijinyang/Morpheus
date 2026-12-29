@@ -205,3 +205,13 @@ def test_rejects_unsupported_scenario_and_unstaffed_duty():
     cfg["world"]["duties"]["customer"] = "release"
     with pytest.raises(ValueError, match="responsibility"):
         company.validate(cfg)
+
+
+def test_seed_rejects_a_different_readership_view_even_with_unchanged_tables(tmp_path):
+    folder = tmp_path / "changed"
+    company.create_company(folder, company.load_config(company.ENTERPRISE))
+    with closing(sqlite3.connect(folder / "day0.sqlite3")) as db:
+        db.execute("DROP VIEW accessible")
+        db.execute("CREATE VIEW accessible AS SELECT * FROM material")
+    with pytest.raises(ValueError, match="company snapshot mismatch"):
+        company.verify_company(folder)

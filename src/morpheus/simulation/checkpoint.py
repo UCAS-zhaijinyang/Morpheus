@@ -8,7 +8,7 @@ from shutil import copyfile
 from tempfile import TemporaryDirectory
 
 from . import metrics, restoration
-from .snapshot import _meta, fingerprint, open_snapshot
+from .snapshot import _meta, fingerprint, open_snapshot, schema
 from .storage import digest, require, save_json, service_data, state
 
 
@@ -24,15 +24,9 @@ _CORE = {
 }
 
 
-def schema(db):
-    """Views enforce readership. Indexes and triggers also matter to future writes."""
-    return digest(
-        list(db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"))
-    )
-
-
 def boundary(db, events, tape):
     """This identifier is reproducible at the very same point in an offline replay."""
+    restoration.check_links(db, tape)
     return dict(
         day=state(db)["day"],
         release=_meta(db, "harness_release"),

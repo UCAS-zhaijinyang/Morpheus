@@ -7,7 +7,16 @@ import sqlite3
 import pytest
 
 from helpers import ToolTurns
-from morpheus.simulation import browser, checkpoint, company, development, greenmail, normal
+from morpheus.simulation import (
+    browser,
+    checkpoint,
+    company,
+    development,
+    greenmail,
+    normal,
+    restoration,
+)
+from morpheus.simulation.collaboration import Collaboration
 from morpheus.simulation.snapshot import open_snapshot
 from morpheus.simulation.storage import digest, encode
 from scripts.audit_branches import audit
@@ -18,6 +27,25 @@ DOC = "doc:release:交接@"
 FILE = "file:personal/engmgr-1:handoff.md@"
 MAIL = "<colleague.2@internet.test>"
 NOTICE = "验收范围已更新，补充交接范围。"
+
+
+def test_missing_or_unconfirmed_collaboration_receipts_are_not_portable():
+    with closing(sqlite3.connect(":memory:")) as db:
+        Collaboration(db)
+        db.execute("INSERT INTO service_event VALUES ('chat','1','confirmed')")
+        success = dict(kind="Matrix.post", value=dict(event_id="confirmed"))
+        restoration.check_links(db, [success])
+        for rows in [
+            [],
+            [success, success],
+            [success, dict(kind="Matrix.post", failure="OSError")],
+            [
+                success,
+                dict(kind="CalDAV.book", value={"error": "unconfirmed", "event_id": "partial"}),
+            ],
+        ]:
+            with pytest.raises(ValueError, match="collaboration"):
+                restoration.check_links(db, rows)
 
 
 class Probe(ToolTurns):

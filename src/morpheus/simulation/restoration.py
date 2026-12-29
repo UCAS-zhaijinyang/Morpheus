@@ -11,6 +11,26 @@ from .storage import addresses, digest, encode, require
 _GIT = {"open_issue", "comment_issue", "commit_code", "open_pull", "review_pull"}
 
 
+def check_links(db, tape):
+    """A partial remote write cannot be carried forward as a verified local object."""
+    expected = Counter(
+        ("CalDAV.book" if kind == "meeting" else "Matrix.post", remote)
+        for kind, remote in db.execute("SELECT kind,remote_id FROM service_event")
+    )
+    observed = Counter()
+    for row in tape:
+        method = row["kind"]
+        if method not in {"Matrix.post", "CalDAV.book"}:
+            continue
+        result = row.get("value")
+        require(
+            isinstance(result, dict) and "error" not in result and result.get("event_id"),
+            "unresolved collaboration write",
+        )
+        observed[method, result["event_id"]] += 1
+    require(expected == observed, "collaboration receipts differ")
+
+
 def _writes(db, events):
     jobs = {e["job"]["delegation_id"]: e["job"] for e in events if "job" in e}
     for key, n, tool, status, token in db.execute(

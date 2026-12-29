@@ -11,7 +11,7 @@ import yaml
 from morpheus.world import arrivals, directory, evidence, facts, feedback
 from . import releases, reporting
 from .collaboration import Collaboration
-from .snapshot import fingerprint, open_snapshot
+from .snapshot import fingerprint, open_snapshot, schema
 from .storage import COMPONENTS, encode, require, save_json
 
 DEFAULT = Path(__file__).resolve().parents[3] / "config" / "simulation" / "normal.yaml"
@@ -419,7 +419,9 @@ def verify_company(folder):
         closing(open_snapshot(folder / "day0.sqlite3")) as db,
     ):
         require(
-            generate(fresh, c) == saved and fingerprint(db) == saved["sha256"],
+            generate(fresh, c) == saved
+            and fingerprint(db) == saved["sha256"]
+            and schema(fresh) == schema(db),
             "company snapshot mismatch",
         )
     return saved

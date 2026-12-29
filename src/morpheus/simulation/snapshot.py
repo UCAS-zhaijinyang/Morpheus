@@ -88,6 +88,13 @@ def employee_view(db, employee, *, services=None):
     return view
 
 
+def schema(db):
+    """Views enforce readership. Indexes and triggers also matter to future writes."""
+    return digest(
+        list(db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"))
+    )
+
+
 def fingerprint(db):
     """Canonicalize logical contents rather than SQLite pages, file paths or wall time."""
     tables = db.execute("SELECT name,sql FROM sqlite_master WHERE type='table' ORDER BY name")

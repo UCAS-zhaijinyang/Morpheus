@@ -14,7 +14,7 @@ from .recording import Tape
 from .runtime import Office, notice_lead, summarize
 from morpheus.world import arrivals, ledger
 from .services import services
-from .snapshot import fingerprint, open_snapshot
+from .snapshot import fingerprint, open_snapshot, schema
 from .storage import require, copy_db, save_json, digest, encode, service_data
 
 
@@ -92,7 +92,7 @@ def verify(folder):
     )
     with closing(open_snapshot(folder / "final.sqlite3")) as final:
         require(fingerprint(final) == report["run"]["database"], "final database mismatch")
-        schema = checkpoint.schema(final)
+        expected_schema = schema(final)
         check_files(final, folder / "files")
     with (
         TemporaryDirectory() as tmp,
@@ -100,7 +100,7 @@ def verify(folder):
         closing(copy_db(start)) as db,
     ):
         actual = execute(db, Path(tmp) / "files", opts, tape, history=history)
-        require(checkpoint.schema(db) == schema, "final database schema mismatch")
+        require(schema(db) == expected_schema, "final database schema mismatch")
         check_files(db, Path(tmp) / "files")
         require(actual == report["run"] and tape.position == len(tape.entries), "trace mismatch")
     verified = dict(
