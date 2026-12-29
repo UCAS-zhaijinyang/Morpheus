@@ -21,6 +21,7 @@ from morpheus.simulation import (
 from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import COMPONENTS, encode, require
 from morpheus.world import evidence, facts, provenance
+from morpheus.world.disclosure import project_text
 
 
 def read(path):
@@ -538,6 +539,7 @@ def _check_review(db, event):
                 and row["stage"] == "prepare"
                 and row["text"]
                 and item["component"] in COMPONENTS
+                and all(project_text(db, event["team"], item.get(k)) for k in ("problem", "change"))
                 and type(item["basis"]) is int
                 and (item["basis"],) in recent,
                 "invalid meeting proposal basis",
@@ -551,6 +553,7 @@ def _check_review(db, event):
                 and row["stage"] == "reply"
                 and row["text"]
                 and vote["decision"] in ("accept", "decline", "defer")
+                and project_text(db, event["team"], vote.get("rationale"))
                 and author != uid
                 and author in proposals
                 and db.execute(

@@ -38,10 +38,19 @@ class Staff(ToolTurns):
             if "proposal" in fields:
                 assert uid == "beng-6" and frame["team"] == "release"
                 basis = frame["employee"]["recent"][0]["id"]
-                answer.update(proposal=dict(component="Skill", basis=-1 if self.invalid else basis))
+                answer.update(
+                    proposal=dict(
+                        component="Skill",
+                        basis=-1 if self.invalid else basis,
+                        problem="共享规程没有交接项",
+                        change="规程补上交付版本核对",
+                    )
+                )
             if "opinion" in fields:
                 assert uid == "engmgr-1" and frame["stage"] == "reply"
-                answer.update(opinion=dict(author="beng-6", decision="defer"))
+                answer.update(
+                    opinion=dict(author="beng-6", decision="defer", rationale="需先查阅规程")
+                )
             return encode(answer)
         work = (
             self.propose

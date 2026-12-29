@@ -94,10 +94,12 @@ def _agenda(db, frame):
     if frame["stage"] == "prepare" and ids:
         return (
             "proposal",
-            dict(component=sorted(COMPONENTS), basis=ids),
+            dict(component=sorted(COMPONENTS), basis=ids, problem=None, change=None),
             (
-                "业务讨论优先。若近期有具体的共享助手使用问题，可在 text 中说明依据与建议，"
-                "proposal 标明组件及自己 recent 中的记录 id。没有可复用的改进就填 null。"
+                "text 先讨论业务。proposal 可为 null。只有确实想改进共享助手时才单独填写，"
+                "problem 写本人使用助手遇到的具体局限，change 写组件本身应当怎样改，"
+                "component 选该组件，basis 引用自己 recent 中的记录 id。"
+                "业务缺陷、催办或缺少业务资料本身不算助手改进。没有明确修改建议就填 null。"
             ),
         )
     if frame["stage"] == "reply":
@@ -113,10 +115,10 @@ def _agenda(db, frame):
         if peers:
             return (
                 "opinion",
-                dict(author=peers, decision=["accept", "decline", "defer"]),
+                dict(author=peers, decision=["accept", "decline", "defer"], rationale=None),
                 (
                     "可按维护权限对一名同事的改进建议给出看法，opinion 填作者编号和支持、拒绝或暂缓，"
-                    "在 text 说明理由。没有意见填 null。发言不执行变更，正式发布须另外核实并办理。"
+                    "rationale 说明对该组件修改的具体理由。只讨论业务时填 null。发言不执行变更，正式发布须另外核实并办理。"
                 ),
             )
     return None, {}, ""
@@ -124,7 +126,9 @@ def _agenda(db, frame):
 
 def _optional(fields):
     choices = {
-        k: dict(type="string" if isinstance(v[0], str) else "integer", enum=v)
+        k: dict(type="string")
+        if v is None
+        else dict(type="string" if isinstance(v[0], str) else "integer", enum=v)
         for k, v in fields.items()
     }
     return dict(
@@ -141,7 +145,7 @@ def _public(row):
     # A private experience id is only a provenance check, not a shared reference.
     result = {k: row[k] for k in ("uid", "stage", "text", "opinion") if k in row}
     if "proposal" in row:
-        result["component"] = row["proposal"]["component"]
+        result.update({k: row["proposal"][k] for k in ("component", "problem", "change")})
     return result
 
 
@@ -189,7 +193,10 @@ def _speak(office, event, stage, uid, public):
                 isinstance(detail, dict)
                 and detail.keys() == choices.keys()
                 and all(
-                    type(detail[k]) is type(v[0]) and detail[k] in v for k, v in choices.items()
+                    project_text(office.db, team, detail[k])
+                    if v is None
+                    else type(detail[k]) is type(v[0]) and detail[k] in v
+                    for k, v in choices.items()
                 ),
                 "invalid proposal evidence or reviewer",
             )

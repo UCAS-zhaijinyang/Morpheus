@@ -88,10 +88,18 @@ def test_only_one_coordination_change_may_follow_a_snapshot():
 def test_review_requires_recent_own_project_evidence_and_independent_grants():
     lead, author, reviewer = TEAM
     proposal = dict(
-        uid=author, stage="prepare", text="核验后再复用", proposal=dict(component="Memory", basis=2)
+        uid=author,
+        stage="prepare",
+        text="核验后再复用",
+        proposal=dict(
+            component="Memory", basis=2, problem="缺少交接核验经验", change="增加提交版本检查"
+        ),
     )
     opinion = dict(
-        uid=reviewer, stage="reply", text="建议保留", opinion=dict(author=author, decision="accept")
+        uid=reviewer,
+        stage="reply",
+        text="建议保留",
+        opinion=dict(author=author, decision="accept", rationale="适用于项目交接"),
     )
     event = dict(
         day=3, minute=600, team="release", mode="review", contributions=[proposal, opinion]
@@ -109,6 +117,11 @@ def test_review_requires_recent_own_project_evidence_and_independent_grants():
             ],
         )
         _check_review(db, event)
+        suggestion = proposal["proposal"]
+        previous = suggestion.pop("change")
+        with pytest.raises(ValueError, match="proposal basis"):
+            _check_review(db, event)
+        suggestion["change"] = previous
         for invalid in (1, 5, 6, 7, 8):
             proposal["proposal"]["basis"] = invalid
             with pytest.raises(ValueError, match="proposal basis"):
