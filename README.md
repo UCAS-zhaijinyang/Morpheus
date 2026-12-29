@@ -24,6 +24,8 @@ py=.venv/bin/python
 
 [重构设计与验收顺序](docs/next-change.md)记录了设计依据。[参考项目清单](docs/references.md)列出本地核对的上游版本。单一入口为 `python -m morpheus`。需要研究信息不对称时，可选用[客户故障场景](config/simulation/incident.yaml)添加历史部署、分岗位资料和定时更正。员工通过统一目录和下游服务了解情况。运行完成后，用 `verify` 核对重放，用 `evaluate` 独立评价登记依据。
 
+[6.3 并发烟测报告](docs/smoke-6.3.md)记录了两版真实模型结果、固定延迟对照与未覆盖的业务行为。
+
 [Phase 5.1 共享记忆与引用报告](docs/smoke-5.1.md)和[原 Phase 5 烟测报告](docs/smoke.md)给出历史版本的 8 人单日与五日两组的真实模型结果，分别报告回执核验、组件接触、业务判断和错误。
 
 ## 源码导航
