@@ -228,6 +228,7 @@ _WRITE_FIELDS = {
 
 def operation_facts(job):
     """Use the same employee-visible facts for review and future recall, even on errors."""
+    checks = []
     receipts = []
     reads, retrieved = Counter(), Counter()
     errors = Counter()
@@ -256,6 +257,8 @@ def operation_facts(job):
             # exact body references separate from direct reads and ignore listings.
             if row["tool"] == "search_materials":
                 retrieved.update(hit["ref"] for hit in result["hits"] if "content" in hit)
+            elif row["tool"] == "test_report":
+                checks.append({k: result[k] for k in ("commit", "contract", "status")})
             elif row["tool"] == "read_messages":
                 reads.update(
                     item["citation"]
@@ -266,6 +269,7 @@ def operation_facts(job):
                 reads[ref] += 1
     return dict(
         receipts=receipts,
+        **({"report_tests": checks} if checks else {}),
         reads=read_count,
         read_refs=dict(reads),
         search_refs=dict(retrieved),

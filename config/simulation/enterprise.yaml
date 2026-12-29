@@ -1,0 +1,17 @@
+# Start with the existing roles and arrivals. The available horizon is not a work schedule.
+extends: growth.yaml
+simulation:
+  days: 30
+operations:
+  reporting:
+    team: release
+    current: 2
+    history: [1, 2]
+    source: |
+      def report_period():
+          return 1
+
+      def statement_period(original_period=None):
+          if original_period is None:
+              return report_period()
+          return original_period

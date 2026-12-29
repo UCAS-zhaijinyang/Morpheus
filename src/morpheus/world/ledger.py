@@ -114,6 +114,9 @@ def _sources(job, row):
         yield "returned", ["commit", r["commit"]], ""
         for review in r["reviews"]:
             yield "returned", ["review", r["number"], review["id"]], review["commit"]
+    elif tool == "test_report":
+        yield "tested", ["commit", r["commit"]], ""
+        yield "tested", ["report_contract", r["contract"]], ""
     elif tool == "read_code":
         yield "returned", ["commit", r["commit"]], ""
     elif tool == "browse_page":

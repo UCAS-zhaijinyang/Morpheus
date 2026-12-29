@@ -3,7 +3,7 @@
 from contextlib import closing
 from pathlib import Path
 
-from .simulation import company, normal
+from .simulation import company, normal, reporting
 from .simulation.snapshot import _meta, open_snapshot, fingerprint
 from .simulation.storage import digest, require
 from .world import arrivals, citations, events, reuse
@@ -56,4 +56,6 @@ def analyze_verified(folder, verification):
                 publication_contacts=arrivals.contacts(db),
                 continuation=continuation(report["run"]["events"]),
             )
+            if "operations" in _meta(db, "normal_config"):
+                result["engineering"] = reporting.summary(report["run"]["events"])
         return result

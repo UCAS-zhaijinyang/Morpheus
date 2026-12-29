@@ -8,8 +8,8 @@ import imaplib
 import json
 import re
 
-from .storage import encode
-from .storage import addresses, state
+from .snapshot import _meta
+from .storage import addresses, encode, state
 
 
 def _wire(row):
@@ -212,7 +212,12 @@ class Correspondence:
                     for r in self._inbox(uid)
                 ]
             }
-        row = next((r for r in self._inbox(uid) if r["message_id"] == params["message_id"]), None)
+        requested = params["message_id"]
+        if "operations" in _meta(self.db, "normal_config") and re.fullmatch(
+            r"<?colleague\.[1-9][0-9]*@internet\.test>?", requested
+        ):
+            requested = "<" + requested.strip("<>") + ">"
+        row = next((r for r in self._inbox(uid) if r["message_id"] == requested), None)
         if not row or not self._confirm(row, opening=True):
             return {"error": "No verified message in this mailbox"}
         return dict(

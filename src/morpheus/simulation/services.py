@@ -10,6 +10,8 @@ from .correspondence import Correspondence
 from .development import Development, local_gitea
 from .recording import MailTransport
 from .storage import addresses
+from .snapshot import _meta
+from .reporting import Reporting
 
 from .workspace import Workspace
 
@@ -46,6 +48,7 @@ class RecordedTools:
 
 @contextmanager
 def services(db, root, tape, engineers):
+    spec = _meta(db, "normal_config").get("operations", {}).get("reporting")
     people = sorted(addresses(db))
     collab = Collaboration(db)
     teams = {
@@ -55,7 +58,9 @@ def services(db, root, tape, engineers):
     with ExitStack() as stack:
         if tape.replaying:
             matrix = calendar = mailbox = None
-            repo = Development(dict.fromkeys(engineers), "archive/local", "recorded")
+            repo = Development(
+                dict.fromkeys(engineers), "archive/local", "recorded", detailed=bool(spec)
+            )
             browser = _Browser(None)
         else:
             from .matrix import local_matrix
@@ -64,15 +69,21 @@ def services(db, root, tape, engineers):
             matrix = stack.enter_context(local_matrix(people, teams))
             calendar = stack.enter_context(local_calendar(people))
             mailbox = stack.enter_context(greenmail.local_mailbox(list(addresses(db).values())))
-            repo = stack.enter_context(local_gitea(engineers))
+            repo = stack.enter_context(
+                local_gitea(engineers, source=spec["source"] if spec else None)
+            )
             browser = stack.enter_context(local_browser())
         collab.matrix = ServiceCalls(tape, "Matrix", matrix)
         collab.dav = ServiceCalls(tape, "CalDAV", calendar)
         wire = MailTransport(mailbox, tape)
         files = Workspace(db, root)
+        development = RecordedTools(repo, tape)
+        extensions = (collab, files, development, RecordedTools(browser, tape))
+        if spec:
+            extensions += (Reporting(db, spec, development),)
         yield SimpleNamespace(
             mail=Correspondence(db, wire),
             collab=collab,
             files=files,
-            extensions=(collab, files, RecordedTools(repo, tape), RecordedTools(browser, tape)),
+            extensions=extensions,
         )

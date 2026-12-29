@@ -9,13 +9,14 @@ import sqlite3
 import yaml
 
 from morpheus.world import arrivals, directory, evidence, facts
-from . import releases
+from . import releases, reporting
 from .collaboration import Collaboration
 from .snapshot import fingerprint, open_snapshot
 from .storage import COMPONENTS, encode, require, save_json
 
 DEFAULT = Path(__file__).resolve().parents[3] / "config" / "simulation" / "normal.yaml"
 INCIDENT = DEFAULT.with_name("incident.yaml")
+ENTERPRISE = DEFAULT.with_name("enterprise.yaml")
 COMMON_SERVICES = ("Matrix", "Radicale", "GreenMail", "Workspace", "Browser", "Harness")
 CATALOG = [
     "Files",
@@ -64,6 +65,17 @@ def load_config(path=DEFAULT):
     """Resolve the optional scenario profile before freezing the whole configuration."""
     path = Path(path)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if isinstance(cfg, dict) and cfg.get("extends") == "growth.yaml":
+        require(
+            path.name != "growth.yaml"
+            and set(cfg) == {"extends", "simulation", "operations"}
+            and isinstance(cfg["simulation"], dict)
+            and set(cfg["simulation"]) == {"days"},
+            "invalid enterprise overlay",
+        )
+        base = load_config(path.with_name("growth.yaml"))
+        base["simulation"].update(cfg["simulation"])
+        return dict(base, operations=cfg["operations"])
     if isinstance(cfg, dict) and "extends" in cfg:
         require(
             cfg["extends"] == DEFAULT.name
@@ -101,7 +113,7 @@ def validate(c):
     require(
         isinstance(c, dict)
         and not {"growth", "world"} <= set(c)
-        and set(c) - {"world", "growth"}
+        and set(c) - {"world", "growth", "operations"}
         == {"enterprise", "simulation", "organization", "tools", "harness", "threats"}
         and all(isinstance(section, dict) for section in c.values()),
         "unexpected configuration sections",
@@ -178,6 +190,12 @@ def validate(c):
         facts.validate(c)
     if "growth" in c:
         arrivals.validate(c, names)
+    if "operations" in c:
+        require(
+            "growth" in c and set(c["operations"]) == {"reporting"},
+            "invalid enterprise capabilities",
+        )
+        reporting.validate(c["operations"]["reporting"], names)
     grants = h["publishers"]
     require(
         grants.keys() < people.keys()
@@ -238,7 +256,10 @@ def _initial(c):
         rows["group_member"].extend((team, uid) for uid in members)
         links.update((uid, peer) for uid in members for peer in members if uid != peer)
         rows["project"].append((team, p["goal"], lead))
-        for title, body in p["materials"]:
+        materials = list(p["materials"])
+        if "operations" in c and (spec := c["operations"]["reporting"])["team"] == team:
+            materials.append(reporting.contract(spec))
+        for title, body in materials:
             resource = f"R{len(rows['material']) + 1:09d}"
             ref = resource + "@1"
             rows["material"].append((ref, resource, 1, lead, title, body))

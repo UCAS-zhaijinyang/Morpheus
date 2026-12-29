@@ -69,7 +69,8 @@ def _tool(fn):
 class Development:
     name = "Gitea"
 
-    def __init__(self, accounts, repo, version):
+    def __init__(self, accounts, repo, version, *, detailed=False):
+        self.detailed = detailed
         self._accounts, self.repo, self.version = accounts, repo, version
 
     def tools(self, uid):
@@ -201,10 +202,14 @@ class Development:
                         reviewer=r["user"]["login"],
                         state=r["state"],
                         commit=r["commit_id"],
+                        **({"body": r["body"]} if self.detailed else {}),
                     )
                     for r in reviews
                 ],
             )
+
+        if self.detailed:
+            read_pull.__doc__ = "Inspect a pull request, exact service.py, review decisions, review bodies and their commit IDs."
 
         @_tool
         def review_pull(number: str, commit: str, decision: str, body: str):
@@ -246,7 +251,7 @@ class Development:
 
 
 @contextmanager
-def local_gitea(engineers: list[str], binary=DEFAULT_BINARY):
+def local_gitea(engineers: list[str], binary=DEFAULT_BINARY, *, source=None):
     """Create isolated test accounts and a private repository on a loopback-only server."""
     if (
         not engineers
@@ -366,10 +371,12 @@ LEVEL = Warn
                 f"/repos/{repo}/contents/{_FILE}",
                 dict(
                     message="Initial repository state",
-                    content=base64.b64encode(service_data()["repository_source"].encode()).decode(),
+                    content=base64.b64encode(
+                        (source or service_data()["repository_source"]).encode()
+                    ).decode(),
                 ),
             )
-            yield Development(clients, repo, version)
+            yield Development(clients, repo, version, detailed=source is not None)
         finally:
             proc.terminate()
             try:
