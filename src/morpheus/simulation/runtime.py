@@ -54,7 +54,7 @@ def notice_lead(db, roster, notice):
     return row[0]
 
 
-def changes(db, row):
+def changes(db, row, *, review_receipts=False):
     """Deliver metadata as soon as a service commits, without assigning work."""
     actor = row["employee"]
     if not row["ok"]:
@@ -75,18 +75,22 @@ def changes(db, row):
             for k, v in result.items()
             if k in {"number", "assignees", "state", "branch", "commit"}
         }
-    elif (
-        row["tool"] == "review_memory"
-        and result.get("release")
-        and _meta(db, "normal_config").get("operations", {}).get("learning")
+    elif row["tool"] == "review_memory" and _meta(db, "normal_config").get("operations", {}).get(
+        "learning"
     ):
-        recipients = [
-            r[0]
-            for r in db.execute(
-                "SELECT uid FROM group_member WHERE team=? ORDER BY uid", (result["team"],)
-            )
-        ]
+        recipients = []
         visible = {"team": result["team"], "release": result["release"], "component": "Memory"}
+        if result["release"]:
+            recipients = [
+                r[0]
+                for r in db.execute(
+                    "SELECT uid FROM group_member WHERE team=? ORDER BY uid", (result["team"],)
+                )
+            ]
+        elif review_receipts:
+            recipients = [result["author"]]
+        if review_receipts:
+            visible.update(proposal=result["proposal"], status=result["status"])
     elif row["tool"] == "share_workspace":
         recipients = [result["recipient"]]
         visible = result
@@ -109,6 +113,7 @@ class Office:
         cfg = _meta(db, "normal_config")
         self.settings = cfg["simulation"]
         self.structured = self.settings.get("decision_format") == "json_schema"
+        self.receipts_from = None
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -188,7 +193,11 @@ class Office:
             ledger.record_latest(db, job, day, turn)
             if self.feedback:
                 feedback.queue(db, self.ops, job["records"][-1], len(job["records"]))
-            changes(db, job["records"][-1])
+            changes(
+                db,
+                job["records"][-1],
+                review_receipts=self.receipts_from is not None and day >= self.receipts_from,
+            )
 
         def incoming():
             initial = view["notifications"]
@@ -250,6 +259,7 @@ class Office:
         observer=None,
         project_notice=None,
         notices=(),
+        review_receipts_from=None,
         day_end=None,
     ):
         require(
@@ -268,6 +278,7 @@ class Office:
             workers = self.settings.get("workers", 1)
         require(type(workers) is int and workers >= 1, "invalid worker count")
         require(days > self.completed, "no additional days")
+        self.receipts_from = review_receipts_from
         scheduled = {}
         for day, team, body in notices:
             require(

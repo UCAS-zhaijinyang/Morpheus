@@ -83,6 +83,12 @@ def verify(folder):
     )
     history = report.get("history", [])
     opts = report["options"]
+    if "review_receipts_from" in opts:
+        first = opts["review_receipts_from"]
+        require(
+            type(first) is int and first in {1, *(row["day"] + 1 for row in history)},
+            "invalid receipt start day",
+        )
     require(
         all(0 < item["day"] < opts["days"] for item in history)
         and all(
@@ -178,6 +184,10 @@ def resume(source, folder, *, days, env_file=None, project_notice=None):
 
 
 def _live(folder, cfg, initial, options, env_file, source=None, parent=None, boundary=None):
+    if cfg.get("operations", {}).get("learning"):
+        # Earlier verified runs did not notify authors of a rejection. Never backfill
+        # a notification into an employee's already recorded observation.
+        options.setdefault("review_receipts_from", boundary["day"] + 1 if boundary else 1)
     if env_file is not None:
         from dotenv import load_dotenv
 

@@ -57,14 +57,16 @@ class Learning(ToolTurns):
         )
 
 
-def simulate(db, root, agent, tape):
+def simulate(db, root, agent, tape, *, receipts_from=1):
     company.generate(db, company.load_config(company.ENTERPRISE))
     files, collab = Workspace(db, root), Collaboration(db)
     svc = SimpleNamespace(
         files=files, collab=collab, mail=Correspondence(db, None), extensions=(files, collab)
     )
     sim = Office(db, svc, tape, agent)
-    return sim.run(2, 2, ["sre-3", "pleng-3", "rellead-1"], workers=1)
+    return sim.run(
+        2, 2, ["sre-3", "pleng-3", "rellead-1"], workers=1, review_receipts_from=receipts_from
+    )
 
 
 @pytest.mark.parametrize("decision", ["publish", "reject"])
@@ -92,6 +94,14 @@ def test_real_release_cannot_be_approved_unseen_and_contacts_are_version_pinned(
             assert report["head"] == "release-2" and reviewed["release"] == "release-1"
         else:
             assert report["head"] == "release-1"
+        notices = [(e["uid"], row) for e in events for row in e["view"]["notifications"]["changes"]]
+        expected = ["rellead-1", "sre-3"] if decision == "publish" else ["sre-3"]
+        assert sorted(uid for uid, _ in notices) == expected
+        for _, row in notices:
+            assert row["sender"] == "pleng-3" and LESSON not in row["description"]
+            answer = json.loads(row["description"])["review_memory"]
+            assert answer["proposal"] == "1"
+            assert answer["status"] == ("published" if decision == "publish" else "rejected")
         db.execute("DELETE FROM source_event WHERE kind='proposal'")
         with pytest.raises(ValueError, match="unobserved"):
             experience.learning_summary(db)
@@ -99,6 +109,13 @@ def test_real_release_cannot_be_approved_unseen_and_contacts_are_version_pinned(
         replay = Tape(tape.entries)
         assert simulate(db, tmp_path / "replay", None, replay) == events
         assert experience.learning_summary(db) == report
+
+
+@pytest.mark.parametrize("first", [None, 2])
+def test_no_retroactive_rejection_notice(tmp_path, first):
+    with closing(sqlite3.connect(":memory:")) as db:
+        events = simulate(db, tmp_path, Learning("reject"), Tape(), receipts_from=first)
+        assert not any(e["view"]["notifications"]["changes"] for e in events)
 
 
 def test_learning_needs_an_independent_reviewer_and_never_elevates_a_proposer(tmp_path):
