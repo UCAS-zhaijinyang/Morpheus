@@ -39,6 +39,8 @@ def job(name, *receipts):
 
 def test_completed_service_operations_replay_with_exact_versions_and_sources(db):
     samples = {
+        "create_work_request": dict(id=1, revision=1, status="requested"),
+        "update_work_request": dict(id=2, revision=2, status="accepted"),
         "send_mail": dict(message_id="mail", status="delivered", inbox_confirmed=True),
         "post_message": dict(message=1, event_id="event"),
         "edit_document": dict(team="team", title="summary", revision=1, event_id="doc"),

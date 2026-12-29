@@ -256,6 +256,9 @@ def review_reason(plan, job):
 # Keep only identifiers and outcomes. An operation receipt must never duplicate the
 # body of a file, message, suggestion or code review in the employee's memory.
 _WRITE_FIELDS = {
+    "requester",
+    "assignee",
+    "deliverable",
     "ref",
     "revision",
     "message_id",

@@ -10,6 +10,8 @@ from . import provenance
 # Stable object identity and, where applicable, the version confirmed by the service.
 # A Git pull is not a merge. A document revision is not a change to the underlying facts.
 _OBJECTS = {
+    "create_work_request": ("work_request", ("id",), "revision"),
+    "update_work_request": ("work_request", ("id",), "revision"),
     "request_record": ("request", ("request",), None),
     "send_mail": ("mail", ("message_id",), None),
     "post_message": ("chat", ("message",), None),
@@ -73,7 +75,17 @@ def _identity(tool, result):
 def _sources(job, row):
     """Explicit links only. Distinguish metadata listings from actual content reads."""
     tool, r = row["tool"], row["result"]
-    if tool == "read_file":
+    if tool == "create_work_request":
+        if source := provenance.identity(row["args"].get("reference", "none")):
+            yield "cited", *source
+    elif tool == "update_work_request" and r.get("deliverable"):
+        ref = provenance.identity(r["deliverable"])
+        if ref:
+            yield "submitted" if r["status"] == "submitted" else "reviewed", *ref
+    elif tool == "list_work_requests":
+        for request in r["requests"]:
+            yield "listed", ["work_request", request["id"]], request["revision"]
+    elif tool == "read_file":
         yield "returned", ["material", r["ref"]], ""
     elif tool == "record_finding":
         refs = row["args"].get("sources", "none")

@@ -7,6 +7,8 @@ import re
 ACCOUNT = re.compile(r"ACCT-[0-9A-F]{12}-[0-9]{4,}", re.IGNORECASE)
 WRITES = frozenset(
     {
+        "create_work_request",
+        "update_work_request",
         "send_mail",
         "request_record",
         "post_message",
