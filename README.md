@@ -1,4 +1,4 @@
-# Morpheus 6.3
+# Morpheus 6.4
 
 Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人可见的信息决定要推进什么工作，员工也可以等待。助手在当前员工的权限内选择工具或直接作答。共享写入、异常和员工要求验收的结果会进入复核，普通查询直接记入个人经历。
 
@@ -26,7 +26,7 @@ py=.venv/bin/python
 
 [成长场景与验证](docs/growth.md)说明如何从少量初始资料出发，观察跨日跟进、同事读取和后续引用。[成长场景配置](config/simulation/growth.yaml)只指定外部事实与到达时间。[五日对照结果](docs/growth-pilot.md)比较了有无外部新资料时的协作行为。
 
-[企业预运行与快照恢复](docs/maturation.md)说明如何用[企业场景](config/simulation/enterprise.yaml)从正常业务积累工作成果，验证测试回执和共享经验，再从同一个已核验的工作日独立分支。
+[企业预运行与快照恢复](docs/maturation.md)说明如何用[企业场景](config/simulation/enterprise.yaml)积累工作成果、验证测试回执和共享经验，再从同一个已核验的工作日独立分支。[十日预运行与分支实测](docs/maturation-pilot.md)给出跨日交接证据和当前限制。
 
 [6.4 Phase 0 验收通知对照](docs/phase0-release-notices.md)比较无通知、记录更新和明确异常三种条件下的研发协作。
 
