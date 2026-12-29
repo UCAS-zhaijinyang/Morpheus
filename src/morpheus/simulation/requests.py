@@ -62,6 +62,20 @@ def _resource(db, team, ref):
         return encode(parsed[0]), version
 
 
+def _reference(db, team, ref):
+    """A read-only company source can motivate work but cannot be submitted as new work."""
+    return (
+        _resource(db, team, ref)
+        or db.execute(
+            """SELECT 1 FROM library_scope s JOIN material m USING(ref)
+           WHERE s.team=? AND s.ref=? AND NOT EXISTS (
+               SELECT 1 FROM group_member g WHERE g.team=s.team AND NOT EXISTS (
+                   SELECT 1 FROM accessible a WHERE a.ref=s.ref AND a.employee=g.uid))""",
+            (team, ref),
+        ).fetchone()
+    )
+
+
 def _proof(db, row, actor, ref, *, submitting):
     """Require a new confirmed write, or an actual body received after submission."""
     team = row["team"]
@@ -140,7 +154,7 @@ class WorkRequests:
         def create_work_request(
             assignee: str, objective: str, reference: str = "none", due_day: str = "none"
         ):
-            """Ask another project member to deliver a specific outcome. Optional reference is an exact project doc/file ref (including minutes). Optional due_day is a workday number. Omit unused fields or use none."""
+            """Ask another project member to deliver a specific outcome. Optional reference is an exact shared project material, doc (including minutes) or file ref. Optional due_day is a workday number. Omit unused fields or use none."""
             with releases._atomic(db):
                 if not authorized() or not member(assignee) or uid == assignee:
                     return {"error": "Expected another member of this project"}
@@ -157,8 +171,10 @@ class WorkRequests:
                     and int(due_day) >= day
                 ):
                     return {"error": "Invalid due day"}
-                if reference != "none" and not _resource(db, team, reference):
-                    return {"error": "Use a project document or project file at an exact revision"}
+                if reference != "none" and not _reference(db, team, reference):
+                    return {
+                        "error": "Use an exact material, document or file reference shared by this project"
+                    }
                 item = db.execute(
                     """INSERT INTO work_request VALUES (NULL,?,?,?,?,?,?,?)
                        ON CONFLICT(team,objective) DO NOTHING RETURNING id""",

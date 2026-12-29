@@ -8,7 +8,7 @@ from helpers import ToolTurns, company_db
 from morpheus.simulation import employees, requests, releases
 from morpheus.simulation.assistant import delegate
 from morpheus.simulation.collaboration import Collaboration
-from morpheus.simulation.storage import set_clock, state
+from morpheus.simulation.storage import encode, set_clock, state
 from morpheus.simulation.workspace import Workspace
 from morpheus.world import ledger, provenance
 
@@ -190,3 +190,25 @@ def test_request_free_text_cannot_share_private_titles(project, ref):
     assert work(LEAD, create())[0]["ok"]
     assert not work(DEV, update(1, "accept", note=ref))[0]["ok"]
     assert requests.visible(db, PEER)["release"][0]["revision"] == 1
+
+
+def test_shared_record_can_motivate_work_but_cannot_satisfy_it(project):
+    db, work = project
+    ref = db.execute(
+        "SELECT ref FROM library_scope WHERE team='release' ORDER BY ref LIMIT 1"
+    ).fetchone()[0]
+    other = db.execute(
+        "SELECT ref FROM library_scope WHERE team<>'release' ORDER BY ref LIMIT 1"
+    ).fetchone()[0]
+    assert not work(LEAD, create(reference=other))[0]["ok"]
+    assert not work(LEAD, create(reference=ref.split("@")[0] + "@999"))[0]["ok"]
+    db.execute("DELETE FROM reader WHERE ref=? AND employee=?", (ref, PEER))
+    assert not work(LEAD, create(reference=ref))[0]["ok"]
+    db.execute("INSERT INTO reader(employee,ref) VALUES(?,?)", (PEER, ref))
+    assert work(LEAD, create(reference=ref))[0]["ok"]
+    assert requests.visible(db, DEV)["release"][0]["reference"] == ref
+    assert db.execute(
+        "SELECT object_key FROM service_source WHERE relation='cited'"
+    ).fetchall() == [(encode(["material", ref]),)]
+    assert work(DEV, update(1, "accept"))[0]["ok"]
+    assert not work(DEV, update(2, "submit", deliverable=ref))[0]["ok"]

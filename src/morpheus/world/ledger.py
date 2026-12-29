@@ -76,8 +76,11 @@ def _sources(job, row):
     """Explicit links only. Distinguish metadata listings from actual content reads."""
     tool, r = row["tool"], row["result"]
     if tool == "create_work_request":
-        if source := provenance.identity(row["args"].get("reference", "none")):
+        reference = row["args"].get("reference", "none")
+        if source := provenance.identity(reference):
             yield "cited", *source
+        elif reference != "none":
+            yield "cited", ["material", reference], ""
     elif tool == "update_work_request" and r.get("deliverable"):
         ref = provenance.identity(r["deliverable"])
         if ref:
