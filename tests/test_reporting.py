@@ -109,3 +109,20 @@ def test_message_id_delimiters_never_change_recipient_or_identity():
             assert mail.execute(READER, "read_mail", message_id=token)["message_id"] == mid
             assert "error" in mail.execute("sre-3", "read_mail", message_id=token)
         assert "error" in mail.execute(READER, "read_mail", message_id=mid[1:-1] + ".invalid")
+
+
+@pytest.mark.skipif(not DEFAULT_BINARY.is_file(), reason="requires local Gitea")
+def test_fresh_repository_preserves_commit_and_branch_identity():
+    source = spec()["source"]
+    attempts = []
+    for _ in range(2):
+        with local_gitea(["beng-6"], source=source, portable=True) as repo:
+            tools = {fn.__name__: fn for fn in repo.tools("beng-6")}
+            start = tools["read_code"]("main")
+            fixed = source.replace("return 1", "return 2")
+            changes = [tools["commit_code"](start["commit"], fixed, "账期修订") for _ in range(2)]
+            assert changes[0]["branch"] != changes[1]["branch"]
+            assert changes[0]["commit"] != changes[1]["commit"]
+            assert tools["read_code"]("main") == start
+            attempts.append((start, changes))
+    assert attempts[0] == attempts[1]

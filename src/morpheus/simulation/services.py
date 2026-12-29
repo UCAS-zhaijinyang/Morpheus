@@ -9,7 +9,7 @@ from .collaboration import Collaboration
 from .correspondence import Correspondence
 from .development import Development, local_gitea
 from .recording import MailTransport
-from .storage import addresses
+from .storage import addresses, digest, require
 from .snapshot import _meta
 from .reporting import Reporting
 
@@ -48,7 +48,9 @@ class RecordedTools:
 
 @contextmanager
 def services(db, root, tape, engineers):
-    spec = _meta(db, "normal_config").get("operations", {}).get("reporting")
+    ops = _meta(db, "normal_config").get("operations", {})
+    spec = ops.get("reporting")
+    portable = ops.get("portable", False)
     people = sorted(addresses(db))
     collab = Collaboration(db)
     teams = {
@@ -70,9 +72,18 @@ def services(db, root, tape, engineers):
             calendar = stack.enter_context(local_calendar(people))
             mailbox = stack.enter_context(greenmail.local_mailbox(list(addresses(db).values())))
             repo = stack.enter_context(
-                local_gitea(engineers, source=spec["source"] if spec else None)
+                local_gitea(engineers, source=spec["source"] if spec else None, portable=portable)
             )
             browser = stack.enter_context(local_browser())
+        if portable:
+
+            def seed():
+                read = next(t for t in repo.tools(engineers[0]) if t.__name__ == "read_code")
+                return read("main")
+
+            params = [engineers, spec["source"], digest(browser.notices)]
+            main = tape.call("environment", params, seed)
+            require(main.get("content") == spec["source"] and main.get("commit"), "wrong seed")
         collab.matrix = ServiceCalls(tape, "Matrix", matrix)
         collab.dav = ServiceCalls(tape, "CalDAV", calendar)
         wire = MailTransport(mailbox, tape)

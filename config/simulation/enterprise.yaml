@@ -6,6 +6,7 @@ liaisons:
   continuity: pleng-3
 operations:
   learning: true
+  portable: true
   reporting:
     team: release
     current: 2

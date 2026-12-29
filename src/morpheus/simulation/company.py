@@ -206,7 +206,9 @@ def validate(c):
     if "operations" in c:
         require(
             "growth" in c
-            and set(c["operations"]) - {"learning"} in ({"reporting"}, {"reporting", "feedback"}),
+            and set(c["operations"]) - {"learning", "portable"}
+            in ({"reporting"}, {"reporting", "feedback"})
+            and c["operations"].get("portable", True) is True,
             "invalid enterprise capabilities",
         )
         reporting.validate(c["operations"]["reporting"], names)

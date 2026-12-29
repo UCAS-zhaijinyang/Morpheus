@@ -2,6 +2,7 @@
 
 import base64
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 import http.client
 import inspect
@@ -14,10 +15,18 @@ import socket
 import subprocess
 from tempfile import TemporaryDirectory
 import time
-from .storage import service_data
+from .storage import digest, service_data
 
 DEFAULT_BINARY = Path(__file__).resolve().parents[3] / "var/lib/gitea"
 _FILE = "service.py"
+
+
+def _dates(ordinal):
+    # Reconstruct Git objects in a new disposable instance. This clock identifies
+    # commits, not employee activity (the latter comes from the service ledger).
+    when = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=ordinal)
+    stamp = when.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"dates": {"author": stamp, "committer": stamp}}
 
 
 def _api(port, token):
@@ -69,8 +78,9 @@ def _tool(fn):
 class Development:
     name = "Gitea"
 
-    def __init__(self, accounts, repo, version, *, detailed=False):
+    def __init__(self, accounts, repo, version, *, detailed=False, portable=False):
         self.detailed = detailed
+        self.portable, self._commits = portable, 0
         self._accounts, self.repo, self.version = accounts, repo, version
 
     def tools(self, uid):
@@ -144,7 +154,12 @@ class Development:
                 raise ValueError("Stale base commit")
             if before["content"] == content:
                 raise ValueError("The change must differ from the base file")
-            branch = prefix + secrets.token_hex(6)
+            ordinal = self._commits + 1
+            branch = prefix + (
+                digest([uid, ordinal, base_commit, content, message])[:12]
+                if self.portable
+                else secrets.token_hex(6)
+            )
             row = api(
                 "PUT",
                 f"{root}/contents/{_FILE}",
@@ -154,6 +169,7 @@ class Development:
                     sha=before["blob"],
                     content=base64.b64encode(content.encode()).decode(),
                     message=message,
+                    **(_dates(ordinal) if self.portable else {}),
                 ),
             )
             ref = row["commit"]["sha"]
@@ -164,6 +180,7 @@ class Development:
                 or code("main")["commit"] != base_commit
             ):
                 raise RuntimeError("Branch write could not be verified")
+            self._commits = ordinal
             return dict(branch=branch, commit=ref, base_commit=base_commit, author=uid, path=_FILE)
 
         def pull(n):
@@ -251,7 +268,7 @@ class Development:
 
 
 @contextmanager
-def local_gitea(engineers: list[str], binary=DEFAULT_BINARY, *, source=None):
+def local_gitea(engineers: list[str], binary=DEFAULT_BINARY, *, source=None, portable=False):
     """Create isolated test accounts and a private repository on a loopback-only server."""
     if (
         not engineers
@@ -362,7 +379,7 @@ LEVEL = Warn
             seed(
                 "POST",
                 "/user/repos",
-                dict(name="service", private=True, auto_init=True, default_branch="main"),
+                dict(name="service", private=True, auto_init=not portable, default_branch="main"),
             )
             for uid in engineers[1:]:
                 seed("PUT", f"/repos/{repo}/collaborators/{uid}", {"permission": "write"})
@@ -371,12 +388,15 @@ LEVEL = Warn
                 f"/repos/{repo}/contents/{_FILE}",
                 dict(
                     message="Initial repository state",
+                    **(_dates(0) if portable else {}),
                     content=base64.b64encode(
                         (source or service_data()["repository_source"]).encode()
                     ).decode(),
                 ),
             )
-            yield Development(clients, repo, version, detailed=source is not None)
+            yield Development(
+                clients, repo, version, detailed=source is not None, portable=portable
+            )
         finally:
             proc.terminate()
             try:
