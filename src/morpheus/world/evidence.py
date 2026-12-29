@@ -13,20 +13,28 @@ CREATE TABLE case_member(ticket TEXT REFERENCES feedback, uid TEXT REFERENCES em
 CREATE TABLE case_record(ref TEXT PRIMARY KEY REFERENCES material, ticket TEXT REFERENCES feedback,
                          facet TEXT NOT NULL, issued INTEGER NOT NULL, fields TEXT NOT NULL,
                          previous TEXT REFERENCES case_record);
-CREATE TABLE library_scope(ref TEXT PRIMARY KEY REFERENCES material, team TEXT REFERENCES project);
-        CREATE TABLE handoff(message INTEGER PRIMARY KEY REFERENCES chat, ref TEXT REFERENCES case_record,
-                             recipient TEXT REFERENCES employee);
-CREATE VIEW accessible AS
-SELECT r.employee, m.*, c.ticket, c.facet, c.issued, c.fields, c.previous
-FROM reader r JOIN material m USING(ref)
-LEFT JOIN case_record c USING(ref) LEFT JOIN library_scope s USING(ref)
-LEFT JOIN case_member p ON p.ticket=c.ticket AND p.uid=r.employee
-JOIN group_member g ON g.uid=r.employee AND g.team=coalesce(s.team,p.team)
-WHERE coalesce(c.issued,0) <= (SELECT json_extract(value,'$') FROM metadata WHERE key='day');
-CREATE VIEW current_material AS
-SELECT a.* FROM accessible a WHERE NOT EXISTS (
-  SELECT 1 FROM accessible b WHERE b.employee=a.employee AND b.id=a.id AND b.revision>a.revision);
 """
+
+
+def install_catalog(db, *, incident):
+    """Ordinary company materials need no customer tables or incident roles."""
+    published = """
+        SELECT r.employee,m.*,NULL AS ticket,NULL AS facet,NULL AS issued,
+               NULL AS fields,NULL AS previous
+        FROM reader r JOIN material m USING(ref) JOIN library_scope s USING(ref)
+        JOIN group_member g ON g.uid=r.employee AND g.team=s.team"""
+    if incident:
+        published += """
+        UNION ALL
+        SELECT r.employee,m.*,c.ticket,c.facet,c.issued,c.fields,c.previous
+        FROM reader r JOIN material m USING(ref) JOIN case_record c USING(ref)
+        JOIN case_member p ON p.ticket=c.ticket AND p.uid=r.employee
+        JOIN group_member g ON g.uid=r.employee AND g.team=p.team
+        WHERE c.issued<=(SELECT json_extract(value,'$') FROM metadata WHERE key='day')"""
+    db.execute("CREATE VIEW accessible AS " + published)
+    db.execute("""CREATE VIEW current_material AS
+        SELECT a.* FROM accessible a WHERE NOT EXISTS (
+          SELECT 1 FROM accessible b WHERE b.employee=a.employee AND b.id=a.id AND b.revision>a.revision)""")
 
 
 def _time(minute):
@@ -35,24 +43,12 @@ def _time(minute):
 
 def render(db, config):
     """Produce only departmental records, never completion instructions or benchmark labels."""
-    channels = {
-        p["channel"]: p["team"]
-        for p in config["organization"]["projects"][: config["enterprise"]["projects"]]
-        if "channel" in p
-    }
-    duties = {
-        "customer": "incident",
-        "monitoring": "incident",
-        "platform": "impact",
-        "coordination": "incident",
-        "lead": "incident",
-        "support": "impact",
-    }
+    duties = config["world"]["duties"]
     pools = defaultdict(list)
     for uid, function, team in db.execute(
         "SELECT uid,function,team FROM responsibility JOIN group_member USING(uid) ORDER BY uid"
     ):
-        if function in duties and channels.get(duties[function]) == team:
+        if duties.get(function) == team:
             pools[function].append(uid)
     require(duties.keys() <= pools.keys(), "missing business responsibility")
     out = {k: [] for k in ("material", "reader", "case_member", "case_record")}
@@ -60,7 +56,7 @@ def render(db, config):
         owners = {key: pool[i % len(pool)] for key, pool in pools.items()}
         ticket = case["ticket"]
         for duty, uid in owners.items():
-            out["case_member"].append((ticket, uid, channels[duties[duty]]))
+            out["case_member"].append((ticket, uid, duties[duty]))
 
         def record(index, facet, label, owner, readers, fields, private="", issued=0):
             resource = f"R{10000000 + 10 * i + index:09d}"

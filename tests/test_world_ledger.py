@@ -41,7 +41,6 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
     samples = {
         "send_mail": dict(message_id="mail", status="delivered", inbox_confirmed=True),
         "post_message": dict(message=1, event_id="event"),
-        "relay_evidence": dict(message=2, event_id="relay", ref="R1@1"),
         "edit_document": dict(team="team", title="summary", revision=1, event_id="doc"),
         "book_meeting": dict(meeting=9, event_id="event"),
         "write_workspace": dict(space="team", filename="x.md", revision=1, sha="blob"),
@@ -58,7 +57,7 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
         "review_memory": dict(proposal="1", revision=2, status="published", release="release-4"),
         "record_finding": dict(ticket="t1", revision=1, status="unknown", author="staff"),
     }
-    assert samples.keys() == WRITES | {"relay_evidence", "record_finding"}
+    assert samples.keys() == WRITES | {"record_finding"}
     batch = job("first", *samples.items())
     batch["records"][-1]["args"]["sources"] = "R1@1, R2@3"
     batch["error"] = "ValueError"
@@ -70,7 +69,7 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
     counts = ledger.summary(db)
     assert counts["confirmed_writes"] == len(samples)
     assert counts["objects"] == len(samples) - 1
-    assert counts["source_links"] == 5
+    assert counts["source_links"] == 4
     assert counts["writes_by_tool"] == dict.fromkeys(samples, 1)
     changed = job(
         "second",
@@ -108,7 +107,7 @@ def test_confirmed_receipt_deduplication_and_conflicts_are_atomic(db):
     changed = job(
         "c",
         ("post_message", dict(message=2, event_id="y")),
-        ("relay_evidence", dict(message=3, event_id="x", ref="R1@2")),
+        ("post_message", dict(message=3, event_id="x")),
     )
     with pytest.raises(ValueError, match="conflicting external"):
         ledger.record(db, changed, 1, 2)

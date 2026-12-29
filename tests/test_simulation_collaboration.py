@@ -14,14 +14,14 @@ def test_local_collaboration_has_separate_receipts_versions_and_calendars():
             assert not job.get("error") and len(job["records"]) == len(calls)
             return job["records"]
 
-        doc = dict(team="continuity", title="范围", body="v1", base="0")
+        doc = dict(ref="doc:continuity:范围@0", text="v1")
         meeting = dict(team="continuity", day="2", minute="560", duration="15", topic="复核")
         a = run(
             "supops-1",
             [
                 ("post_message", dict(destination="incmd-1", text="内部询问")),
                 ("post_message", dict(destination="continuity", text="团队会议")),
-                ("edit_document", doc),
+                ("write", doc),
                 ("book_meeting", meeting),
             ],
         )
@@ -31,9 +31,9 @@ def test_local_collaboration_has_separate_receipts_versions_and_calendars():
             [
                 ("read_messages", {}),
                 ("read_messages", {}),
-                ("edit_document", doc),
-                ("edit_document", dict(doc, base="1", body="v2")),
-                ("read_document", dict(team="continuity", title="范围", revision="1")),
+                ("write", doc),
+                ("write", dict(ref="doc:continuity:范围@1", text="v2")),
+                ("read", dict(ref="doc:continuity:范围@1")),
                 ("list_calendar", dict(day="2")),
                 ("book_meeting", meeting),
             ],
@@ -45,7 +45,5 @@ def test_local_collaboration_has_separate_receipts_versions_and_calendars():
             and len(b[5]["result"]["meetings"]) == 1
             and not b[6]["ok"]
         )
-        outsider = run(
-            "beng-6", [("read_messages", {}), ("edit_document", doc), ("book_meeting", meeting)]
-        )
+        outsider = run("beng-6", [("read_messages", {}), ("write", doc), ("book_meeting", meeting)])
         assert not outsider[0]["result"]["messages"] and not any(r["ok"] for r in outsider[1:])

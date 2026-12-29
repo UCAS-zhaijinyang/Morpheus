@@ -63,10 +63,6 @@ class Collaboration:
             for i, day, sender, target, body in self.db.execute(
                 """SELECT * FROM chat WHERE sender<>? AND
                 (destination=? OR destination IN (SELECT team FROM group_member WHERE uid=?))
-                AND NOT EXISTS (SELECT 1 FROM handoff h JOIN case_record c USING(ref)
-                    WHERE h.message=chat.id AND NOT EXISTS (
-                        SELECT 1 FROM case_member m JOIN group_member g USING(uid,team)
-                        WHERE m.ticket=c.ticket AND m.uid=h.recipient))
                 AND NOT EXISTS (SELECT 1 FROM chat_seen WHERE message=chat.id AND uid=?) ORDER BY id""",
                 (uid, uid, uid, uid),
             )

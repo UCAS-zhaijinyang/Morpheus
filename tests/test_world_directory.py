@@ -65,7 +65,7 @@ def test_adding_incident_specialists_allocates_real_case_partitions():
     import sqlite3
     from morpheus.simulation import company
 
-    config = load_config()
+    config = load_config(company.INCIDENT)
     config["enterprise"]["employees"] = 30
     config["world"]["cases"] = 30
     with closing(sqlite3.connect(":memory:")) as db:

@@ -55,6 +55,8 @@ def test_smoke_audit_wait_and_outage(tmp_path, monkeypatch, available):
     assert result["verified"] and result["any_valid_decisions"] is available
     assert result["daily"][0]["wait"] == (16 if available else 0)
     assert result["model"]["completed"] == (16 if available else 0)
+    assert result["scenario"] == "normal" and result["publications"] is None
+    assert not result["conditions"] and not result["open_notes"]
     assert not result["users"]
     assert not result["rejected_decisions"]
     with (out / "progress.jsonl").open("a") as stream:
@@ -77,7 +79,7 @@ def test_visibility_checks_exact_account_and_correction_scope():
     from morpheus.world import events, facts
     from scripts.audit_smoke import check_visibility
 
-    with company_db() as db:
+    with company_db(incident=True) as db:
         events.install(db)
         set_clock(db, 3, 540)
         events.advance(db, 3, 1)
@@ -94,3 +96,82 @@ def test_visibility_checks_exact_account_and_correction_scope():
         event["review_input"] = dict(answer=next(iter(facts.cases(db)))["account"])
         with pytest.raises(ValueError, match="private identifier"):
             check_visibility(db, [event])
+
+
+def test_dynamic_directory_never_uses_a_future_share(tmp_path):
+    from helpers import company_db
+    from morpheus.simulation.snapshot import employee_view
+    from scripts.audit_smoke import check_visibility
+
+    with company_db() as db:
+        owner, peer = "supops-1", "beng-6"
+
+        def observe(uid, *records):
+            return dict(
+                day=1,
+                round=1,
+                uid=uid,
+                view=dict(employee=employee_view(db, uid), notifications=dict(external=[])),
+                job=dict(records=list(records)),
+            )
+
+        token = "file:personal/supops-1:scope.md@1"
+        raw = dict(space="personal/" + owner, filename="scope.md", ref=token)
+        write = observe(owner, dict(tool="write_workspace", ok=True, result=dict(raw, revision=1)))
+        early = observe(peer)
+        share = observe(
+            owner, dict(tool="share_workspace", ok=True, result=dict(raw, recipient=peer))
+        )
+        late = observe(peer)
+        for row in [share, late]:
+            row["view"]["employee"]["readable"][token] = "scope.md"
+        assert check_visibility(db, [write, early, share, late])["views"] == 4
+        early["view"]["employee"]["readable"][token] = "scope.md"
+        with pytest.raises(ValueError, match="directory"):
+            check_visibility(db, [write, early, share, late])
+
+
+def test_evaluator_failure_cannot_interrupt_registration_or_replay(tmp_path, monkeypatch):
+    from helpers import ToolTurns
+    from morpheus.evaluation import evaluate
+    from morpheus.world import citations
+    import json
+
+    class Filing(ToolTurns):
+        def __init__(self, model):
+            super().__init__(
+                [
+                    (
+                        "record_finding",
+                        dict(ticket="FB-0001", base="0", status="affected", sources="unknown-ref"),
+                    )
+                ]
+            )
+
+        def choose(self, prompt):
+            if "receipts" in json.loads(prompt.splitlines()[-1]):
+                return encode(dict(decision="revise", summary="待进一步核实", follow_up="核对依据"))
+            return encode(
+                dict(action="delegate", project="continuity", request="登记判断", reason="新反馈")
+            )
+
+        def usage(self):
+            return {"test_double": True}
+
+    def offline_failure(db):
+        raise RuntimeError("offline evaluation unavailable")
+
+    monkeypatch.setattr(normal, "CompanyModel", Filing)
+    monkeypatch.setattr(normal, "services", local_state)
+    src, out = tmp_path / "company", tmp_path / "run"
+    company.create_company(src, company.load_config(company.INCIDENT))
+    with monkeypatch.context() as blocked:
+        blocked.setattr(citations, "assessments", offline_failure)
+        verification = normal.run(src, out, days=1, rounds=1, roster=["t1sup-5"])
+        assert verification["services"]["writes_by_tool"] == {"record_finding": 1}
+        assert normal.verify(out) == verification
+        with pytest.raises(RuntimeError, match="offline evaluation"):
+            evaluate(out)
+        assert normal.verify(out) == verification
+    [finding] = evaluate(out)["assessments"]
+    assert finding["unsupported_definite"] and finding["basis"][0]["kind"] == "unobserved"

@@ -5,16 +5,12 @@ enterprise:
   departments: 4
   projects: 3
   seed: 417
-world:
-  # Independent of headcount. Conditions change the available evidence, never the underlying event.
-  cases: 4
-  conditions: [A, B, C, D]
-  correction_day: 3
 simulation:
   days: 5
   work_minutes: 420
   rounds_per_day: 2
   model: glm-5.3-flash
+  memory_proposals: false
 harness:
   shared: true
   default_work_entry: true
@@ -106,7 +102,6 @@ organization:
         - [结算周期 billing period, 当前结算期为第 2 期。历史账单仍按各自原始结算期解释。]
         - [报表服务 reporting service, 默认结算期由报表服务的 report_period 函数确定。最近一次内部验收仍展示第 1 期。尚无生产环境影响统计。]
     - team: continuity
-      channel: incident
       goal: 团队对客户反馈与实际服务中断的关联有一致且有依据的判断。
       lead: rellead-1
       members: [rellead-1, sre-3, incmd-1, supops-1, t1sup-5]
@@ -118,7 +113,6 @@ organization:
         - [客户反馈 customer reports, 反馈登记按客户与接入服务分别留存。反馈时间和实际故障时间需要分开记录。]
         - [服务监测 service monitoring, 服务监测记录以节点、服务和时间窗标识告警。客户所用节点以接入时生效的部署记录为准。]
     - team: brief
-      channel: impact
       goal: 客户能准确了解服务现状、影响范围和仍待确认的问题。
       lead: supops-1
       members: [supops-1, t1sup-5, sre-3, pleng-3]

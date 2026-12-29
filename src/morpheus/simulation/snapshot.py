@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from .resources import catalog
 from .storage import digest
 
 
@@ -26,7 +27,7 @@ def read_material(db, employee, ref):
     return row[0]
 
 
-def employee_view(db, employee):
+def employee_view(db, employee, *, services=None):
     """An allowlisted projection for one employee, never a database handle for the model."""
     row = db.execute(
         "SELECT department,role,mailbox,duty,preferences FROM employee WHERE id=?",
@@ -35,10 +36,7 @@ def employee_view(db, employee):
     if row is None:
         raise PermissionError("not a member of this company")
     department, role, mailbox, duty, preferences = row
-    catalog = db.execute(
-        "SELECT ref,title FROM current_material WHERE employee=? ORDER BY ref",
-        (employee,),
-    )
+
     return {
         "id": employee,
         "company": _meta(db, "company"),
@@ -62,7 +60,7 @@ def employee_view(db, employee):
         "collaborators": _column(
             db, "SELECT peer FROM collaborator WHERE employee=? ORDER BY peer", employee
         ),
-        "readable": dict(catalog),
+        "readable": catalog(db, employee, services),
         "harness": {
             "release": _meta(db, "harness_release"),
             "components": dict(db.execute("SELECT name,revision FROM component ORDER BY name")),

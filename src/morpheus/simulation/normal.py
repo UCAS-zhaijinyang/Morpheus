@@ -11,7 +11,7 @@ from . import company
 from .assistant import CompanyModel
 from .recording import Tape
 from .runtime import Office, summarize
-from morpheus.world import casework, citations, events as business_events, ledger
+from morpheus.world import ledger
 from .services import services
 from .snapshot import fingerprint, open_snapshot
 from .storage import require, copy_db, save_json, digest, encode
@@ -27,12 +27,7 @@ def execute(db, files, options, tape, engine=None, observer=None):
         events=events,
         metrics=summarize(db, events),
         database=fingerprint(db),
-        business=dict(
-            publications=business_events.summary(db),
-            services=ledger.summary(db),
-            assessments=casework.assessments(db),
-            collaboration=citations.summary(db),
-        ),
+        services=ledger.summary(db),
     )
 
 
@@ -57,7 +52,7 @@ def verify(folder):
         digest(report) == (folder / "results.sha256").read_text().strip(),
         "archive checksum mismatch",
     )
-    require(report.get("format") == "morpheus-6.1", "wrong archive version")
+    require(report.get("format") == "morpheus-6.2", "wrong archive version")
     initial = company.verify_company(folder / "origin")
     require(initial["sha256"] == report["initial"], "wrong initial state")
     tape = Tape(report["tape"])
@@ -76,7 +71,7 @@ def verify(folder):
         verified=True,
         trace=digest(actual["events"]),
         database=actual["database"],
-        business=actual["business"],
+        services=actual["services"],
         operations=tape.position,
         metrics=actual["metrics"],
     )
@@ -142,7 +137,7 @@ def run(source, folder, *, days=None, rounds=None, roster=None, env_file=None):
     save_json(
         folder / "results.json",
         dict(
-            format="morpheus-6.1",
+            format="morpheus-6.2",
             initial=initial["sha256"],
             options=options,
             run=actual,

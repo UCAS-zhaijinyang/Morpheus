@@ -3,7 +3,7 @@
 from collections import Counter
 import random
 
-from morpheus.world import casework, events as business_events, ledger
+from morpheus.world import casework, events as business_events, ledger, provenance
 from . import employees, experience
 from .assistant import delegate
 from .maintenance import Maintenance
@@ -12,12 +12,15 @@ from .snapshot import _meta
 from .storage import encode, require, set_clock
 
 
-def initialize(db):
-    business_events.install(db)
-    casework.install(db)
+def initialize(db, incident, proposals):
+    if incident:
+        business_events.install(db)
+        casework.install(db)
+    else:
+        provenance.install(db)
     ledger.install(db)
-    employees.install(db)
-    experience.install(db)
+    if proposals:
+        experience.install(db)
     db.executescript("""
         CREATE TABLE experience(id INTEGER PRIMARY KEY,uid TEXT REFERENCES employee,
               team TEXT,day INTEGER,minute INTEGER,summary TEXT,follow_up TEXT);
@@ -57,7 +60,11 @@ def changes(db, job):
         with db:
             db.executemany(
                 "INSERT INTO notification(uid,sender,description) VALUES(?,?,?)",
-                [(u, actor, encode({row["tool"]: visible})) for u in recipients if u != actor],
+                [
+                    (u, actor, encode({row.get("interface", row["tool"]): visible}))
+                    for u in recipients
+                    if u != actor
+                ],
             )
 
 
@@ -68,7 +75,12 @@ class Office:
         self.settings = cfg["simulation"]
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
-        initialize(db)
+        self.incident = "world" in cfg
+        self.proposals = self.settings.get("memory_proposals", False)
+        initialize(db, self.incident, self.proposals)
+        self.extensions = [*svc.extensions, Maintenance(db)]
+        if self.incident:
+            self.extensions.append(casework.Casework(db))
 
     def ask(self, kind, prompt):
         return self.tape.call(kind, prompt, lambda: self.engine.choose(prompt))
@@ -83,10 +95,11 @@ class Office:
             return dict(event, status="busy")
         if minute - 540 >= self.staff[uid]:
             return dict(event, status="off_duty")
-        updates = business_events.notices(db, uid, day, turn)
+        updates = business_events.notices(db, uid, day, turn) if self.incident else []
         view = employees.observe(db, self.svc, uid, updates)
-        view["findings"] = casework.register(db, uid)
-        if pending := experience.pending(db, uid):
+        if self.incident:
+            view["findings"] = casework.register(db, uid)
+        if self.proposals and (pending := experience.pending(db, uid)):
             view["notifications"]["pending_memory_reviews"] = pending
         event["view"] = view
         try:
@@ -101,9 +114,12 @@ class Office:
             )
         team = plan["project"]
         if plan["action"] == "wait":
-            employees.remember(db, uid, team, plan["reason"], "")
+            employees.remember(db, uid, team, plan["reason"])
             return dict(event, status="wait")
         delegation = f"D{day}-R{turn}-{uid}"
+        extensions = list(self.extensions)
+        if self.proposals:
+            extensions.append(experience.Experience(db, delegation))
         job = delegate(
             db,
             uid,
@@ -112,32 +128,27 @@ class Office:
             AssistantTurns(self.engine, self.tape),
             work_id=team,
             mail=self.svc.mail,
-            extensions=(
-                *self.svc.extensions,
-                Maintenance(db),
-                experience.Experience(db, delegation),
-                casework.Casework(db, self.svc.collab),
-            ),
-            observations=[
-                encode(view["notifications"]),
-                encode(view["files"]),
-                encode(view["documents"]),
-                encode(view["findings"]),
-            ],
+            extensions=extensions,
+            observations=[encode(view[k]) for k in ("notifications", "findings") if k in view],
         )
         event["job"] = {k: v for k, v in job.items() if k not in ("transcript", "execution")}
         ledger.record(db, job, day, turn)
         changes(db, job)
+        reason = employees.review_reason(plan, job)
+        if not reason:
+            # This is an assistant response, not an employee acceptance or a verified finding.
+            employees.remember(db, uid, team, "助手答复（尚未复核）" + job["answer"][:1200])
+            return dict(event, status="returned")
+        event["review_reason"] = reason
         event["review_input"] = employees.review_input(view, plan, job)
         try:
-            review = employees.evaluate(view, plan, job, lambda p: self.ask("employee_review", p))
-            employees.apply_review(db, uid, team, job["delegation_id"], review)
-            casework.contacts(db, job["records"], 0, event["review_input"])
+            review = employees.evaluate(
+                event["review_input"], lambda p: self.ask("employee_review", p)
+            )
         except (ValueError, RuntimeError, OSError) as exc:
-            # A failed decision cannot undo a confirmed write, nor automatically repeat it.
-            results = [(r["tool"], r["ok"]) for r in job["records"]]
+            # Confirmed writes still stand. Never synthesize a new assignment or repeat a side effect.
             employees.remember(
-                db, uid, team, "答复尚未评估。操作回执 " + encode(results), plan["request"]
+                db, uid, team, "复核未完成。" + encode(event["review_input"]["receipts"])[:1200]
             )
             return dict(event, status="review_error", error=type(exc).__name__)
         employees.remember(db, uid, team, review["summary"], review["follow_up"])
@@ -165,7 +176,8 @@ class Office:
                 # Each committed action is visible to subsequent observers in this round.
                 order = sorted(roster)
                 self.random.shuffle(order)
-                business_events.advance(self.db, day, turn)
+                if self.incident:
+                    business_events.advance(self.db, day, turn)
                 for uid in order:
                     events.append(self.step(uid, day, turn, minute))
                     if observer is not None:
@@ -202,6 +214,8 @@ def summarize(db, events):
         status=dict(Counter(e["status"] for e in events)),
         delegates=sorted({j["employee"] for j in jobs}),
         delegations=len(jobs),
+        review_reasons=dict(Counter(e["review_reason"] for e in events if "review_reason" in e)),
+        returned_without_review=sum(e["status"] == "returned" for e in events),
         no_tool=sum(not j["records"] and not j.get("error") for j in jobs),
         observed_prompts=sum(j["prompt_observed"] for j in jobs),
         calls=len(records),

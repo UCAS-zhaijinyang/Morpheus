@@ -11,7 +11,7 @@ from morpheus.world import events
 
 
 def test_initial_events_and_idempotent_append_only_corrections():
-    with company_db() as db:
+    with company_db(incident=True) as db:
         events.install(db)
         n = db.execute("SELECT count(*) FROM case_record WHERE issued=0").fetchone()[0]
         assert events.summary(db) == dict(published=n, initial=n, corrections=0)
@@ -32,7 +32,7 @@ def test_initial_events_and_idempotent_append_only_corrections():
 
 
 def test_only_current_grantees_get_metadata_on_arrival_and_no_future_labels():
-    with company_db() as db:
+    with company_db(incident=True) as db:
         events.install(db)
         set_clock(db, 3, 540)
         assert events.notices(db, "t1sup-5", 3, 1) == []
@@ -67,5 +67,5 @@ def test_delayed_processing_retains_issue_date_and_replays_from_initial_snapshot
         assert not before and len(arrival) == 1
         return before, arrival, events.summary(db), fingerprint(db)
 
-    with company_db() as db, closing(copy_db(db)) as replay:
+    with company_db(incident=True) as db, closing(copy_db(db)) as replay:
         assert trace(db) == trace(replay)

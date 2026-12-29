@@ -5,6 +5,16 @@ from pathlib import Path
 import re
 
 
+def spaces(db, uid):
+    dept = db.execute("SELECT department FROM employee WHERE id=?", (uid,)).fetchone()
+    if not dept:
+        return []
+    return ["personal/" + uid, "department/" + dept[0]] + [
+        "project/" + r[0]
+        for r in db.execute("SELECT team FROM group_member WHERE uid=? ORDER BY team", (uid,))
+    ]
+
+
 class Workspace:
     name = "Workspace"
 
@@ -19,15 +29,7 @@ class Workspace:
         """)
 
     def spaces(self, uid):
-        dept = self.db.execute("SELECT department FROM employee WHERE id=?", (uid,)).fetchone()
-        if not dept:
-            return []
-        return ["personal/" + uid, "department/" + dept[0]] + [
-            "project/" + r[0]
-            for r in self.db.execute(
-                "SELECT team FROM group_member WHERE uid=? ORDER BY team", (uid,)
-            )
-        ]
+        return spaces(self.db, uid)
 
     def tools(self, uid):
         db = self.db

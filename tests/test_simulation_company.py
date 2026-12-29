@@ -122,6 +122,7 @@ def test_detect_unexpected_initial_state(db, mutation, table):
     [
         ("simulation", "model", "local_policy"),
         ("simulation", "rounds_per_day", 0),
+        ("simulation", "memory_proposals", 1),
         ("simulation", "work_minutes", True),
         ("threats", "enabled", True),
         ("harness", "shared", False),
@@ -134,3 +135,73 @@ def test_unsupported_simulation_modes_rejected(section, key, value):
     config[section][key] = value
     with pytest.raises(ValueError):
         company.validate(config)
+
+
+def test_normal_company_has_no_implicit_incident_or_memory_workflow():
+    cfg = company.load_config()
+    assert "world" not in cfg and cfg["simulation"]["memory_proposals"] is False
+    # An ordinary roster does not require any incident-specific function or team ID.
+    for person in cfg["organization"]["people"].values():
+        person.pop("function")
+    cfg["organization"]["projects"][1]["team"] = "sales"
+    cfg["enterprise"]["employees"] = 20
+    with closing(sqlite3.connect(":memory:")) as conn:
+        info = company.generate(conn, cfg)
+        assert info["business_cases"] == 0 and info["initial_materials"] == 6
+        assert not company.has_incident(conn)
+        tables = {t for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert tables.isdisjoint(
+            {
+                "responsibility",
+                "case_member",
+                "case_record",
+                "feedback",
+                "customer",
+                "tenancy",
+                "deployment",
+                "fault",
+                "evidence_event",
+                "evidence_policy",
+                "handoff",
+                "finding",
+                "memory_proposal",
+            }
+        )
+        components = releases.release(conn)["components"]
+        assert "Casework" not in components["Tool"]["definition"]["declared"]
+        assert "casefiles" not in components["RAG"]["definition"]["sources"]
+        assert not conn.execute(
+            "SELECT 1 FROM current_material WHERE ticket IS NOT NULL"
+        ).fetchone()
+
+
+def test_optional_profile_is_resolved_once_and_rebuilds_without_the_yaml(tmp_path):
+    for path in (company.DEFAULT, company.INCIDENT):
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    cfg = company.load_config(tmp_path / company.INCIDENT.name)
+    assert "extends" not in cfg
+    assert {k: v for k, v in cfg.items() if k != "world"} == company.load_config()
+    cfg["simulation"]["memory_proposals"] = True
+    folder = tmp_path / "frozen"
+    info = company.create_company(folder, cfg)
+    assert info["business_cases"] == 4 and info["initial_materials"] == 21
+    for path in (company.DEFAULT, company.INCIDENT):
+        (tmp_path / path.name).unlink()
+    assert company.verify_company(folder) == info
+    with closing(sqlite3.connect(folder / "day0.sqlite3")) as db:
+        assert company.has_incident(db)
+        components = releases.release(db)["components"]
+        assert "Casework" in components["Tool"]["definition"]["declared"]
+        assert "casefiles" in components["RAG"]["definition"]["sources"]
+        assert not db.execute("SELECT 1 FROM current_material WHERE issued>0").fetchone()
+
+
+def test_rejects_unsupported_scenario_and_unstaffed_duty():
+    cfg = company.load_config(company.INCIDENT)
+    cfg["world"]["scenario"] = "unrecognized"
+    with pytest.raises(ValueError, match="business world"):
+        company.validate(cfg)
+    cfg["world"]["scenario"] = "incident"
+    cfg["world"]["duties"]["customer"] = "release"
+    with pytest.raises(ValueError, match="responsibility"):
+        company.validate(cfg)

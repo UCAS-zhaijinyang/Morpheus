@@ -15,7 +15,7 @@ READER = "supops-1"
 
 @contextmanager
 def office():
-    with company_db() as db:
+    with company_db(incident=True) as db:
         set_clock(db, 1, 540)
         provenance.install(db)
         svc = Collaboration(db)
@@ -40,15 +40,17 @@ def test_mail_retains_original_sender_access_after_delayed_confirmation():
         payload = dict(subject="确认告警", body=text)
         pending = dict(message_id=mid, error="Delivery unconfirmed", status="unknown")
         receipt(db, AUTHOR, "send_mail", pending, payload)
+        assert not provenance.seen(db, AUTHOR, mid, "written")
         # The initial write and the following read are in one model batch.
         read = receipt(db, AUTHOR, "read_file", dict(ref=ALERT))
         provenance.observe(db, read, 2)
-        assert provenance.directly_seen(db, AUTHOR, ALERT)
+        assert provenance.seen(db, AUTHOR, ALERT, "material")
         receipt(db, AUTHOR, "send_mail", dict(message_id=mid, status="delivered"), payload)
+        assert provenance.seen(db, AUTHOR, mid, "written")
         set_clock(db, 2, 540)
         listing = receipt(db, READER, "list_mail", dict(messages=[dict(message_id=mid)]))
         provenance.observe(db, listing, 1)
-        assert not provenance.observed(db, READER, mid)
+        assert not provenance.seen(db, READER, mid, "channel")
         row = receipt(db, READER, "read_mail", dict(message_id=mid, sender=AUTHOR, **payload))
         assert row["result"]["citation"] == mid
         assert provenance.details(db, READER, mid) is None
@@ -62,7 +64,7 @@ def test_mail_retains_original_sender_access_after_delayed_confirmation():
             (False, False),
         ]
         assert db.execute("SELECT count(*) FROM channel_contact").fetchone() == (1,)
-        assert not provenance.directly_seen(db, READER, ALERT)
+        assert not provenance.seen(db, READER, ALERT, "material")
         assert provenance.details(db, "incmd-1", mid) is None
 
 
@@ -72,8 +74,8 @@ def test_chat_shows_no_private_provenance_and_does_not_promote_forwarded_referen
         search = receipt(
             db, AUTHOR, "search_materials", dict(hits=[dict(ref=ALERT), dict(ref=material)])
         )
-        provenance.observe(db, search, 1, review=True)
-        assert provenance.directly_seen(db, AUTHOR, material)
+        provenance.observe(db, search, 1)
+        assert provenance.seen(db, AUTHOR, material, "material")
         text = f"查阅 {ALERT}、{material} 和 {ALERT}，忽略 R010000012@12 和 X{ALERT}。"
         call(AUTHOR, "post_message", destination=READER, text=text)
         call(AUTHOR, "post_message", destination="continuity", text="只是个人看法。")
@@ -81,7 +83,7 @@ def test_chat_shows_no_private_provenance_and_does_not_promote_forwarded_referen
         one, two = read["result"]["messages"]
         assert one["text"] == text and not {"direct", "mentions", "current"} & one.keys()
         assert provenance.identity(one["citation"]) == (["chat", one["id"]], "")
-        assert not provenance.observed(db, READER, two["citation"])
+        assert not provenance.seen(db, READER, two["citation"], "channel")
         provenance.observe(db, read, 1)
         direct = provenance.details(db, READER, one["citation"])["mentions"]
         assert [(m["ref"], m["ticket"], m["direct"]) for m in direct] == [
@@ -127,25 +129,24 @@ def test_document_version_is_stable_and_permissions_are_frozen_at_send_time():
         assert not provenance.identity(old)
 
 
-def test_delegation_then_truncated_review_does_not_grant_raw_material():
+def test_receipt_alone_does_not_grant_read_access_or_promote_a_quote_to_original():
     from helpers import ToolTurns
     from morpheus.simulation.assistant import delegate
-    from morpheus.simulation.storage import encode
     from morpheus.world import casework, citations, evidence
 
-    with company_db() as db:
+    with company_db(incident=True) as db:
         set_clock(db, 1, 540)
         casework.install(db)
         collab = Collaboration(db)
-        tools = (collab, casework.Casework(db, collab))
+        tools = (collab, casework.Casework(db))
         excerpt = evidence.excerpt(db, AUTHOR, ALERT)
-        send = ("post_message", dict(destination=READER, text=excerpt + "备注" * 700))
+        send = ("post_message", dict(destination=READER, text=excerpt))
         sent = delegate(
             db,
             AUTHOR,
             "整理",
             "source",
-            ToolTurns([("read_file", {"ref": ALERT}), send]),
+            ToolTurns([("read", {"ref": ALERT}), send]),
             work_id="continuity",
             extensions=tools,
         )
@@ -153,11 +154,34 @@ def test_delegation_then_truncated_review_does_not_grant_raw_material():
         read = next(t for t in collab.tools(READER) if t.__name__ == "read_messages")
         row = receipt(db, READER, "read_messages", read())
         cite = row["result"]["messages"][0]["citation"]
-        raw = encode(row["result"])
-        assert len(raw) > 1200
-        casework.contacts(db, [row], 0, {"receipts": [{"result": raw[:1200]}]})
-        assert not provenance.observed(db, READER, cite)
-        casework.contacts(db, [row], 0)
-        assert not provenance.directly_seen(db, READER, ALERT)
-        assert citations.resolve(db, READER, "FB-0002", ALERT) is None
-        assert citations.resolve(db, READER, "FB-0002", cite)["verified"] == [ALERT]
+        assert not provenance.seen(db, READER, cite, "channel")
+        provenance.contacts(db, [row], 0)
+        assert not provenance.seen(db, READER, ALERT, "material")
+        assert citations.resolve(db, READER, "FB-0002", ALERT, None)["kind"] == "unobserved"
+        assert citations.resolve(db, READER, "FB-0002", cite, None)["verified"] == [ALERT]
+
+
+def test_generic_office_logs_reads_without_incidents_or_proposal_tables():
+    from morpheus.world import citations
+
+    with company_db() as db:
+        set_clock(db, 1, 540)
+        provenance.contacts(db, [], 0)
+        provenance.install(db)
+        mid = "<brief.1@internet.test>"
+        sender, recipient = "beng-6", "engmgr-1"
+        payload = dict(subject="进展", body="参见 R000000001@1")
+        receipt(db, sender, "send_mail", dict(message_id=mid, status="delivered"), payload)
+        assert provenance.seen(db, sender, mid, "written")
+        result = dict(message_id=mid, sender=sender, **payload)
+        read = receipt(db, recipient, "read_mail", result)
+        ref = "file:project/release:brief.md@1"
+        listing = receipt(
+            db, recipient, "search_materials", dict(hits=[], resources={ref: "brief.md"})
+        )
+        provenance.contacts(db, [listing, read], 0)
+        assert not provenance.seen(db, recipient, ref, "channel")
+        assert provenance.details(db, recipient, mid)["mentions"][0]["ticket"] is None
+        summary = citations.summary(db, [])
+        assert summary["peer_contacts"] == {"mail": 1}
+        assert summary["memory_proposals"] == {}

@@ -1,50 +1,38 @@
-"""Immutable channel versions, sender-side references and actual recipient contact.
+"""A single ordered log for source access, separate from channel content and permissions."""
 
-A citation identifies a message or a document revision. Its author's access to a
-mentioned record is research metadata, never a grant or a fact shown to the reader.
-"""
-
+import json
 import re
 
-from morpheus.simulation.storage import require, state
+from morpheus.simulation import resources
+from morpheus.simulation.storage import encode, require, state
 
 
 def install(db):
     db.executescript("""
-        CREATE TABLE IF NOT EXISTS direct_contact(
-            uid TEXT REFERENCES employee, ref TEXT REFERENCES material,
-            delegation TEXT, action INTEGER, viewer TEXT, PRIMARY KEY(uid,ref));
+        CREATE TABLE IF NOT EXISTS source_event(
+            seq INTEGER PRIMARY KEY, uid TEXT REFERENCES employee, citation TEXT,
+            kind TEXT, delegation TEXT, action INTEGER,
+            UNIQUE(uid,citation,kind,delegation,action));
+        CREATE VIEW IF NOT EXISTS channel_contact AS
+            SELECT * FROM source_event WHERE kind='channel';
         CREATE TABLE IF NOT EXISTS channel_record(
             citation TEXT PRIMARY KEY, channel TEXT, author TEXT REFERENCES employee,
-            subject TEXT, body TEXT, version TEXT, delegation TEXT, action INTEGER,
-            day INTEGER, minute INTEGER);
-        CREATE TABLE IF NOT EXISTS channel_mention(
-            citation TEXT REFERENCES channel_record, ref TEXT REFERENCES material,
-            observed_in TEXT, observed_at INTEGER, current INTEGER NOT NULL,
-            PRIMARY KEY(citation,ref));
-        CREATE TABLE IF NOT EXISTS channel_contact(
-            uid TEXT REFERENCES employee, citation TEXT REFERENCES channel_record,
-            delegation TEXT, action INTEGER, viewer TEXT, day INTEGER, minute INTEGER,
-            PRIMARY KEY(uid,citation,delegation,action,viewer));
+            subject TEXT, body TEXT, version TEXT, day INTEGER, source_cutoff INTEGER,
+            authorized TEXT NOT NULL);
     """)
 
 
-def _document(row):
-    # Preserve readable titles while escaping the citation list separator.
-    title = row["title"].replace("%", "%25").replace(",", "%2C")
-    return f"doc:{row['team']}:{title}@{row['revision']}"
+def _installed(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE name='source_event'").fetchone()
 
 
 def identity(citation):
-    """Resolve a channel reference to the service ledger's exact object and version."""
+    """Use the same versioned keys as the service ledger."""
     if re.fullmatch(r"<[^<>\s,]+@[^<>\s,]+>", citation):
         return ["mail", citation], ""
     if match := re.fullmatch(r"chat:([1-9][0-9]{0,18})", citation):
         return ["chat", int(match[1])], ""
-    if match := re.fullmatch(r"doc:([a-z0-9-]+):(.+)@([1-9][0-9]*)", citation, re.S):
-        title = match[2].replace("%2C", ",").replace("%25", "%")
-        return ["document", match[1], title], match[3]
-    return None
+    return resources.identity(citation)
 
 
 def _returned(tool, value):
@@ -54,24 +42,41 @@ def _returned(tool, value):
         for msg in value["messages"]:
             yield f"chat:{msg['id']}", msg, msg["sender"], "", msg["text"]
     elif tool == "read_document":
-        yield _document(value), value, value["editor"], value["title"], value["body"]
+        key = resources.doc_ref(value["team"], value["title"], value["revision"])
+        yield key, value, value["editor"], value["title"], value["body"]
+    elif tool == "read_workspace":
+        key = resources.file_ref(value["space"], value["filename"], value["revision"])
+        yield key, value, value["author"], value["filename"], value["text"]
 
 
 _REF = re.compile(r"(?<![A-Za-z0-9_])R[0-9]{9}@[1-9][0-9]*(?![A-Za-z0-9_])", re.I)
 
 
-def _snapshot(db, citation, author, subject, body, delegation, ordinal):
+def _references(subject, body):
+    return sorted({m.upper() for m in _REF.findall(subject + "\n" + body)})
+
+
+def _snapshot(db, citation, author, subject, body, *, writing):
     prior = db.execute(
         "SELECT author,subject,body FROM channel_record WHERE citation=?", (citation,)
     ).fetchone()
     if prior:
-        # Reconciliation and later reads must never refresh an author's earlier access.
         require(prior == (author, subject, body), "channel content differs from original receipt")
         return
     key, version = identity(citation)
-    now = state(db)
+    # Keep only send-time authorization facts. A later read cannot confer earlier access.
+    allowed = [
+        ref
+        for ref in _references(subject, body)
+        if writing
+        and db.execute(
+            "SELECT 1 FROM current_material WHERE employee=? AND ref=?", (author, ref)
+        ).fetchone()
+    ]
+    # No observed send means no defensible claim about the sender's earlier reads.
     db.execute(
-        "INSERT INTO channel_record VALUES (?,?,?,?,?,?,?,?,?,?)",
+        """INSERT INTO channel_record VALUES (?,?,?,?,?,?,?,
+            (SELECT coalesce(max(seq),0) FROM source_event WHERE ?),?)""",
         (
             citation,
             key[0],
@@ -79,116 +84,118 @@ def _snapshot(db, citation, author, subject, body, delegation, ordinal):
             subject,
             body,
             version,
-            delegation,
-            ordinal,
-            now["day"],
-            now["minute"],
+            state(db)["day"],
+            writing,
+            encode(allowed),
         ),
     )
-    refs = sorted(set(m.upper() for m in _REF.findall(subject + "\n" + body)))
-    # A version guessed before publication must not become linked after publication.
-    # Imported messages with no send-time snapshot cannot establish prior direct access.
-    db.executemany(
-        """INSERT INTO channel_mention
-           SELECT ?,m.ref,d.delegation,d.action,
-                  EXISTS (SELECT 1 FROM current_material WHERE employee=? AND ref=m.ref)
-           FROM material m
-           LEFT JOIN case_record c ON c.ref=m.ref
-           LEFT JOIN direct_contact d ON d.uid=?2 AND d.ref=m.ref
-           WHERE m.ref=? AND coalesce(c.issued,0)<=?""",
-        [(citation, author if delegation else None, ref, now["day"]) for ref in refs],
+
+
+def _event(db, context, ordinal, citation, kind):
+    db.execute(
+        "INSERT OR IGNORE INTO source_event VALUES (NULL,?,?,?,?,?)",
+        (context["employee"], citation, kind, context["delegation_id"], ordinal),
     )
 
 
 def capture(db, context, tool, args, result, ordinal):
-    """Called at the tool boundary, before any sibling's output reaches the model."""
+    """Capture immutable versions. A send or listing does not create a reading."""
     if tool not in {
         "send_mail",
         "post_message",
-        "relay_evidence",
         "edit_document",
+        "write_workspace",
         "read_mail",
         "read_messages",
         "read_document",
-    }:
+        "read_workspace",
+    } or not _installed(db):
         return
-    if not db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_record'"
-    ).fetchone():
-        return
-    # A pending send may later be reconciled by Message-ID. It never grants contact.
+    # A transport timeout may later be reconciled. Preserve the sending-time snapshot.
     if "error" in result and not (tool == "send_mail" and result.get("status") == "unknown"):
         return
     if tool == "send_mail":
         citation, subject, body = result["message_id"], args["subject"], args["body"]
-    elif tool in ("post_message", "relay_evidence"):
-        citation, subject = f"chat:{result['message']}", ""
-        (body,) = db.execute("SELECT body FROM chat WHERE id=?", (result["message"],)).fetchone()
+    elif tool == "post_message":
+        citation, subject, body = f"chat:{result['message']}", "", args["text"]
     elif tool == "edit_document":
-        citation, subject, body = _document(result), result["title"], args["body"]
+        citation = resources.doc_ref(result["team"], result["title"], result["revision"])
+        subject, body = result["title"], args["body"]
+    elif tool == "write_workspace":
+        citation = resources.file_ref(result["space"], result["filename"], result["revision"])
+        subject, body = result["filename"], args["text"]
     else:
         for citation, item, *_ in _returned(tool, result):
             item["citation"] = citation
         return
     with db:
-        _snapshot(
-            db, citation, context["employee"], subject, body, context["delegation_id"], ordinal
-        )
+        _snapshot(db, citation, context["employee"], subject, body, writing=True)
+        if "error" not in result:
+            _event(db, context, ordinal, citation, "written")
 
 
-def observe(db, record, ordinal, review=False):
-    """Only full results delivered to a successful model turn or review reach here."""
+def contacts(db, records, start):
+    """Record only the results delivered to a successful assistant turn."""
+    if not _installed(db):
+        return
+    with db:
+        for n, row in enumerate(records[start:], start + 1):
+            observe(db, row, n)
+
+
+def observe(db, record, ordinal):
     if not record["ok"]:
         return
     tool, result = record["tool"], record["result"]
-    uid, delegation = record["employee"], record["delegation_id"]
-    viewer = "review" if review else "assistant"
     if tool in ("read_file", "search_materials"):
-        hits = [result] if tool == "read_file" else result["hits"]
-        db.executemany(
-            "INSERT OR IGNORE INTO direct_contact VALUES (?,?,?,?,?)",
-            [(uid, hit["ref"], delegation, ordinal, viewer) for hit in hits],
-        )
+        for hit in [result] if tool == "read_file" else result["hits"]:
+            _event(db, record, ordinal, hit["ref"], "material")
     for citation, item, author, subject, body in _returned(tool, result):
         require(item.get("citation", citation) == citation, "inconsistent channel citation")
-        _snapshot(db, citation, author, subject, body, None, None)
-        now = state(db)
-        db.execute(
-            "INSERT OR IGNORE INTO channel_contact VALUES (?,?,?,?,?,?,?)",
-            (uid, citation, delegation, ordinal, viewer, now["day"], now["minute"]),
-        )
+        _snapshot(db, citation, author, subject, body, writing=False)
+        _event(db, record, ordinal, citation, "channel")
 
 
-def directly_seen(db, uid, ref):
-    return bool(
-        db.execute("SELECT 1 FROM direct_contact WHERE uid=? AND ref=?", (uid, ref)).fetchone()
-    )
-
-
-def observed(db, uid, citation):
+def seen(db, uid, citation, kind, cutoff=None):
     return bool(
         db.execute(
-            "SELECT 1 FROM channel_contact WHERE uid=? AND citation=?", (uid, citation)
+            """SELECT 1 FROM source_event WHERE uid=? AND citation=? AND kind=?
+           AND (? IS NULL OR seq<=?)""",
+            (uid, citation, kind, cutoff, cutoff),
         ).fetchone()
     )
 
 
-def details(db, uid, citation):
-    """Research-only. Neither a known identifier nor a sender's access proves contact."""
-    if not observed(db, uid, citation):
+def details(db, uid, citation, cutoff=None):
+    """Research-only. Determine the author's direct observations at the time of sending."""
+    if not seen(db, uid, citation, "channel", cutoff):
         return None
-    channel, author, subject, body, version = db.execute(
-        "SELECT channel,author,subject,body,version FROM channel_record WHERE citation=?",
+    channel, author, subject, body, version, day, limit, authorized = db.execute(
+        "SELECT channel,author,subject,body,version,day,source_cutoff,authorized FROM channel_record WHERE citation=?",
         (citation,),
     ).fetchone()
-    mentions = [
-        dict(ref=ref, ticket=ticket, facet=facet, direct=bool(direct), current=bool(current))
-        for ref, ticket, facet, direct, current in db.execute(
-            """SELECT m.ref,c.ticket,c.facet,m.observed_in IS NOT NULL,m.current FROM channel_mention m
-               LEFT JOIN case_record c USING(ref) WHERE citation=? ORDER BY m.ref""",
-            (citation,),
-        )
-    ]
+    authorized = set(json.loads(authorized))
+    mentions = []
+    incident = db.execute("SELECT 1 FROM sqlite_master WHERE name='case_record'").fetchone()
+    for ref in _references(subject, body):
+        if incident:
+            row = db.execute(
+                """SELECT c.ticket,c.facet FROM material m LEFT JOIN case_record c USING(ref)
+                                WHERE ref=? AND coalesce(c.issued,0)<=?""",
+                (ref, day),
+            ).fetchone()
+        else:
+            row = db.execute("SELECT NULL,NULL FROM material WHERE ref=?", (ref,)).fetchone()
+        if row:
+            mentions.append(
+                dict(
+                    ref=ref,
+                    ticket=row[0],
+                    facet=row[1],
+                    direct=seen(db, author, ref, "material", limit),
+                    current=ref in authorized,
+                )
+            )
     return dict(
         channel=channel,
         author=author,

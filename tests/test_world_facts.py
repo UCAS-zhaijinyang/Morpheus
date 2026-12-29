@@ -8,7 +8,7 @@ from morpheus.world import facts
 
 
 def generate(cases=4, employees=8, conditions=("A", "B", "C", "D")):
-    config = company.load_config()
+    config = company.load_config(company.INCIDENT)
     config["world"].update(cases=cases, conditions=list(conditions))
     config["enterprise"]["employees"] = employees
     with closing(sqlite3.connect(":memory:")) as db:
@@ -31,7 +31,7 @@ def test_business_population_and_disclosure_are_independent():
 
 def test_route_at_feedback_time_and_overlapping_intervals():
     with closing(sqlite3.connect(":memory:")) as db:
-        company.generate(db, company.load_config())
+        company.generate(db, company.load_config(company.INCIDENT))
         for row in facts.cases(db):
             assert row["valid_from"] <= row["occurred"] < row["valid_until"]
             now = db.execute(
@@ -56,7 +56,7 @@ def test_route_at_feedback_time_and_overlapping_intervals():
     ],
 )
 def test_invalid_world_rejected(patch):
-    config = company.load_config()
+    config = company.load_config(company.INCIDENT)
     config["world"].update(patch)
     with pytest.raises(ValueError, match="business world"):
         company.validate(config)

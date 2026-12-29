@@ -19,39 +19,34 @@ def test_files_are_scoped_versioned_and_bound_to_employee(tmp_path):
         space, dept = svc.spaces(author)[:2]
         project = "project/brief"
         assert project in svc.spaces(author) and project not in svc.spaces(peer)
-        create = dict(space=space, filename="清单.txt", base="0", text="草案")
-        read = dict(space=space, filename="清单.txt", revision="1")
-        writes = [("write_workspace", dict(create, space=s)) for s in (space, dept, project)]
+
+        def ref(scope, revision):
+            return f"file:{scope}:清单.txt@{revision}"
+
+        def write(scope, version="0", text="草案"):
+            return "write", dict(ref=ref(scope, version), text=text)
+
+        def read(scope, version="1"):
+            return "read", dict(ref=ref(scope, version))
+
+        scopes = (space, dept, project)
         a = call(
             author,
             "initial",
-            *writes,
-            ("write_workspace", create),
-            ("write_workspace", dict(create, filename="../oops")),
+            *[write(s) for s in scopes],
+            write(space),
+            ("write", dict(ref=f"file:{space}:../oops@0", text="草案")),
         )
         assert [r["ok"] for r in a] == [True] * 3 + [False] * 2
-        assert not any(
-            r["ok"]
-            for r in call(
-                peer,
-                "denied",
-                *[("read_workspace", dict(read, space=s)) for s in (space, dept, project)],
-            )
-        )
+        assert not any(r["ok"] for r in call(peer, "denied", *[read(s) for s in scopes]))
         assert all(
             r["ok"]
             for r in call(
                 author,
                 "share",
-                ("share_workspace", dict(filename="清单.txt", recipient=peer)),
-                ("write_workspace", dict(create, text="修订", base="1")),
+                ("share", dict(ref=ref(space, "1"), recipient=peer)),
+                write(space, "1", "修订"),
             )
         )
-        r = call(
-            peer,
-            "open",
-            ("read_workspace", read),
-            ("read_workspace", dict(read, revision="latest")),
-            ("write_workspace", dict(create, base="2")),
-        )
+        r = call(peer, "open", read(space), read(space, "latest"), write(space, "2"))
         assert [x["result"]["text"] for x in r[:2]] == ["草案", "修订"] and not r[-1]["ok"]

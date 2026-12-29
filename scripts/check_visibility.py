@@ -22,7 +22,7 @@ def truth_digests(cases):
 
 
 def check_world(seed, employees, volume, conditions):
-    config = company.load_config()
+    config = company.load_config(company.INCIDENT)
     config["enterprise"].update(seed=seed, employees=employees, departments=4, projects=3)
     config["world"].update(cases=volume, conditions=conditions)
     correction = config["world"]["correction_day"]
@@ -126,7 +126,7 @@ def main():
         "scope": "Assigned customer specialist. D has an incorrect initial route before correction.",
         "expected": EXPECTED,
         "seeds": [],
-        "publication_day": company.load_config()["world"]["correction_day"],
+        "publication_day": company.load_config(company.INCIDENT)["world"]["correction_day"],
     }
     for seed in (417, 418):
         reference, expanded = check_world(seed, 8, 12, list(EXPECTED))

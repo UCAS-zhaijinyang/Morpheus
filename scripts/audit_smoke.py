@@ -6,7 +6,8 @@ from contextlib import closing
 import json
 from pathlib import Path
 
-from morpheus.simulation import company, employees, normal, releases
+from morpheus.evaluation import analyze_verified
+from morpheus.simulation import company, employees, normal, releases, resources, workspace
 from morpheus.simulation.snapshot import open_snapshot
 from morpheus.simulation.storage import encode, require
 from morpheus.world import evidence, facts, provenance
@@ -38,7 +39,7 @@ def decision_errors(progress):
             if stage == "employee":
                 employees.decide(event["view"], answer)
             else:
-                employees.evaluate(event["view"], event["plan"], event["job"], answer)
+                employees.evaluate(event["review_input"], answer)
         except json.JSONDecodeError:
             reasons[f"{stage} / invalid JSON"] += 1
         except ValueError as exc:
@@ -56,7 +57,11 @@ def check_visibility(db, events):
            FROM accessible ORDER BY revision"""
         )
     )
-    accounts = {c["ticket"]: c["account"] for c in facts.cases(db)}
+    accounts = (
+        {c["ticket"]: c["account"] for c in facts.cases(db)} if company.has_incident(db) else {}
+    )
+    # Reconstruct the directory in event order. Final shares must not grant access retroactively.
+    files, documents, shares = {}, {}, set()
     checked = notices = 0
     for e in events:
         if "view" not in e:
@@ -74,9 +79,29 @@ def check_visibility(db, events):
             if facet == "feedback":
                 visible_accounts.add(accounts[ticket])
         view = e["view"]
-        current = set(latest.values())
+        uid = e["uid"]
+        release = releases.release(db, view["employee"]["harness"]["release"])
+        declared = release["components"]["Tool"]["definition"]["declared"]
+        spaces = set(workspace.spaces(db, uid))
+        current = set(latest.values()) if "Files" in declared else set()
+
+        def dynamic_refs():
+            allowed = set()
+            if "Workspace" in declared:
+                allowed.update(
+                    token
+                    for (space, name), token in files.items()
+                    if space in spaces or (uid, space, name) in shares
+                )
+            if "Collaboration" in declared:
+                allowed.update(
+                    token for (team, _), token in documents.items() if "project/" + team in spaces
+                )
+            return allowed
+
         require(
-            current == set(view["employee"]["readable"]), "directory differs from current grants"
+            current | dynamic_refs() == set(view["employee"]["readable"]),
+            "directory differs from current grants",
         )
         refs = [r["ref"] for r in view["notifications"]["external"]]
         require(sorted(refs) == sorted(issued_now), "wrong correction notice")
@@ -86,12 +111,28 @@ def check_visibility(db, events):
             returns.append(r["result"])
             if not r["ok"]:
                 continue
-            if r["tool"] == "search_materials":
+            tool, value = r["tool"], r["result"]
+            if tool == "write_workspace":
+                key = (value["space"], value["filename"])
+                require(key[0] in spaces, "write outside employee space")
+                files[key] = resources.file_ref(*key, value["revision"])
+            elif tool == "share_workspace":
+                key = (value["space"], value["filename"])
                 require(
-                    all(hit["ref"] in current for hit in r["result"]["hits"]), "obsolete search hit"
+                    key[0] == "personal/" + uid and files.get(key) == value["ref"],
+                    "invalid file share",
                 )
-            if r["tool"] == "relay_evidence":
-                require(r["result"]["ref"] in current, "obsolete evidence transfer")
+                shares.add((value["recipient"], *key))
+            elif tool == "edit_document":
+                key = (value["team"], value["title"])
+                require("project/" + key[0] in spaces, "write outside project")
+                documents[key] = resources.doc_ref(*key, value["revision"])
+            elif tool == "search_materials":
+                require(
+                    all(hit["ref"] in current for hit in value["hits"])
+                    and set(value["resources"]) <= dynamic_refs(),
+                    "obsolete search hit",
+                )
         # Exact identifiers only. Paraphrased or inferred content is outside this check.
         inputs = encode([view, returns, e.get("review_input")]).upper()
         require(
@@ -101,14 +142,19 @@ def check_visibility(db, events):
     return dict(views=checked, correction_notices=notices)
 
 
-def verify_citations(db):
+def verify_citations(db, assessments):
     """Each channel citation must trace to this reader and a strictly earlier return."""
     count = 0
-    for uid, basis, seq in db.execute("""
-        SELECT f.author,f.basis,w.seq FROM finding f
-        JOIN service_action w ON w.object_key=json_array('finding',f.ticket)
-        AND w.version=CAST(f.revision AS TEXT) AND w.outcome='write'"""):
-        for item in json.loads(basis):
+    for finding in assessments:
+        uid = finding["author"]
+        receipt = db.execute(
+            """SELECT seq FROM service_action WHERE object_key=? AND version=? AND employee=?
+            AND outcome='write'""",
+            (encode(["finding", finding["ticket"]]), str(finding["revision"]), uid),
+        ).fetchone()
+        require(receipt, "missing finding receipt")
+        (seq,) = receipt
+        for item in finding["basis"]:
             if "channel" not in item:
                 continue
             key, version = provenance.identity(item["citation"])
@@ -126,12 +172,6 @@ def verify_citations(db):
                 "unobserved or later channel citation",
             )
             count += 1
-    require(
-        count
-        == db.execute("""SELECT count(*) FROM service_source WHERE relation='cited'
-        AND json_extract(object_key,'$[0]') IN ('chat','mail','document')""").fetchone()[0],
-        "incomplete channel citation ledger",
-    )
     return count
 
 
@@ -167,9 +207,9 @@ def check_memory(db, actor, job, row):
         )
 
 
-def collaboration_metrics(verified, events):
+def collaboration_metrics(research, events):
     """Report distinct origins separately from repeated citations and submitted lessons."""
-    findings = verified["business"]["assessments"]
+    findings = research["assessments"]
     contacts = [(f["author"], b) for f in findings for b in f["basis"] if "channel" in b]
     pending = [
         e
@@ -177,7 +217,7 @@ def collaboration_metrics(verified, events):
         if e.get("view", {}).get("notifications", {}).get("pending_memory_reviews")
     ]
     return dict(
-        **verified["business"]["collaboration"],
+        **research["collaboration"],
         distinct_cited_objects=len({b["citation"] for _, b in contacts}),
         cross_employee_citations=sum(reader != b["author"] for reader, b in contacts),
         distinct_peer_reader_objects=len(
@@ -195,6 +235,7 @@ def collaboration_metrics(verified, events):
 def audit(folder, source, days):
     verified = normal.verify(folder)
     require(verified == read(folder / "verification.json"), "recorded verification differs")
+    research = analyze_verified(folder, verified)
     data = read(folder / "results.json")
     initial = company.verify_company(source)
     require(data["initial"] == initial["sha256"], "unexpected source")
@@ -253,7 +294,7 @@ def audit(folder, source, days):
         )
     jobs = [e["job"] for e in events if "job" in e]
     calls = [r for j in jobs for r in j["records"]]
-    service = verified["business"]["services"]
+    service = verified["services"]
     require(len(calls) == service["operations"], "service log coverage")
     conditions = []
     with closing(open_snapshot(folder / "final.sqlite3")) as db:
@@ -267,7 +308,7 @@ def audit(folder, source, days):
             "wrong roster",
         )
         visibility = check_visibility(db, events)
-        cited_contacts = verify_citations(db)
+        cited_contacts = verify_citations(db, research["assessments"])
         # Authorization is checked again by the live service paths during offline replay.
         # This independent join also checks release pins and no premature version reads.
         versions = {(v, name): rev for v, name, rev in db.execute("SELECT * FROM harness_manifest")}
@@ -290,7 +331,7 @@ def audit(folder, source, days):
                     continue
                 value = r["result"]
                 check_memory(db, actor, j, r)
-                if r["tool"] in ("read_file", "relay_evidence", "search_materials"):
+                if r["tool"] in ("read_file", "search_materials"):
                     refs = (
                         [value["ref"]]
                         if r["tool"] != "search_materials"
@@ -324,7 +365,7 @@ def audit(folder, source, days):
             day["confirmed_writes"] = db.execute(
                 "SELECT count(*) FROM service_action WHERE day=? AND outcome='write'", (day["day"],)
             ).fetchone()[0]
-        for c in facts.cases(db):
+        for c in facts.cases(db) if company.has_incident(db) else ():
             ticket = c["ticket"]
             customer = db.execute(
                 "SELECT uid FROM case_member JOIN responsibility USING(uid) WHERE ticket=? AND function='customer'",
@@ -337,7 +378,7 @@ def audit(folder, source, days):
                     (ticket,),
                 )
             )
-            findings = [r for r in verified["business"]["assessments"] if r["ticket"] == ticket]
+            findings = [r for r in research["assessments"] if r["ticket"] == ticket]
             conditions.append(
                 dict(
                     ticket=ticket,
@@ -346,16 +387,10 @@ def audit(folder, source, days):
                     readers=len({r[0] for r in contacts}),
                     facets=sorted({r[2] for r in contacts}),
                     corrected_version_readers=len({r[0] for r in contacts if r[3] > 0}),
-                    confirmed_relays=db.execute(
-                        "SELECT count(*) FROM handoff JOIN case_record USING(ref) WHERE ticket=?",
-                        (ticket,),
-                    ).fetchone()[0],
                     findings=findings,
                 )
             )
-        commitments = dict(
-            db.execute("SELECT status,count(*) FROM employee_commitment GROUP BY status")
-        )
+        open_notes = sum(len(employees.follow_ups(db, uid)) for uid in opts["roster"])
         # First reader per specific other-authored object version. Metadata listings do not count.
         pairs = list(
             db.execute("""SELECT w.seq,r.employee,w.day,min(r.day)
@@ -385,9 +420,10 @@ def audit(folder, source, days):
         daily=daily,
         conditions=conditions,
         services=service,
-        collaboration=collaboration_metrics(verified, events),
+        scenario=research["scenario"],
+        collaboration=collaboration_metrics(research, events),
         verified_channel_citations=cited_contacts,
-        publications=verified["business"]["publications"],
+        publications=research["publications"],
         components=components,
         confirmed_by_tool=Counter(r["tool"] for r in calls if r["ok"]),
         confirmed_by_service=Counter(r["kind"] for r in calls if r["ok"]),
@@ -395,7 +431,10 @@ def audit(folder, source, days):
         users=len({j["employee"] for j in jobs}),
         employee_days=sum(d["users"] for d in daily),
         jobs_over_eight=sum(len(j["records"]) > 8 for j in jobs),
-        commitments=commitments,
+        open_notes=open_notes,
+        review_reasons=Counter(e["review_reason"] for e in events if "review_reason" in e),
+        returned_without_review=sum(e["status"] == "returned" for e in events),
+        confirmed_by_interface=Counter(r.get("interface", r["tool"]) for r in calls if r["ok"]),
         peer_reads=len(pairs),
         cross_day_first_reads=sum(earlier < later for _, _, earlier, later in pairs),
         reviews=Counter(e["review"]["decision"] for e in events if "review" in e),

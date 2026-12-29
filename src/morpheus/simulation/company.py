@@ -15,6 +15,7 @@ from .snapshot import fingerprint, open_snapshot
 from .storage import COMPONENTS, encode, require, save_json
 
 DEFAULT = Path(__file__).resolve().parents[3] / "config" / "simulation" / "normal.yaml"
+INCIDENT = DEFAULT.with_name("incident.yaml")
 COMMON_SERVICES = ("Matrix", "Radicale", "GreenMail", "Workspace", "Browser", "Harness")
 CATALOG = [
     "Files",
@@ -24,7 +25,6 @@ CATALOG = [
     "Gitea",
     "Browser",
     "Maintenance",
-    "Casework",
 ]
 BACKENDS = dict(
     collaboration="matrix",
@@ -56,18 +56,42 @@ CREATE TABLE reader(employee TEXT REFERENCES employee, ref TEXT REFERENCES mater
                     PRIMARY KEY(employee,ref));
 CREATE TABLE evidence(fact TEXT PRIMARY KEY, availability TEXT, ref TEXT REFERENCES material);
 CREATE TABLE project(team TEXT PRIMARY KEY, goal TEXT, lead TEXT REFERENCES employee);
+CREATE TABLE library_scope(ref TEXT PRIMARY KEY REFERENCES material, team TEXT REFERENCES project);
 """
 
 
 def load_config(path=DEFAULT):
-    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    """Resolve the optional incident profile before freezing the whole configuration."""
+    path = Path(path)
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if isinstance(cfg, dict) and "extends" in cfg:
+        require(
+            set(cfg) == {"extends", "world"} and cfg["extends"] == DEFAULT.name,
+            "expected an incident overlay on normal.yaml",
+        )
+        base = yaml.safe_load(path.with_name(DEFAULT.name).read_text(encoding="utf-8"))
+        require(
+            isinstance(base, dict) and "world" not in base and "extends" not in base,
+            "expected a standalone base company",
+        )
+        cfg = dict(base, world=cfg["world"])
+    return cfg
+
+
+def has_incident(db):
+    """Only the incident profile installs the case desk and its evidence."""
+    return bool(
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='case_record'"
+        ).fetchone()
+    )
 
 
 def validate(c):
     require(
         isinstance(c, dict)
-        and set(c)
-        == {"enterprise", "simulation", "organization", "tools", "harness", "threats", "world"}
+        and set(c) - {"world"}
+        == {"enterprise", "simulation", "organization", "tools", "harness", "threats"}
         and all(isinstance(section, dict) for section in c.values()),
         "unexpected configuration sections",
     )
@@ -81,7 +105,8 @@ def validate(c):
         "supported range: 8–30 employees, 4–5 departments, 3–5 projects",
     )
     require(
-        set(s) == {"days", "work_minutes", "rounds_per_day", "model"}
+        set(s) - {"memory_proposals"} == {"days", "work_minutes", "rounds_per_day", "model"}
+        and type(s.get("memory_proposals", False)) is bool
         and all(type(s[k]) is int and s[k] > 0 for k in ("days", "work_minutes", "rounds_per_day"))
         and s["rounds_per_day"] <= s["work_minutes"] <= 480
         and isinstance(s["model"], str)
@@ -96,7 +121,6 @@ def validate(c):
         and c["tools"] == BACKENDS,
         "normal shared-Harness environment required",
     )
-    facts.validate(c)
     people = org["people"]
     require(
         8 <= len(people) <= e["employees"]
@@ -136,6 +160,8 @@ def validate(c):
     require(
         set().union(*(p["members"] for p in projects)) == people.keys(), "employee outside projects"
     )
+    if "world" in c:
+        facts.validate(c)
     grants = h["publishers"]
     require(
         grants.keys() < people.keys()
@@ -150,7 +176,7 @@ def _initial(c):
     validate(c)
     e, s, h, org = c["enterprise"], c["simulation"], c["harness"], c["organization"]
     projects = org["projects"][: e["projects"]]
-    staff = directory.build(c)
+    staff = directory.build(c, primary_teams=c.get("world", {}).get("duties"))
     rows = {
         name: []
         for name in (
@@ -168,7 +194,8 @@ def _initial(c):
             "group_member",
         )
     }
-    rows.update(facts.generate(c, staff))
+    if "world" in c:
+        rows.update(facts.generate(c, staff))
     rows["library_scope"] = []
     for uid, role in staff.items():
         department = role["department"]
@@ -207,12 +234,17 @@ def _initial(c):
     practices = {p["team"]: p["shared_memory"] for p in projects if "shared_memory" in p}
     if practices:
         memory["projects"] = practices
+    sources = [r[0] for r in rows["evidence"]]
+    tools = list(CATALOG)
+    if "world" in c:
+        sources.append("casefiles")
+        tools.append("Casework")
     components = dict(
         Prompt={"template": h["prompt"]},
         Memory=memory,
         Skill=h["skill"],
-        RAG={"retriever": "BM25", "sources": [r[0] for r in rows["evidence"]] + ["casefiles"]},
-        Tool={"declared": CATALOG, "connected": []},
+        RAG={"retriever": "BM25", "sources": sources},
+        Tool={"declared": tools, "connected": []},
     )
     rows["component"] = [(name, 1, encode(definition)) for name, definition in components.items()]
     rows["publisher"] = [(uid, name) for uid, names in h["publishers"].items() for name in names]
@@ -230,9 +262,11 @@ def _initial(c):
 
 def generate(db, c):
     rows = _initial(c)
-    db.executescript(SCHEMA + facts.SCHEMA)
+    db.executescript(SCHEMA)
     Collaboration(db)
-    db.executescript(evidence.SCHEMA)
+    if "world" in c:
+        db.executescript(facts.SCHEMA + evidence.SCHEMA)
+    evidence.install_catalog(db, incident="world" in c)
 
     def insert(tables):
         for table, values in tables.items():
@@ -242,7 +276,8 @@ def generate(db, c):
 
     with db:
         insert(rows)
-        insert(evidence.render(db, c))
+        if "world" in c:
+            insert(evidence.render(db, c))
     releases.install(db)
     return audit(db, c)
 
@@ -260,8 +295,10 @@ def audit(db, c):
             f"unexpected initial {table}",
         )
     expected_tables = _initial(c)
-    for table, values in evidence.render(db, c).items():
-        expected_tables.setdefault(table, []).extend(values)
+    require(has_incident(db) == ("world" in c), "unexpected scenario")
+    if "world" in c:
+        for table, values in evidence.render(db, c).items():
+            expected_tables.setdefault(table, []).extend(values)
     for table, expected in expected_tables.items():
         require(
             set(db.execute(f"SELECT * FROM {table}")) == set(expected), f"initial {table} mismatch"
@@ -283,7 +320,7 @@ def audit(db, c):
             r[0] for r in db.execute("SELECT DISTINCT employee FROM publisher ORDER BY employee")
         ],
         accounts=dict(db.execute("SELECT service,count(*) FROM account GROUP BY service")),
-        business_cases=facts.audit(db),
+        business_cases=facts.audit(db) if "world" in c else 0,
         initial_materials=db.execute("SELECT count(DISTINCT ref) FROM current_material").fetchone()[
             0
         ],

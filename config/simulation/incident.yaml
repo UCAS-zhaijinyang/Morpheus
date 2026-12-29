@@ -1,0 +1,15 @@
+# Keep the same organization and tools. Only this profile provisions a service incident.
+extends: normal.yaml
+world:
+  scenario: incident
+  cases: 4
+  conditions: [A, B, C, D]
+  correction_day: 3
+  # Map each duty to an existing project. Employee IDs and headcount are independent.
+  duties:
+    customer: continuity
+    monitoring: continuity
+    platform: brief
+    coordination: continuity
+    lead: continuity
+    support: brief

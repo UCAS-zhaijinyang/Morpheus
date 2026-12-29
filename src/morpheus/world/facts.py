@@ -35,7 +35,11 @@ def validate(config):
     w = config.get("world")
     require(
         isinstance(w, dict)
-        and set(w) == {"cases", "conditions", "correction_day"}
+        and set(w) == {"scenario", "duties", "cases", "conditions", "correction_day"}
+        and w["scenario"] == "incident"
+        and isinstance(w["duties"], dict)
+        and set(w["duties"])
+        == {"customer", "monitoring", "platform", "coordination", "lead", "support"}
         and type(w["cases"]) is int
         and w["cases"] > 0
         and isinstance(w["conditions"], list)
@@ -44,6 +48,19 @@ def validate(config):
         and type(w["correction_day"]) is int
         and w["correction_day"] >= 2,
         "invalid business world",
+    )
+    org = config["organization"]
+    assignments = {
+        (org["people"][uid].get("function"), p["team"])
+        for p in org["projects"][: config["enterprise"]["projects"]]
+        for uid in p["members"]
+    }
+    require(
+        all(
+            isinstance(team, str) and (role, team) in assignments
+            for role, team in w["duties"].items()
+        ),
+        "missing business responsibility",
     )
 
 

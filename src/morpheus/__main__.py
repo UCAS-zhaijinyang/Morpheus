@@ -1,4 +1,4 @@
-"""Morpheus 6.0. Only run contacts the selected model and local enterprise services."""
+"""Morpheus 6.2. Only run contacts the selected model and local enterprise services."""
 
 import argparse
 from contextlib import closing
@@ -12,7 +12,7 @@ from .simulation.snapshot import employee_view, open_snapshot
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     commands = p.add_subparsers(dest="command", required=True)
-    for mode in ("create", "verify-company", "view", "run", "verify"):
+    for mode in ("create", "verify-company", "view", "run", "verify", "evaluate"):
         sub = commands.add_parser(mode)
         sub.add_argument("folder", type=Path)
         if mode == "create":
@@ -46,6 +46,10 @@ def main(argv=None):
                 roster=args.employee,
                 env_file=args.env_file,
             )
+        elif args.command == "evaluate":
+            from .evaluation import evaluate
+
+            result = evaluate(args.folder)
         else:
             result = normal.verify(args.folder)
     except (OSError, ValueError, RuntimeError, LookupError, sqlite3.Error) as exc:

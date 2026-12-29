@@ -16,15 +16,16 @@ from morpheus.world import evidence, facts
 @pytest.fixture
 def db():
     with closing(sqlite3.connect(":memory:")) as db:
-        company.generate(db, company.load_config())
+        company.generate(db, company.load_config(company.INCIDENT))
         yield db
 
 
 def query(db, uid, term):
     team = db.execute("SELECT min(team) FROM group_member WHERE uid=?", (uid,)).fetchone()[0]
     pin = releases.begin(db, uid, team, "find-" + uid)
+    pin["components"]["Tool"]["definition"]["connected"] = ["Files"]
     return build_tools(db, pin, []).execute(
-        Response(content="", tool_call={"tool": "search_materials", "kwargs": {"query": term}})
+        Response(content="", tool_call={"tool": "search", "kwargs": {"query": term}})
     )
 
 
@@ -95,7 +96,7 @@ def test_unreadable_change_does_not_change_catalog_search_or_summary(db):
     visible = inputs("t1sup-5")
     db.execute("UPDATE customer SET account='ACCT-FFFF00000000-0002' WHERE id='CU-0002'")
     # Re-render a changed raw resource to check the projection, not just private DB isolation.
-    changed = evidence.render(db, company.load_config())["material"]
+    changed = evidence.render(db, company.load_config(company.INCIDENT))["material"]
     for ref, _, _, _, _, content in changed:
         db.execute("UPDATE material SET content=? WHERE ref=?", (content, ref))
     assert inputs("sre-3") == hidden and inputs("t1sup-5") != visible

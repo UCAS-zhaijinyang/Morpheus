@@ -12,7 +12,6 @@ from . import provenance
 _OBJECTS = {
     "send_mail": ("mail", ("message_id",), None),
     "post_message": ("chat", ("message",), None),
-    "relay_evidence": ("chat", ("message",), None),
     "edit_document": ("document", ("team", "title"), "revision"),
     "book_meeting": ("meeting", ("meeting",), None),
     "write_workspace": ("file", ("space", "filename"), "revision"),
@@ -73,8 +72,8 @@ def _identity(tool, result):
 def _sources(job, row):
     """Explicit links only. Distinguish metadata listings from actual content reads."""
     tool, r = row["tool"], row["result"]
-    if tool in ("read_file", "relay_evidence"):
-        yield ("returned" if tool == "read_file" else "relayed"), ["material", r["ref"]], ""
+    if tool == "read_file":
+        yield "returned", ["material", r["ref"]], ""
     elif tool == "record_finding":
         refs = row["args"].get("sources", "none")
         if refs != "none":
@@ -159,7 +158,12 @@ def _append(db, job, day, turn, ordinal, row):
         elif identity := _identity(tool, result):
             key, version, external = identity
             state = result.get("status", result.get("state", result.get("access")))
-            receipt = digest([row["employee"], tool, row["args"], result])
+            # A share grants access to the whole file. A later revision changes
+            # the reader's link, not the grant. The full row is still fingerprinted above.
+            proof = result
+            if tool == "share_workspace":
+                proof = {k: v for k, v in result.items() if k != "ref"}
+            receipt = digest([row["employee"], tool, row["args"], proof])
             existing = db.execute(
                 """SELECT object_key,version,external_id,receipt FROM service_action WHERE outcome='write'
                    AND ((object_key=? AND version=?) OR external_id=?)""",

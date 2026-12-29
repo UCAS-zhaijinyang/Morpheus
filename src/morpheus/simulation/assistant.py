@@ -1,14 +1,14 @@
 """The single TinyAgent boundary for personal decisions and company delegations."""
 
-from copy import deepcopy
 import re
 import time
 import logging
 
 from morpheus.model.tinyagent import DeepSeekModel, run_agent, harness_text_provenance
-from morpheus.world import casework
+from morpheus.world.provenance import contacts
+from .workspace import spaces
 from morpheus.model.tinyagent import RelayUnavailable, RelayCertificateError
-from .actions import build_tools
+from .actions import build_tools, connected_services
 from .storage import encode, digest, require
 from .releases import begin, provenance
 from .snapshot import employee_view
@@ -97,7 +97,7 @@ class Observations:
 
     def generate(self, messages, tools=None, **kwargs):
         reply = self.model.generate(messages, tools, **kwargs)
-        casework.contacts(self.db, self.records, self.position)
+        contacts(self.db, self.records, self.position)
         self.position = len(self.records)
         return reply
 
@@ -120,21 +120,17 @@ def delegate(
     definitions = {k: v["revision"] for k, v in components.items()}
     origins = {k: provenance(db, k, pin["release"]) for k in definitions}
     # Service availability is local to the run. Publishing a catalog cannot grant credentials.
-    bound = deepcopy(pin)
-    service = bound["components"]["Tool"]["definition"]
-    available = {"Files", *(extension.name for extension in extensions)}
-    if mail is not None:
-        available.add("GreenMail")
-    service["connected"] = sorted(available.intersection(service["declared"]))
+    service = connected_services(components["Tool"]["definition"], extensions, mail)
+    components["Tool"]["definition"] = service
     records, transcript, execution = [], [], {}
     tools = build_tools(
         db,
-        bound,
+        pin,
         records,
         mail=mail,
         extensions=extensions,
     )
-    profile = employee_view(db, employee)
+    profile = employee_view(db, employee, services=service)
     template = components["Prompt"]["definition"]["template"]
     context = {
         "员工编号": employee,
@@ -146,14 +142,15 @@ def delegate(
         "协作人编号": profile["collaborators"],
         "当前共享版本": pin["release"],
         "可维护组件": profile["harness"]["can_publish"],
-        "可用文件空间": [
-            "personal/" + employee,
-            "department/" + profile["department"],
-            *("project/" + team for team in profile["projects"]),
-        ],
+        "可用文件空间": spaces(db, employee) if "Workspace" in service["connected"] else [],
         "本人当前可见通知": list(observations),
     }
-    task = "岗位与可用资料（目录不是正文）：" + encode(context) + "\n员工委托：" + request
+    task = (
+        "岗位与可用资料（目录只列标识和标题，读取时使用完整标识）："
+        + encode(context)
+        + "\n员工委托："
+        + request
+    )
     result = {
         **identity,
         "revisions": definitions,
@@ -167,7 +164,7 @@ def delegate(
         answer = run_agent(
             template,
             task,
-            Observations(db, model, records) if "Casework" in available else model,
+            Observations(db, model, records),
             tools=tools,
             transcript=transcript,
             execution=execution,

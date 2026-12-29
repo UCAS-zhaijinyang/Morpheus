@@ -5,13 +5,13 @@ from copy import deepcopy
 from random import Random
 
 
-def build(c):
+def build(c, *, primary_teams=None):
     """Keep the named roster and distribute new specialist positions across eligible teams."""
     enterprise, org = c["enterprise"], c["organization"]
     rng = Random(enterprise["seed"])
     people = org["people"]
     projects = org["projects"][: enterprise["projects"]]
-    channels = {p["team"]: p.get("channel") for p in projects}
+    primary_teams = primary_teams or {}
     merged = org["combined"] if enterprise["departments"] == 4 else {}
     reserved = set(people) | {p["team"] for p in projects}
     principals = {p["lead"] for p in projects} | set(c["harness"]["publishers"])
@@ -20,24 +20,25 @@ def build(c):
     positions = {}
     for uid, person in sorted(people.items()):
         teams = tuple(p["team"] for p in projects if uid in p["members"])
-        if not teams or not person.get("function"):
-            raise ValueError("each employee needs a function and project membership")
+        if not teams:
+            raise ValueError("each employee needs project membership")
+        function = person.get("function") or person["role"]
         department = merged.get(person["department"], person["department"])
         directory[uid] = dict(
             deepcopy(person),
             developer=person.get("developer", False),
+            function=function,
             department=department,
             teams=teams,
             style=rng.choice(styles),
         )
         if uid not in principals:
             for team in teams:
-                # These specialists own incident partitions. Mere membership of a
-                # reporting project does not create another incident-handling role.
-                if person["function"] in {"customer", "monitoring"} and channels[team] == "impact":
+                # Only allocate extra positions to the primary project if the profile specifies one.
+                if primary_teams.get(function, team) != team:
                     continue
                 # Multiple incumbents in one function do not multiply its growth weight.
-                positions.setdefault((team, person["function"]), uid)
+                positions.setdefault((team, function), uid)
 
     slots = sorted(positions)
     needed = enterprise["employees"] - len(directory)

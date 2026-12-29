@@ -10,9 +10,12 @@ from morpheus.simulation import company
 
 
 @contextmanager
-def company_db():
+def company_db(*, incident=False, proposals=False):
     with closing(sqlite3.connect(":memory:")) as db:
-        company.generate(db, company.load_config())
+        cfg = company.load_config(company.INCIDENT if incident else company.DEFAULT)
+        if proposals:
+            cfg["simulation"]["memory_proposals"] = True
+        company.generate(db, cfg)
         yield db
 
 
