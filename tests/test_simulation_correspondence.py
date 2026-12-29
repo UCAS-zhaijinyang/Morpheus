@@ -158,3 +158,19 @@ def test_delegation_binds_inbox_and_sender_to_the_employee(mail):
     assert not request("beng-6", "foreign", "release", [("read_mail", args)])[0]["ok"]
     opened = request(READER, "open", "continuity", [("read_mail", args)])[0]
     assert opened["result"]["sender"] == SENDER and opened["result"]["body"] == LETTER["body"]
+
+
+def test_failed_confirmation_cannot_hide_another_actors_replay(mail):
+    from morpheus.simulation.recording import Tape, MailTransport
+
+    tape = Tape()
+    tape.actor = "D1-R1-supops-1"
+    mail.client = MailTransport(mail.client, tape)
+    row = dict(recipient_address="reader@internet.test", message_id="<missing@internet.test>")
+    assert not mail._confirm(row)
+
+    replay = Tape(tape.entries)
+    replay.actor = "D1-R1-incmd-1"
+    mail.client = MailTransport(None, replay)
+    with pytest.raises(LookupError, match="differs during replay"):
+        mail._confirm(row)

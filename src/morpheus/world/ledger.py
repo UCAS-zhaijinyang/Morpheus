@@ -212,6 +212,12 @@ def _append(db, job, day, turn, ordinal, row):
         )
 
 
+def record_latest(db, job, day, turn):
+    """Commit a single action before the next employee can observe its effects."""
+    with db:
+        _append(db, job, day, turn, len(job["records"]), job["records"][-1])
+
+
 def record(db, job, day, turn):
     """Append one delegation atomically, including attempts preceding an assistant error."""
     db.execute("SAVEPOINT record_service_actions")

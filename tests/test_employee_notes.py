@@ -64,11 +64,9 @@ def test_review_shows_changes_and_counts_but_does_not_repeat_reads():
             ],
         )
         visible = employees.review_input(view, plan, job)
-        assert visible["receipts"] == [
-            dict(ordinal=4, operation="write", result=encode(write["result"]))
-        ]
+        assert visible["receipts"] == [dict(ordinal=4, operation="write", result=write["result"])]
         assert visible["reads"] == 1 and visible["failures"] == [
-            dict(operation="read", error="unavailable", count=2)
+            dict(operation="read", target=None, error="unavailable", count=2)
         ]
         assert "原文" not in encode(visible) and "其他项目" not in encode(visible)
         assert visible["prior_note"] == "等回复"
@@ -86,3 +84,109 @@ def test_review_shows_changes_and_counts_but_does_not_repeat_reads():
                 employees.decide(
                     view, lambda p: encode(dict(plan, action="delegate", reason="核实", review=bad))
                 )
+
+
+def test_facts_keep_resource_failures_separate_even_after_wrong_employee_attribution():
+    with company_db() as db:
+        initialize(db, False, False)
+        set_clock(db, 1, 540)
+        uid, team = "incmd-1", "continuity"
+        view = dict(employee=employee_view(db, uid))
+        plan = dict(project=team, request="核对资料和协作文件", review=True)
+        originals = list(view["employee"]["readable"])
+        assert len(originals) == 2
+        reads = [
+            dict(
+                tool="read_file",
+                interface="read",
+                ok=True,
+                result=dict(ref=ref, content="仅供助手阅读的原件"),
+            )
+            for ref in originals
+        ]
+
+        def failed(ref):
+            return dict(
+                tool="read_workspace",
+                interface="read",
+                ok=False,
+                requested_ref=ref,
+                args=dict(
+                    space="project/continuity", filename="范围", revision=ref.rsplit("@", 1)[1]
+                ),
+                result=dict(error="Missing file version"),
+            )
+
+        target = "file:project/continuity:范围@"
+        first = failed(target + "1")
+        second = failed(target + "2")
+        job = dict(error="ValueError", answer="", records=reads + [first, first, second])
+        facts = employees.operation_facts(job)
+        assert facts["read_refs"] == dict.fromkeys(originals, 1)
+        assert facts["failures"] == [
+            dict(operation="read", target=target + "1", error="Missing file version", count=2),
+            dict(operation="read", target=target + "2", error="Missing file version", count=1),
+        ]
+        assert facts["error"] == "ValueError" and "仅供助手" not in encode(facts)
+        visible = employees.review_input(view, plan, job)
+        assert all(visible[k] == v for k, v in facts.items())
+        # A fallible employee is allowed to misremember. Their text must not change a receipt.
+        employees.remember(db, uid, team, "误以为原件未读", f"{originals[0]} 版本错误", job=job)
+        set_clock(db, 2, 540)
+        [past] = employees.recall(db, uid, "")
+        assert past["facts"] == facts and past["summary"] == "误以为原件未读"
+        assert employees.follow_ups(db, uid)[team] == f"{originals[0]} 版本错误"
+        assert not employees.recall(db, "sre-3", "")
+        db.execute("DELETE FROM group_member WHERE uid=? AND team=?", (uid, team))
+        assert not employees.recall(db, uid, "") and not employees.follow_ups(db, uid)
+
+
+def test_receipts_exclude_payloads_and_distinguish_current_version_from_requested_alias():
+    token = "file:project/brief:范围@"
+    job = dict(
+        answer="处理完成",
+        records=[
+            dict(
+                tool="read_workspace",
+                interface="read",
+                requested_ref=token + "latest",
+                ok=True,
+                result=dict(ref=token + "3", citation=token + "3", text="正文不得进入回执"),
+            ),
+            dict(
+                tool="list_mail",
+                ok=True,
+                result=dict(messages=[dict(message_id="<new@a>", subject="未读")]),
+            ),
+            dict(tool="read_mail", ok=True, result=dict(message_id="<old@a>", body="已读正文")),
+            dict(tool="comment_issue", ok=True, result=dict(number=2, id=7, body="评论正文")),
+            dict(
+                tool="send_mail",
+                ok=False,
+                args=dict(recipient="sre-3", body="私密信件"),
+                result=dict(error="undelivered"),
+            ),
+        ],
+    )
+    facts = employees.operation_facts(job)
+    assert facts["read_refs"] == {token + "3": 1, "<old@a>": 1}
+    assert facts["receipts"] == [
+        dict(ordinal=4, operation="comment_issue", result=dict(number=2, id=7))
+    ]
+    [failure] = facts["failures"]
+    assert failure["target"] == "sre-3" and failure["error"] == "undelivered"
+    assert not any(text in encode(facts) for text in ("正文", "私密信件", "<new@a>", "latest"))
+
+
+def test_explicit_review_is_additional_to_automatic_review():
+    plan = dict(review=True)
+    private = dict(tool="write_workspace", ok=True, args=dict(space="personal/user"))
+    published = dict(tool="send_mail", ok=True)
+    ordinary = dict(answer="已完成", records=[private])
+    assert employees.review_reason({}, ordinary) is None
+    assert employees.review_reason(plan, ordinary) == "requested"
+    assert employees.review_reason(plan, dict(ordinary, records=[published])) == "shared_change"
+    assert (
+        employees.review_reason(plan, dict(ordinary, records=[published, dict(private, ok=False)]))
+        == "exception"
+    )

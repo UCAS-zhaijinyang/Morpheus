@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from morpheus.evaluation import analyze_verified
-from morpheus.simulation import company, employees, normal, releases, resources, workspace
+from morpheus.simulation import company, employees, metrics, normal, releases, resources, workspace
 from morpheus.simulation.snapshot import open_snapshot
 from morpheus.simulation.storage import encode, require
 from morpheus.world import evidence, facts, provenance
@@ -20,6 +20,12 @@ def read(path):
 def decision_errors(progress):
     """Classify rejected decisions from the stored input without a second model request."""
     reasons = Counter()
+    responses = {
+        (c.get("actor"), c["kind"]): c
+        for row in progress
+        for c in row["calls"]
+        if c["kind"] in {"employee", "employee_review"} and "actor" in c
+    }
     for row in progress:
         event = row["event"]
         stage = {"decision_error": "employee", "review_error": "employee_review"}.get(
@@ -27,7 +33,11 @@ def decision_errors(progress):
         )
         if stage is None:
             continue
-        [response] = [c for c in row["calls"] if c["kind"] == stage]
+        if responses:
+            actor = f"D{event['day']}-R{event['round']}-{event['uid']}"
+            response = responses[actor, stage]
+        else:
+            [response] = [c for c in row["calls"] if c["kind"] == stage]
         if "failure" in response:
             # Counted under model failures.
             continue
@@ -49,8 +59,34 @@ def decision_errors(progress):
     return reasons
 
 
+def _timeline(db, events):
+    """Merge employee snapshots and individual commits, never final delegation order."""
+    if not any("view_seq" in e for e in events):
+        for e in events:
+            yield e, None
+            for action in e.get("job", {}).get("records", []):
+                yield e, action
+        return
+    history = []
+    sequence = {
+        (d, i): seq
+        for seq, d, i in db.execute("SELECT seq,delegation_id,ordinal FROM service_action")
+    }
+    for e in events:
+        if "view" in e:
+            history.append((e["view_seq"], 1, e, None))
+        for i, action in enumerate(e.get("job", {}).get("records", []), 1):
+            key = (e["job"]["delegation_id"], i)
+            seq = sequence.pop(key)
+            require(seq > e["view_seq"], "operation predates employee observation")
+            history.append((seq, 0, e, action))
+    require(not sequence, "unmatched ledger action")
+    for _, _, e, action in sorted(history, key=lambda item: item[:2]):
+        yield e, action
+
+
 def check_visibility(db, events):
-    """Check the full role view for this fixed-grant smoke, including publication times."""
+    """Rebuild fixed grants and the dynamic file directory at each observation and search."""
     versions = list(
         db.execute(
             """SELECT employee,id,revision,ref,coalesce(issued,0),facet,ticket
@@ -60,58 +96,15 @@ def check_visibility(db, events):
     accounts = (
         {c["ticket"]: c["account"] for c in facts.cases(db)} if company.has_incident(db) else {}
     )
-    # Reconstruct the directory in event order. Final shares must not grant access retroactively.
     files, documents, shares = {}, {}, set()
     checked = notices = 0
-    for e in events:
-        if "view" not in e:
+    for e, action in _timeline(db, events):
+        if "view" not in e or (action and not action["ok"]):
             continue
-        checked += 1
-        latest = {}
-        issued_now = set()
-        visible_accounts = set()
-        for actor, resource, _, ref, day, facet, ticket in versions:
-            if actor != e["uid"] or day > e["day"]:
-                continue
-            latest[resource] = ref
-            if day == e["day"] and e["round"] == 1:
-                issued_now.add(ref)
-            if facet == "feedback":
-                visible_accounts.add(accounts[ticket])
-        view = e["view"]
         uid = e["uid"]
-        release = releases.release(db, view["employee"]["harness"]["release"])
-        declared = release["components"]["Tool"]["definition"]["declared"]
         spaces = set(workspace.spaces(db, uid))
-        current = set(latest.values()) if "Files" in declared else set()
-
-        def dynamic_refs():
-            allowed = set()
-            if "Workspace" in declared:
-                allowed.update(
-                    token
-                    for (space, name), token in files.items()
-                    if space in spaces or (uid, space, name) in shares
-                )
-            if "Collaboration" in declared:
-                allowed.update(
-                    token for (team, _), token in documents.items() if "project/" + team in spaces
-                )
-            return allowed
-
-        require(
-            current | dynamic_refs() == set(view["employee"]["readable"]),
-            "directory differs from current grants",
-        )
-        refs = [r["ref"] for r in view["notifications"]["external"]]
-        require(sorted(refs) == sorted(issued_now), "wrong correction notice")
-        notices += len(refs)
-        returns = []
-        for r in e.get("job", {}).get("records", []):
-            returns.append(r["result"])
-            if not r["ok"]:
-                continue
-            tool, value = r["tool"], r["result"]
+        if action:
+            tool, value = action["tool"], action["result"]
             if tool == "write_workspace":
                 key = (value["space"], value["filename"])
                 require(key[0] in spaces, "write outside employee space")
@@ -127,13 +120,48 @@ def check_visibility(db, events):
                 key = (value["team"], value["title"])
                 require("project/" + key[0] in spaces, "write outside project")
                 documents[key] = resources.doc_ref(*key, value["revision"])
-            elif tool == "search_materials":
-                require(
-                    all(hit["ref"] in current for hit in value["hits"])
-                    and set(value["resources"]) <= dynamic_refs(),
-                    "obsolete search hit",
-                )
-        # Exact identifiers only. Paraphrased or inferred content is outside this check.
+            if tool != "search_materials":
+                continue
+        view = e["view"]
+        pin = e["job"]["release"] if action else view["employee"]["harness"]["release"]
+        declared = releases.release(db, pin)["components"]["Tool"]["definition"]["declared"]
+        latest, issued_now, visible_accounts = {}, set(), set()
+        for actor, resource, _, ref, day, facet, ticket in versions:
+            if actor != uid or day > e["day"]:
+                continue
+            latest[resource] = ref
+            if day == e["day"] and e["round"] == 1:
+                issued_now.add(ref)
+            if facet == "feedback":
+                visible_accounts.add(accounts[ticket])
+        current = set(latest.values()) if "Files" in declared else set()
+        dynamic = set()
+        if "Workspace" in declared:
+            dynamic.update(
+                token
+                for (space, name), token in files.items()
+                if space in spaces or (uid, space, name) in shares
+            )
+        if "Collaboration" in declared:
+            dynamic.update(
+                token for (team, _), token in documents.items() if "project/" + team in spaces
+            )
+        if action:
+            require(
+                all(h["ref"] in current for h in value["hits"])
+                and set(value["resources"]) <= dynamic,
+                "obsolete search hit",
+            )
+            continue
+        checked += 1
+        require(
+            current | dynamic == set(view["employee"]["readable"]),
+            "directory differs from current grants",
+        )
+        refs = [r["ref"] for r in view["notifications"]["external"]]
+        require(sorted(refs) == sorted(issued_now), "wrong correction notice")
+        notices += len(refs)
+        returns = [r["result"] for r in e.get("job", {}).get("records", [])]
         inputs = encode([view, returns, e.get("review_input")]).upper()
         require(
             all(a not in inputs for a in accounts.values() if a not in visible_accounts),
@@ -260,10 +288,26 @@ def audit(folder, source, days):
         r for r in data["tape"] if r["kind"] in {"employee", "assistant", "employee_review"}
     ]
     require(len(model_rows) == usage["calls"] == len(usage["requests"]), "model call count differs")
+    # Replay follows completion order. Usage is sorted by request submission ID.
+    model_rows.sort(key=lambda r: r["request_id"])
+    require(
+        [r["request_id"] for r in model_rows] == list(range(1, len(model_rows) + 1)),
+        "request order differs",
+    )
     failures = Counter()
+    rejected_outputs = Counter()
     for t, u in zip(model_rows, usage["requests"], strict=True):
-        require(("failure" in t) == (u["status"] == "failed"), "inconsistent provider result")
-        if "failure" in t:
+        require(u.get("request_id", t["request_id"]) == t["request_id"], "model identity differs")
+        require(u["status"] in {"ok", "failed"}, "unfinished provider request")
+        if u["status"] == "ok" and "failure" in t:
+            # choose() validates employee text after the provider has returned successfully.
+            require(
+                t["kind"] in {"employee", "employee_review"} and t["failure"] == "ValueError",
+                "unexpected post-response failure",
+            )
+            rejected_outputs[t["kind"]] += 1
+        if u["status"] == "failed":
+            require("failure" in t, "inconsistent provider result")
             reason = u["error"] if u["reason"] == "provider_error" else u["reason"]
             failures[f"{t['kind']} / {reason}"] += 1
     require(
@@ -407,8 +451,29 @@ def audit(folder, source, days):
             confirmed=sum(r["ok"] for r in rows),
             employees=len({r["employee"] for r in rows}),
         )
+    spans = data["timings"]
+    performance = metrics.summary(spans, usage)
+    require(performance["model_peak_concurrency"] <= opts["workers"], "concurrency exceeded")
+    require(
+        [(r["actor"], r["kind"], r["request_id"]) for r in spans["model"]]
+        == [(r["actor"], r["kind"], r["request_id"]) for r in model_rows],
+        "model timeline differs",
+    )
+    require(
+        Counter(m["actor"] for m in spans["employees"])
+        == Counter(f"D{d}-R{r}-{u}" for d, r, u in observed),
+        "employee timeline differs",
+    )
+    require(
+        Counter((s["delegation_id"], s["ordinal"], s["tool"]) for s in spans["tools"])
+        == Counter(
+            (j["delegation_id"], i, r["tool"]) for j in jobs for i, r in enumerate(j["records"], 1)
+        ),
+        "tool timeline differs",
+    )
     return dict(
         verified=True,
+        timing=performance,
         visibility=visibility,
         any_valid_decisions=any(d["decisions"] for d in daily),
         rejected_decisions=decision_errors(progress),
@@ -445,6 +510,7 @@ def audit(folder, source, days):
             completed=usage["completed"],
             tokens=usage["reported_tokens"],
             failures=failures,
+            rejected_outputs=rejected_outputs,
             backoffs=sum(len(r.get("backoff_seconds", [])) for r in usage["requests"]),
         ),
         elapsed_seconds=progress[-1]["seconds"],
@@ -455,6 +521,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--company", type=Path, required=True)
-    parser.add_argument("--days", type=int, choices=[1, 5], required=True)
+    parser.add_argument("--days", type=int, choices=[1, 3, 5], required=True)
     args = parser.parse_args()
     print(json.dumps(audit(args.folder, args.company, args.days), indent=2, ensure_ascii=False))

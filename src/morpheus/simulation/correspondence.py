@@ -77,9 +77,13 @@ class Correspondence:
             hit = self.client.inspect(
                 row["recipient_address"], row["message_id"], mark_read=opening
             )
+        except (OSError, imaplib.IMAP4.error):
+            return False
+        # Parse errors concern mail content. A replay mismatch from inspect must propagate.
+        try:
             if not _matches(row, hit, opening):
                 return False
-        except (OSError, imaplib.IMAP4.error, ValueError, KeyError, TypeError, LookupError):
+        except (ValueError, TypeError, LookupError):
             return False
         with self.db:
             if opening:

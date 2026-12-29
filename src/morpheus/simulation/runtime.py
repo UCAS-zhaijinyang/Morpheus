@@ -8,6 +8,7 @@ from . import employees, experience
 from .assistant import delegate
 from .maintenance import Maintenance
 from .recording import AssistantTurns
+from .scheduler import Scheduler
 from .snapshot import _meta
 from .storage import encode, require, set_clock
 
@@ -23,49 +24,47 @@ def initialize(db, incident, proposals):
         experience.install(db)
     db.executescript("""
         CREATE TABLE experience(id INTEGER PRIMARY KEY,uid TEXT REFERENCES employee,
-              team TEXT,day INTEGER,minute INTEGER,summary TEXT,follow_up TEXT);
+              team TEXT,day INTEGER,minute INTEGER,summary TEXT,follow_up TEXT,facts TEXT);
         CREATE TABLE notification(id INTEGER PRIMARY KEY,uid TEXT REFERENCES employee,
               sender TEXT,description TEXT,seen INTEGER DEFAULT 0);
     """)
 
 
-def changes(db, job):
-    """Project visible service results into notifications without scheduling a response."""
-    actor = job["employee"]
-    for row in job["records"]:
-        if not row["ok"]:
-            continue
-        result = row["result"]
-        if row["kind"] == "Gitea" and row["tool"] in {
-            "open_issue",
-            "open_pull",
-            "comment_issue",
-            "review_pull",
-            "commit_code",
-        }:
-            recipients = [
-                r[0]
-                for r in db.execute("SELECT uid FROM account WHERE service='Gitea' ORDER BY uid")
-            ]
-            visible = {
-                k: v
-                for k, v in result.items()
-                if k in {"number", "assignees", "state", "branch", "commit"}
-            }
-        elif row["tool"] == "share_workspace":
-            recipients = [result["recipient"]]
-            visible = result
-        else:
-            continue
-        with db:
-            db.executemany(
-                "INSERT INTO notification(uid,sender,description) VALUES(?,?,?)",
-                [
-                    (u, actor, encode({row.get("interface", row["tool"]): visible}))
-                    for u in recipients
-                    if u != actor
-                ],
-            )
+def changes(db, row):
+    """Deliver metadata as soon as a service commits, without assigning work."""
+    actor = row["employee"]
+    if not row["ok"]:
+        return
+    result = row["result"]
+    if row["kind"] == "Gitea" and row["tool"] in {
+        "open_issue",
+        "open_pull",
+        "comment_issue",
+        "review_pull",
+        "commit_code",
+    }:
+        recipients = [
+            r[0] for r in db.execute("SELECT uid FROM account WHERE service='Gitea' ORDER BY uid")
+        ]
+        visible = {
+            k: v
+            for k, v in result.items()
+            if k in {"number", "assignees", "state", "branch", "commit"}
+        }
+    elif row["tool"] == "share_workspace":
+        recipients = [result["recipient"]]
+        visible = result
+    else:
+        return
+    with db:
+        db.executemany(
+            "INSERT INTO notification(uid,sender,description) VALUES(?,?,?)",
+            [
+                (u, actor, encode({row.get("interface", row["tool"]): visible}))
+                for u in recipients
+                if u != actor
+            ],
+        )
 
 
 class Office:
@@ -101,6 +100,9 @@ class Office:
             view["findings"] = casework.register(db, uid)
         if self.proposals and (pending := experience.pending(db, uid)):
             view["notifications"]["pending_memory_reviews"] = pending
+        event["view_seq"] = db.execute(
+            "SELECT coalesce(max(seq),0) FROM service_action"
+        ).fetchone()[0]
         event["view"] = view
         try:
             plan = employees.decide(view, lambda p: self.ask("employee", p))
@@ -120,6 +122,21 @@ class Office:
         extensions = list(self.extensions)
         if self.proposals:
             extensions.append(experience.Experience(db, delegation))
+
+        def commit(job, started):
+            self.tape.tool_completed(job, started)
+            ledger.record_latest(db, job, day, turn)
+            changes(db, job["records"][-1])
+
+        def incoming():
+            initial = view["notifications"]
+            latest = employees.inbox(db, self.svc, uid)
+            return {
+                k: delta
+                for k, rows in latest.items()
+                if (delta := [r for r in rows if r not in initial[k]])
+            }
+
         job = delegate(
             db,
             uid,
@@ -128,16 +145,18 @@ class Office:
             AssistantTurns(self.engine, self.tape),
             work_id=team,
             mail=self.svc.mail,
+            on_action=commit,
+            incoming=incoming,
             extensions=extensions,
             observations=[encode(view[k]) for k in ("notifications", "findings") if k in view],
         )
         event["job"] = {k: v for k, v in job.items() if k not in ("transcript", "execution")}
-        ledger.record(db, job, day, turn)
-        changes(db, job)
         reason = employees.review_reason(plan, job)
         if not reason:
             # This is an assistant response, not an employee acceptance or a verified finding.
-            employees.remember(db, uid, team, "助手答复（尚未复核）" + job["answer"][:1200])
+            employees.remember(
+                db, uid, team, "助手答复（尚未复核）" + job["answer"][:1200], job=job
+            )
             return dict(event, status="returned")
         event["review_reason"] = reason
         event["review_input"] = employees.review_input(view, plan, job)
@@ -147,16 +166,14 @@ class Office:
             )
         except (ValueError, RuntimeError, OSError) as exc:
             # Confirmed writes still stand. Never synthesize a new assignment or repeat a side effect.
-            employees.remember(
-                db, uid, team, "复核未完成。" + encode(event["review_input"]["receipts"])[:1200]
-            )
+            employees.remember(db, uid, team, "复核未完成。", job=job)
             return dict(event, status="review_error", error=type(exc).__name__)
-        employees.remember(db, uid, team, review["summary"], review["follow_up"])
+        employees.remember(db, uid, team, review["summary"], review["follow_up"], job=job)
         return dict(
             event, status="assistant_error" if job.get("error") else "reviewed", review=review
         )
 
-    def run(self, days, rounds, roster, *, observer=None):
+    def run(self, days, rounds, roster, *, workers=None, observer=None):
         require(
             type(days) is int
             and 1 <= days <= self.settings["days"]
@@ -168,26 +185,33 @@ class Office:
             roster and len(set(roster)) == len(roster) and set(roster) <= self.staff.keys(),
             "invalid employee selection",
         )
+        if workers is None:
+            workers = self.settings.get("workers", 1)
+        require(type(workers) is int and workers >= 1, "invalid worker count")
         events = []
-        for day in range(1, days + 1):
-            for turn in range(1, rounds + 1):
-                minute = 540 + (turn - 1) * self.settings["work_minutes"] // rounds
-                set_clock(self.db, day, minute)
-                # Each committed action is visible to subsequent observers in this round.
-                order = sorted(roster)
-                self.random.shuffle(order)
-                if self.incident:
-                    business_events.advance(self.db, day, turn)
-                for uid in order:
-                    events.append(self.step(uid, day, turn, minute))
-                    if observer is not None:
-                        observer(events[-1])
+        with Scheduler(self.tape, min(workers, len(roster))) as scheduler:
+            for day in range(1, days + 1):
+                for turn in range(1, rounds + 1):
+                    minute = 540 + (turn - 1) * self.settings["work_minutes"] // rounds
+                    set_clock(self.db, day, minute)
+                    order = sorted(roster)
+                    self.random.shuffle(order)
+                    if self.incident:
+                        business_events.advance(self.db, day, turn)
+                    for event in scheduler.round(order, self.step, day, turn, minute):
+                        events.append(event)
+                        if observer is not None:
+                            observer(event)
         return events
 
 
 def summarize(db, events):
     jobs = [e["job"] for e in events if "job" in e]
     records = [r for j in jobs for r in j["records"]]
+    require(
+        db.execute("SELECT count(*) FROM service_action").fetchone()[0] == len(records),
+        "incomplete service ledger",
+    )
     pins = {i: (u, t, v) for i, u, t, v in db.execute("SELECT * FROM harness_delegation")}
     require(
         len(pins) == len(jobs) and not db.execute("PRAGMA foreign_key_check").fetchone(),

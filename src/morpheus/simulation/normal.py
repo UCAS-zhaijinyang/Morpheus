@@ -52,7 +52,7 @@ def verify(folder):
         digest(report) == (folder / "results.sha256").read_text().strip(),
         "archive checksum mismatch",
     )
-    require(report.get("format") == "morpheus-6.2", "wrong archive version")
+    require(report.get("format") == "morpheus-6.3", "wrong archive version")
     initial = company.verify_company(folder / "origin")
     require(initial["sha256"] == report["initial"], "wrong initial state")
     tape = Tape(report["tape"])
@@ -77,7 +77,7 @@ def verify(folder):
     )
 
 
-def run(source, folder, *, days=None, rounds=None, roster=None, env_file=None):
+def run(source, folder, *, days=None, rounds=None, roster=None, workers=None, env_file=None):
     source, folder = Path(source), Path(folder)
     initial = company.verify_company(source)
     cfg = json.loads((source / "config.json").read_bytes())
@@ -93,7 +93,9 @@ def run(source, folder, *, days=None, rounds=None, roster=None, env_file=None):
             days=s["days"] if days is None else days,
             rounds=s["rounds_per_day"] if rounds is None else rounds,
             roster=names if roster is None else roster,
+            workers=s.get("workers", 1) if workers is None else workers,
         )
+        require(type(options["workers"]) is int and options["workers"] >= 1, "invalid worker count")
         n = options["roster"]
         require(
             n and len(n) == len(set(n)) and set(n) <= set(names), "unknown or duplicate employee"
@@ -137,12 +139,13 @@ def run(source, folder, *, days=None, rounds=None, roster=None, env_file=None):
     save_json(
         folder / "results.json",
         dict(
-            format="morpheus-6.2",
+            format="morpheus-6.3",
             initial=initial["sha256"],
             options=options,
             run=actual,
             tape=tape.entries,
             usage=engine.usage(),
+            timings=dict(tape.timings, elapsed=tape.elapsed()),
         ),
     )
     (folder / "results.sha256").write_text(

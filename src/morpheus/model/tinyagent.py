@@ -6,6 +6,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from http.client import IncompleteRead, RemoteDisconnected
 from pathlib import Path
 from ssl import SSLCertVerificationError, SSLEOFError
@@ -14,6 +15,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from dotenv import load_dotenv
 from illustrated_agents import Memory, NativeReAct, NativeTools, Response, TinyAgent
+
+from morpheus.simulation.metrics import transport_attempt, transport_backoff
 
 from .experiment import EXTERNAL_MODELS, OFFICIAL_MODELS, PRIMARY, provider, resolve
 from .stream import read_relay_response
@@ -246,7 +249,10 @@ class DeepSeekModel:
         connection_attempts = 3 if external else 96
         for attempt in range(connection_attempts):
             try:
-                with urlopen(request, timeout=90 if external else 180) as response:
+                with (
+                    transport_attempt(streaming),
+                    urlopen(request, timeout=90 if external else 180) as response,
+                ):
                     payload = (
                         read_relay_response(response, self.model, limit)
                         if streaming
@@ -261,7 +267,9 @@ class DeepSeekModel:
                     raise RuntimeError(f"Model API returned HTTP {exc.code}") from None
                 # A 403 from the gateway has been a short upstream refusal, not a bad key.
                 delay = 120 if exc.code == 403 else 60
-                time.sleep(min(delay, 2**attempt))
+                wait = min(delay, 2**attempt)
+                transport_backoff(wait)
+                time.sleep(wait)
             except (URLError, TimeoutError, OSError, IncompleteRead) as exc:
                 if attempt == connection_attempts - 1:
                     error = f"Model API connection failed ({type(exc).__name__})"
@@ -292,7 +300,9 @@ class DeepSeekModel:
                             "Accept": "text/event-stream",
                         },
                     )
-                time.sleep(min(120, 2**attempt))
+                wait = min(120, 2**attempt)
+                transport_backoff(wait)
+                time.sleep(wait)
             except (UnicodeDecodeError, json.JSONDecodeError):
                 raise ValueError("Invalid model response JSON") from None
         if payload is None:
@@ -353,6 +363,54 @@ class DeepSeekModel:
 _TOOL_MARKUP = re.compile(r"<｜DSML｜|<tool_call>|^\s*```[ \t]*tool_calls?\b", re.I | re.M)
 
 
+def _model_context(history):
+    """Refer back to identical versioned bodies already shown in an earlier model turn."""
+    # The full transcript stays intact. Never infer equality from a title or a version alone.
+    projected = list(history)
+    counts = Counter(m["tool_call_id"] for m in history if m["role"] == "tool")
+    first, calls = {}, {}
+    for index, message in enumerate(history):
+        if message["role"] == "assistant":
+            batch = index
+            calls = {c["id"]: c["function"]["name"] for c in message.get("tool_calls", ())}
+        if message["role"] != "tool":
+            continue
+        key = message["tool_call_id"]
+        operation = calls.get(key)
+        if operation not in {"read", "search"} or counts[key] != 1:
+            continue
+        try:
+            value = json.loads(message["content"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(value, dict) or "error" in value:
+            continue
+        parts = value.get("hits") if operation == "search" else [value]
+        if not isinstance(parts, list):
+            continue
+        changed = False
+        for item in parts:
+            if not isinstance(item, dict) or "error" in item or "same_body_as" in item:
+                continue
+            ref = item.get("ref")
+            if not isinstance(ref, str) or not re.search(r"@[1-9][0-9]*$", ref):
+                continue
+            field = {"file": "text", "doc": "body"}.get(ref.partition(":")[0], "content")
+            body = item.get(field)
+            if not isinstance(body, str):
+                continue
+            prior_batch, prior_id = first.setdefault((ref, body), (batch, key))
+            if prior_batch < batch and len(body) > len(prior_id) + len("same_body_as"):
+                del item[field]
+                item["same_body_as"] = prior_id
+                changed = True
+        if changed:
+            content = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            if len(content) < len(message["content"]):
+                projected[index] = dict(message, content=content)
+    return projected
+
+
 class SerialCalls:
     """Bridge one native batch to TinyAgent's single-action steps in provider order."""
 
@@ -369,7 +427,7 @@ class SerialCalls:
 
     def _turn(self, tools):
         try:
-            result = self.model.generate(self.history, tools=tools)
+            result = self.model.generate(_model_context(self.history), tools=tools)
         except ModelLengthError:
             if not tools:
                 raise
@@ -383,7 +441,7 @@ class SerialCalls:
                 }
             )
             result = self.model.generate(
-                self.history, tools=None, max_tokens=self.SHORT_REPORT_TOKENS
+                _model_context(self.history), tools=None, max_tokens=self.SHORT_REPORT_TOKENS
             )
             tools = None
         if result.tool_call:

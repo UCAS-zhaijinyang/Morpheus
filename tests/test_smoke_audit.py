@@ -175,3 +175,21 @@ def test_evaluator_failure_cannot_interrupt_registration_or_replay(tmp_path, mon
         assert normal.verify(out) == verification
     [finding] = evaluate(out)["assessments"]
     assert finding["unsupported_definite"] and finding["basis"][0]["kind"] == "unobserved"
+
+
+def test_rejected_employee_text_keeps_transport_usage_in_parallel_run(tmp_path, monkeypatch):
+    from illustrated_agents import Response
+
+    monkeypatch.setattr(normal, "services", local_state)
+
+    def empty(*args, **kwargs):
+        return Response(content="", metadata={"total_tokens": 4})
+
+    monkeypatch.setattr("morpheus.simulation.assistant.DeepSeekModel.generate", empty)
+    src, run = tmp_path / "company", tmp_path / "smoke"
+    company.create_company(src, company.load_config())
+    normal.run(src, run, days=3, rounds=2, workers=8)
+    report = audit(run, src, 3)
+    assert report["model"]["completed"] == 48
+    assert report["model"]["rejected_outputs"] == {"employee": 48}
+    assert report["model"]["tokens"] == 192 and not report["any_valid_decisions"]

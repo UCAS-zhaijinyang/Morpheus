@@ -205,7 +205,7 @@ def test_real_services_replay_without_model_or_network(tmp_path, monkeypatch):
     monkeypatch.setattr(normal, "CompanyModel", Probe)
     source, out = tmp_path / "company", tmp_path / "result"
     company.create_company(source, company.load_config())
-    summary = normal.run(source, out, days=2, rounds=1, roster=["supops-1", "sre-3"])
+    summary = normal.run(source, out, days=2, rounds=1, roster=["supops-1", "sre-3"], workers=1)
     assert summary["metrics"]["confirmed"] == 4
     raw = json.loads((out / "results.json").read_bytes())
     later = next(e for e in raw["run"]["events"] if e["day"] == 2 and e["uid"] == "sre-3")

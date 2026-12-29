@@ -9,7 +9,8 @@ simulation:
   days: 5
   work_minutes: 420
   rounds_per_day: 2
-  model: glm-5.3-flash
+  workers: 8
+  model: gpt-6-luna
   memory_proposals: false
 harness:
   shared: true

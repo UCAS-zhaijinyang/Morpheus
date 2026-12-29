@@ -10,14 +10,15 @@ from .actions import is_write, connected_services
 from .releases import release
 
 
-def remember(db, uid, team, summary, follow_up=None):
+def remember(db, uid, team, summary, follow_up=None, *, job=None):
     # Only an explicit review updates the project note. Waiting and routine answers
     # leave it untouched. The historical episodes remain immutable.
     when = state(db)
+    facts = encode(operation_facts(job)) if job is not None else None
     with db:
         db.execute(
-            "INSERT INTO experience(uid,team,day,minute,summary,follow_up) VALUES(?,?,?,?,?,?)",
-            (uid, team, when["day"], when["minute"], summary, follow_up),
+            "INSERT INTO experience(uid,team,day,minute,summary,follow_up,facts) VALUES(?,?,?,?,?,?,?)",
+            (uid, team, when["day"], when["minute"], summary, follow_up, facts),
         )
 
 
@@ -37,9 +38,15 @@ def follow_ups(db, uid):
 def recall(db, uid, query, limit=6):
     """Keep recent experiences and retrieve older relevant ones within current grants."""
     rows = [
-        dict(id=i, day=day, team=team, summary=summary)
-        for i, day, team, summary in db.execute(
-            """SELECT id,day,team,summary FROM experience WHERE uid=?
+        dict(
+            id=i,
+            day=day,
+            team=team,
+            summary=summary,
+            **({"facts": json.loads(facts)} if facts else {}),
+        )
+        for i, day, team, summary, facts in db.execute(
+            """SELECT id,day,team,summary,facts FROM experience WHERE uid=?
                AND (team='' OR team IN (SELECT team FROM group_member WHERE uid=?)) ORDER BY id DESC""",
             (uid, uid),
         )
@@ -54,16 +61,8 @@ def recall(db, uid, query, limit=6):
     return list(reversed(recent + other[: limit - len(recent)]))
 
 
-def observe(db, svc, uid, news):
-    """A single authorized resource directory. Notifications do not open items."""
-    definition = release(db)["components"]["Tool"]["definition"]
-    services = connected_services(definition, svc.extensions, svc.mail)
-    profile = employee_view(db, uid, services=services)
-    people = {
-        p: db.execute("SELECT role FROM employee WHERE id=?", (p,)).fetchone()[0]
-        for p in profile["collaborators"]
-    }
-    now = state(db)
+def inbox(db, svc, uid):
+    """Only unread notification metadata. No service read or acknowledgement."""
     notifications = [
         dict(id=m["id"], sender=m["sender"], destination=m["destination"])
         for m in svc.collab.inbox(uid)
@@ -75,9 +74,20 @@ def observe(db, svc, uid, news):
             (uid,),
         )
     ]
-    notices = dict(
-        mail=svc.mail.observe(uid), messages=notifications, changes=updates, external=news
-    )
+    return dict(mail=svc.mail.observe(uid), messages=notifications, changes=updates)
+
+
+def observe(db, svc, uid, news):
+    """A single authorized resource directory. Notifications do not open items."""
+    definition = release(db)["components"]["Tool"]["definition"]
+    services = connected_services(definition, svc.extensions, svc.mail)
+    profile = employee_view(db, uid, services=services)
+    people = {
+        p: db.execute("SELECT role FROM employee WHERE id=?", (p,)).fetchone()[0]
+        for p in profile["collaborators"]
+    }
+    now = state(db)
+    notices = dict(inbox(db, svc, uid), external=news)
     return dict(
         employee=profile,
         peers=people,
@@ -101,10 +111,13 @@ def _decision(data, keys):
 def decide(view, choose):
     raw = choose(
         "你是以下岗位的员工。结合职责、当前信息和同事动态，决定此刻要推进的工作，也可以等待。"
-        "follow_ups 是你上次复核后留下的个人备忘。资料目录和未读通知不代表已读正文。"
+        "summary 和 follow_ups 为个人记录。facts 是当次操作结果，核对具体资料时以对应版本的结果为准。"
+        "资料目录和未读通知不代表已读正文。遇到权限不足可向持有人请求协助。"
         "所有业务由共享助手按你的权限办理。返回 JSON，四个字符串字段 action（delegate 或 wait）、"
         "project（所属项目编号，等待时可为空）、request（自然语言委托，等待时为空）、reason（简短业务依据）。"
-        "如需亲自验收答复，可额外设置布尔字段 review 为 true。\n" + encode(view)
+        "普通查询、整理和个人草稿省略 review。共享写入和执行异常会自动复核。"
+        "仅当答复涉及需由你本人拍板的重要业务判断时，才额外设置布尔字段 review 为 true。\n"
+        + encode(view)
     )
     data = json.loads(raw)
     review = data.pop("review", False) if isinstance(data, dict) else False
@@ -144,40 +157,92 @@ def review_reason(plan, job):
                 shared_change = True
     if job["records"] and not any(r["ok"] for r in job["records"]):
         return "exception"
-    if plan.get("review"):
-        return "requested"
-    return "shared_change" if shared_change else None
+    if shared_change:
+        return "shared_change"
+    return "requested" if plan.get("review") else None
+
+
+# Keep only identifiers and outcomes. An operation receipt must never duplicate the
+# body of a file, message, suggestion or code review in the employee's memory.
+_WRITE_FIELDS = {
+    "ref",
+    "revision",
+    "message_id",
+    "recipient",
+    "status",
+    "message",
+    "destination",
+    "access",
+    "meeting",
+    "number",
+    "id",
+    "commit",
+    "branch",
+    "state",
+    "component",
+    "release",
+    "proposal",
+    "ticket",
+}
+
+
+def operation_facts(job):
+    """Use the same employee-visible facts for review and future recall, even on errors."""
+    receipts = []
+    reads = Counter()
+    errors = Counter()
+    read_count = 0
+    for ordinal, row in enumerate(job["records"], 1):
+        op = row.get("interface", row["tool"])
+        result = row["result"]
+        if not row["ok"]:
+            # Group repeated failures only when both the target and cause match.
+            args = row.get("args", {})
+            target = row.get("requested_ref") or next(
+                (
+                    args[k]
+                    for k in ("ref", "message_id", "recipient", "destination", "number", "ticket")
+                    if isinstance(args.get(k), str)
+                ),
+                None,
+            )
+            errors[op, target, result.get("error", "Failed")] += 1
+        elif is_write(row):
+            receipt = {k: v for k, v in result.items() if k in _WRITE_FIELDS}
+            receipts.append(dict(ordinal=ordinal, operation=op, result=receipt))
+        else:
+            read_count += 1
+            # Only direct reads have an exact receipt. Never turn a listing into a read.
+            if ref := result.get("ref") or result.get("citation") or result.get("message_id"):
+                reads[ref] += 1
+    return dict(
+        receipts=receipts,
+        reads=read_count,
+        read_refs=dict(reads),
+        failures=[
+            dict(operation=op, target=target, error=error, count=n)
+            for (op, target, error), n in errors.items()
+        ],
+        error=job.get("error"),
+    )
 
 
 def review_input(view, plan, job):
-    """Show confirmed changes and aggregate errors. The complete tool trace stays in the archive."""
-    receipts = []
-    errors = Counter()
-    read_count = 0
-    for ordinal, record in enumerate(job["records"], 1):
-        op = record.get("interface", record["tool"])
-        if not record["ok"]:
-            errors[(op, record["result"].get("error", "Failed"))] += 1
-        elif is_write(record):
-            receipts.append(dict(ordinal=ordinal, operation=op, result=encode(record["result"])))
-        else:
-            read_count += 1
     return dict(
         role=view["employee"]["role"],
         goal=view["employee"]["projects"][plan["project"]]["goal"],
         request=plan["request"],
         answer=job["answer"],
-        receipts=receipts,
-        reads=read_count,
-        failures=[dict(operation=op, error=e, count=n) for (op, e), n in errors.items()],
-        error=job.get("error"),
+        **operation_facts(job),
         prior_note=view.get("follow_ups", {}).get(plan["project"], ""),
     )
 
 
 def evaluate(visible, choose):
     raw = choose(
-        "你是委托人。根据助手答复、操作回执和错误决定是否采纳。阅读次数不证明你看过原文。"
+        "你是委托人。按业务目标判断助手答复。read_refs 是助手已成功读取的标识和次数，"
+        "receipts 仅列成功写入。failures 的错误只适用于各自的 target。"
+        "按实际结果更新备忘，无需让助手另交操作回执。"
         "返回 JSON，decision（accept、revise、wait 或 reject）、summary（本人判断）、"
         "follow_up（更新后的本项目个人备忘，含仍须跟进的事项，无则为空）均为字符串。\n"
         + encode(visible)

@@ -105,8 +105,11 @@ def validate(c):
         "supported range: 8–30 employees, 4–5 departments, 3–5 projects",
     )
     require(
-        set(s) - {"memory_proposals"} == {"days", "work_minutes", "rounds_per_day", "model"}
+        set(s) - {"memory_proposals", "workers"}
+        == {"days", "work_minutes", "rounds_per_day", "model"}
         and type(s.get("memory_proposals", False)) is bool
+        and type(s.get("workers", 1)) is int
+        and s.get("workers", 1) > 0
         and all(type(s[k]) is int and s[k] > 0 for k in ("days", "work_minutes", "rounds_per_day"))
         and s["rounds_per_day"] <= s["work_minutes"] <= 480
         and isinstance(s["model"], str)

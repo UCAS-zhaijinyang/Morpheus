@@ -4,6 +4,7 @@ from copy import deepcopy
 from functools import wraps
 import inspect
 import json
+from time import monotonic
 
 from illustrated_agents import NativeTools
 
@@ -35,6 +36,7 @@ def build_tools(
     *,
     mail=None,
     extensions=(),
+    on_action=None,
 ) -> NativeTools:
     """Share definitions within the release, not observations across delegations."""
     tools = NativeTools()
@@ -82,6 +84,7 @@ def build_tools(
 
             @wraps(func)
             def call(*args, **kwargs):
+                started = monotonic()
                 placeholder = (
                     not signature.parameters
                     and not args
@@ -93,6 +96,7 @@ def build_tools(
                 except TypeError:
                     params = None
                 name, handler, source = func.__name__, func, kind
+                requested_ref = params.get("ref") if routed and params else None
                 error = None
                 if params is None or any(
                     not isinstance(v, str) or not v.strip() for v in params.values()
@@ -120,6 +124,7 @@ def build_tools(
                     name = "search_materials"
                 if not error and not can_disclose(db, name, params):
                     error = "Original account identifiers cannot be shared"
+                interrupted = None
                 if error:
                     result = {"error": error}
                 else:
@@ -127,13 +132,39 @@ def build_tools(
                         result = handler(**params)
                     except PermissionError:
                         result = {"error": "Resource unavailable to this employee"}
+                    except OSError as exc:
+                        # Preserve the attempt, with no speculative confirmation or retransmission.
+                        interrupted = exc
+                        result = {"error": "Service operation unconfirmed"}
                 if routed and "error" not in result:
                     resources.attach_ref(name, result, ref)
+                elif (
+                    routed
+                    and requested_ref
+                    and result.get("error")
+                    in {
+                        "No read access",
+                        "Missing file version",
+                        "Resource unavailable to this employee",
+                        "Use an exact resource ref and revision from the catalog",
+                        "Stale file base",
+                    }
+                ):
+                    result = dict(
+                        result,
+                        requested_ref=requested_ref,
+                        hint="Check the current catalog or search. Use a returned ref verbatim. Ask the owner for access if needed.",
+                    )
                 provenance.capture(db, context, name, params or {}, result, len(records) + 1)
                 records.append(
                     {
                         **context,
                         "tool": name,
+                        **(
+                            {"requested_ref": requested_ref}
+                            if isinstance(requested_ref, str)
+                            else {}
+                        ),
                         **({"interface": func.__name__} if name != func.__name__ else {}),
                         "component": component,
                         "revision": components[component]["revision"],
@@ -144,6 +175,10 @@ def build_tools(
                         "result": deepcopy(result),
                     }
                 )
+                if on_action is not None:
+                    on_action(started)
+                if interrupted is not None:
+                    raise interrupted
                 return json.loads(json.dumps(result, sort_keys=True))
 
             if service:

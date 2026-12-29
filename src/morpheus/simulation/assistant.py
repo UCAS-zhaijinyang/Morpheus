@@ -1,5 +1,7 @@
 """The single TinyAgent boundary for personal decisions and company delegations."""
 
+from copy import deepcopy
+from threading import Lock
 import re
 import time
 import logging
@@ -9,6 +11,7 @@ from morpheus.world.provenance import contacts
 from .workspace import spaces
 from morpheus.model.tinyagent import RelayUnavailable, RelayCertificateError
 from .actions import build_tools, connected_services
+from .metrics import model_request_id, transport_usage
 from .storage import encode, digest, require
 from .releases import begin, provenance
 from .snapshot import employee_view
@@ -21,6 +24,7 @@ class CompanyModel:
         self.backend = DeepSeekModel(model=name, thinking=False, max_tokens=4096)
         self.limit = max_calls
         self.calls = []
+        self._lock = Lock()
         self.identity = harness_text_provenance(name)
 
     def _request(self, row, messages, tools, kwargs):
@@ -41,10 +45,26 @@ class CompanyModel:
                 time.sleep(delay)
 
     def generate(self, messages, tools=None, **kwargs):
-        if self.limit is not None:
-            require(len(self.calls) < self.limit, "model request limit reached")
         row = {"request": digest([messages, tools]), "status": "incomplete"}
-        self.calls.append(row)
+        request_id = model_request_id.get()
+        if request_id is not None:
+            require(type(request_id) is int and request_id > 0, "invalid model request ID")
+            row["request_id"] = request_id
+        # Publish one placeholder, then replace it atomically. No lock spans a wire call.
+        with self._lock:
+            index = len(self.calls)
+            if self.limit is not None:
+                require(index < self.limit, "model request limit reached")
+            self.calls.append(row.copy())
+        row.update(
+            transport_attempts=0,
+            stream_attempts=0,
+            transport_seconds=0.0,
+            transport_backoff_seconds=0,
+            transport_failures={},
+        )
+        started = time.monotonic()
+        token = transport_usage.set(row)
         try:
             result = self._request(row, messages, tools, kwargs)
         except (ValueError, RuntimeError, OSError) as exc:
@@ -64,9 +84,16 @@ class CompanyModel:
                 }.get(str(exc), "provider_error"),
             )
             raise
-        info = result.metadata or {}
-        row.update(status="ok", tokens=info.get("total_tokens"), backend=info.get("backend"))
-        return result
+        else:
+            info = result.metadata or {}
+            row.update(status="ok", tokens=info.get("total_tokens"), backend=info.get("backend"))
+            return result
+        finally:
+            transport_usage.reset(token)
+            row["elapsed_seconds"] = round(time.monotonic() - started, 6)
+            row["transport_seconds"] = round(row["transport_seconds"], 6)
+            with self._lock:
+                self.calls[index] = row
 
     def choose(self, prompt):
         raw = run_agent(
@@ -78,24 +105,36 @@ class CompanyModel:
         return wrapped[1] if wrapped else raw
 
     def usage(self):
+        with self._lock:
+            rows = deepcopy(self.calls)
+        rows.sort(key=lambda row: row.get("request_id", 0))
         return {
-            "identity": self.identity,
-            "calls": len(self.calls),
+            "identity": self.identity.copy(),
+            "calls": len(rows),
             "max_tokens": self.backend.max_tokens,
-            "reported_tokens": sum(row.get("tokens") or 0 for row in self.calls),
-            "completed": sum(r["status"] == "ok" for r in self.calls),
-            "requests": self.calls,
+            "reported_tokens": sum(row.get("tokens") or 0 for row in rows),
+            "completed": sum(r["status"] == "ok" for r in rows),
+            "failed": sum(r["status"] == "failed" for r in rows),
+            "requests": rows,
         }
 
 
 class Observations:
     """Record evidence delivered between model turns, including reads from a real inbox."""
 
-    def __init__(self, db, model, records):
+    def __init__(self, db, model, records, incoming=None):
+        self.incoming = incoming
         self.db, self.model, self.records = db, model, records
         self.position = 0
 
     def generate(self, messages, tools=None, **kwargs):
+        if self.incoming and (updates := self.incoming()):
+            # A fresh view of pending changes, only on existing model turns.
+            # Do not copy it into the employee's persistent conversation.
+            messages = [
+                *messages,
+                dict(role="user", content="委托期间新增的未读通知（仅元数据）" + encode(updates)),
+            ]
         reply = self.model.generate(messages, tools, **kwargs)
         contacts(self.db, self.records, self.position)
         self.position = len(self.records)
@@ -113,6 +152,8 @@ def delegate(
     mail=None,
     observations=(),
     extensions=(),
+    on_action=None,
+    incoming=None,
 ):
     pin = begin(db, employee, work_id, delegation_id)
     components = pin["components"]
@@ -123,12 +164,22 @@ def delegate(
     service = connected_services(components["Tool"]["definition"], extensions, mail)
     components["Tool"]["definition"] = service
     records, transcript, execution = [], [], {}
+    result = {
+        **identity,
+        "revisions": definitions,
+        "origins": origins,
+        "request": request,
+        "records": records,
+        "execution": execution,
+        "transcript": transcript,
+    }
     tools = build_tools(
         db,
         pin,
         records,
         mail=mail,
         extensions=extensions,
+        on_action=(lambda start: on_action(result, start)) if on_action else None,
     )
     profile = employee_view(db, employee, services=service)
     template = components["Prompt"]["definition"]["template"]
@@ -146,25 +197,19 @@ def delegate(
         "本人当前可见通知": list(observations),
     }
     task = (
-        "岗位与可用资料（目录只列标识和标题，读取时使用完整标识）："
+        "读取资料时直接使用目录或检索返回的完整 ref。R 开头的资料需精确版本。"
+        "他人发来的链接不授予权限，无法读取时可以请持有人共享获准内容。"
+        "same_body_as 表示正文与本次委托中指定的工具调用结果相同。"
+        "先核实可见目录，避免反复猜路径和版本。通知和标题仅为线索。\n岗位与可用资料："
         + encode(context)
         + "\n员工委托："
         + request
     )
-    result = {
-        **identity,
-        "revisions": definitions,
-        "origins": origins,
-        "request": request,
-        "records": records,
-        "execution": execution,
-        "transcript": transcript,
-    }
     try:
         answer = run_agent(
             template,
             task,
-            Observations(db, model, records),
+            Observations(db, model, records, incoming),
             tools=tools,
             transcript=transcript,
             execution=execution,

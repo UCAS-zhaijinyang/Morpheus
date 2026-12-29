@@ -1,8 +1,10 @@
-# Morpheus 6.2
+# Morpheus 6.3
 
 Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人可见的信息决定要推进什么工作，员工也可以等待。助手在当前员工的权限内选择工具或直接作答。共享写入、异常和员工要求验收的结果会进入复核，普通查询直接记入个人经历。
 
 调度参考了 RecAgent 的[逐轮激活](https://github.com/RUC-GSAI/YuLan-Rec/blob/fff935570079502d5a17509b0baf590becd1eaab/simulator.py#L840-L885)、[角色决策](https://github.com/RUC-GSAI/YuLan-Rec/blob/fff935570079502d5a17509b0baf590becd1eaab/agents/recagent.py#L407-L480)和[个人记忆检索](https://github.com/RUC-GSAI/YuLan-Rec/blob/fff935570079502d5a17509b0baf590becd1eaab/agents/recagent_memory.py#L823-L839)。这里保留企业角色与共享助手两层决策。运行时不依赖 RecAgent。
+
+默认企业使用 `gpt-6-luna`，同轮最多 8 名员工并发工作。员工独立等待模型响应，协调线程按实际执行顺序处理工具操作和版本校验。可用 `--workers 1` 做串行对照。详见[并发与重放](docs/normal.md#并发与重放)。
 
 ## 使用
 
@@ -26,13 +28,13 @@ py=.venv/bin/python
 
 ## 源码导航
 
-- 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[employees.py](src/morpheus/simulation/employees.py)
+- 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[scheduler.py](src/morpheus/simulation/scheduler.py)、[employees.py](src/morpheus/simulation/employees.py)
 
 - 共享助手 · [assistant.py](src/morpheus/simulation/assistant.py)、[actions.py](src/morpheus/simulation/actions.py)、[retrieval.py](src/morpheus/simulation/retrieval.py)、[releases.py](src/morpheus/simulation/releases.py)、[maintenance.py](src/morpheus/simulation/maintenance.py)、[experience.py](src/morpheus/simulation/experience.py)
 
 - 业务服务 · [resources.py](src/morpheus/simulation/resources.py)、[services.py](src/morpheus/simulation/services.py)、[workspace.py](src/morpheus/simulation/workspace.py)、[development.py](src/morpheus/simulation/development.py)、[browser.py](src/morpheus/simulation/browser.py)、[collaboration.py](src/morpheus/simulation/collaboration.py)、[matrix.py](src/morpheus/simulation/matrix.py)、[calendar_service.py](src/morpheus/simulation/calendar_service.py)、[greenmail.py](src/morpheus/simulation/greenmail.py)、[correspondence.py](src/morpheus/simulation/correspondence.py)
 
-- 记录、重放与离线评价 · [evaluation.py](src/morpheus/evaluation.py)、[snapshot.py](src/morpheus/simulation/snapshot.py)、[storage.py](src/morpheus/simulation/storage.py)、[recording.py](src/morpheus/simulation/recording.py)
+- 记录、重放与离线评价 · [evaluation.py](src/morpheus/evaluation.py)、[snapshot.py](src/morpheus/simulation/snapshot.py)、[storage.py](src/morpheus/simulation/storage.py)、[recording.py](src/morpheus/simulation/recording.py)、[metrics.py](src/morpheus/simulation/metrics.py)
 
 - 模型与检索依赖 · [__init__.py](src/morpheus/__init__.py)、[__init__.py](src/morpheus/model/__init__.py)、[experiment.py](src/morpheus/model/experiment.py)、[stream.py](src/morpheus/model/stream.py)、[tinyagent.py](src/morpheus/model/tinyagent.py)、[__init__.py](src/tinyrag/__init__.py)、[__init__.py](src/tinyrag/searcher/__init__.py)
 

@@ -128,7 +128,7 @@ def search(db, uid, available, sources, query):
 
 
 def read(ref: str):
-    """Read the exact ref from the catalog or search. For files and documents @latest also works."""
+    """Copy the full ref from the catalog or search. Only file: and doc: allow @latest. An R identifier needs its exact @version."""
     if re.fullmatch(r"R[0-9]{9}@[1-9][0-9]*", ref):
         return "read_file", dict(ref=ref)
     parts = _parse(ref)

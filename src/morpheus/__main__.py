@@ -1,4 +1,4 @@
-"""Morpheus 6.2. Only run contacts the selected model and local enterprise services."""
+"""Morpheus 6.3. Only run contacts the selected model and local enterprise services."""
 
 import argparse
 from contextlib import closing
@@ -23,6 +23,9 @@ def main(argv=None):
             sub.add_argument("--company", type=Path, required=True)
             sub.add_argument("--env-file", type=Path)
             sub.add_argument("--days", type=int)
+            sub.add_argument(
+                "--workers", type=int, help="maximum active employees, 1 for serial execution"
+            )
             sub.add_argument("--rounds", type=int, help="observations per employee per day")
             sub.add_argument(
                 "--employee", action="append", help="restrict this pilot to these employee IDs"
@@ -43,6 +46,7 @@ def main(argv=None):
                 args.folder,
                 days=args.days,
                 rounds=args.rounds,
+                workers=args.workers,
                 roster=args.employee,
                 env_file=args.env_file,
             )

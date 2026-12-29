@@ -1,6 +1,7 @@
 """Run employee work through the company Harness. Replay substitutes model and wire I/O only."""
 
 from copy import deepcopy
+from time import monotonic
 from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
@@ -18,15 +19,41 @@ class Tape:
         self.replaying = entries is not None
         self.entries = entries if self.replaying else []
         self.position = 0
+        self.actor = None
+        self.schedule = None
+        self.started = monotonic()
+        self.timings = {"model": [], "tools": [], "employees": []}
+
+    def elapsed(self):
+        return round(monotonic() - self.started, 6)
+
+    def tool_completed(self, job, started):
+        if not self.replaying:
+            row = job["records"][-1]
+            self.timings["tools"].append(
+                dict(
+                    delegation_id=job["delegation_id"],
+                    ordinal=len(job["records"]),
+                    tool=row["tool"],
+                    start=round(started - self.started, 6),
+                    end=self.elapsed(),
+                )
+            )
 
     def call(self, kind, args, run):
         header = {"kind": kind, "input": digest(args)}
+        if self.actor is not None:
+            header["actor"] = self.actor
+        if self.schedule is not None and kind in {"employee", "assistant", "employee_review"}:
+            run = self.schedule(header, run)
+        # Append only completed turns. Other employees may have made progress while
+        # this actor was waiting, including issuing service calls in the meantime.
         if self.replaying:
             if self.position >= len(self.entries):
                 raise LookupError("missing recorded operation")
             row = self.entries[self.position]
             self.position += 1
-            if any(row[k] != v for k, v in header.items()):
+            if any(row.get(k) != v for k, v in header.items()):
                 raise LookupError("operation or input differs during replay")
             if "failure" in row:
                 _raise(row["failure"])

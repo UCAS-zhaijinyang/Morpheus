@@ -8,3 +8,4 @@ Radicale==3.9.4
 passlib==1.9.6
 vobject==0.9.13
 playwright==1.55.0
+greenlet==3.5.6
