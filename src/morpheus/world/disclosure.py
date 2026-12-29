@@ -19,6 +19,8 @@ WRITES = frozenset(
         "open_pull",
         "review_pull",
         "publish_component",
+        "propose_memory",
+        "review_memory",
     }
 )
 

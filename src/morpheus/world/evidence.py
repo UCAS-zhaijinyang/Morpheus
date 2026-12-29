@@ -141,6 +141,15 @@ def render(db, config):
     return out
 
 
+def excerpt(db, uid, ref):
+    """Canonical quote for voluntary forwarding. Never include the customer account."""
+    row = db.execute(
+        "SELECT fields FROM current_material WHERE employee=? AND ref=? AND ticket IS NOT NULL",
+        (uid, ref),
+    ).fetchone()
+    return encode(dict(ref=ref, fields=json.loads(row[0]))) if row else None
+
+
 def transferable(db, sender, recipient, ref):
     """A recipient can receive a restricted projection, never the sender's raw account field."""
     row = db.execute(

@@ -9,19 +9,85 @@ from tinyrag.searcher.bm25_recall.rank_bm25 import BM25Okapi
 RESOURCE_ID = re.compile(r"(?<![a-z0-9])r[0-9]{9}(?![a-z0-9])")
 
 
+# A case ID identifies an object, not a reusable practice. Keep these rules
+# separate from RAG, where the very same identifiers are exact search keys.
+_MEMORY_ID = re.compile(
+    r"(?<![a-z0-9])(?:r[0-9]+(?:@[0-9]+)?|[a-z]+-[0-9]+(?:-[a-z0-9]+)*)(?![a-z0-9])"
+)
+_MEMORY_WORD = re.compile(r"[a-z][a-z0-9]*|[\u3400-\u9fff]+")
+# Small, inspectable domain vocabulary. No model, external index or stored case facts.
+_CONCEPTS = (
+    ("告警", "报警", "警报", "alert", "alarm"),
+    ("时间窗", "时间段", "发生时段", "时段范围"),
+    ("接入关系", "接入记录", "接入节点", "节点关系", "部署关系", "部署记录", "部署状态"),
+    ("账期", "结算期", "结算周期", "计费周期", "billing"),
+    ("监控升级", "升级通知", "升级公告", "升级组"),
+    ("送达回执", "投递回执", "送达确认", "投递确认"),
+    ("客户反馈", "用户反馈", "客户报障", "客户投诉"),
+    ("去重", "重复反馈", "重复上报", "重复计数"),
+    ("合并请求", "拉取请求", "pr"),
+    ("回归验证", "回归测试", "regression"),
+    ("生产环境", "线上环境", "正式环境"),
+)
+
+
+# Scheduling metadata and generic search instructions carry little topic information.
+_NOISE = {"day", "rev", "项目", "经验", "相关", "查询", "流程", "记录", "情况"}
+
+
+def _concepts(words):
+    return {
+        i
+        for i, aliases in enumerate(_CONCEPTS)
+        if any(alias == w if alias.isascii() else alias in w for alias in aliases for w in words)
+    }
+
+
 def recall_shared(memory, query):
-    """Match all keywords within one visible note. Never pool evidence across projects."""
-    words = query.strip().casefold().split()
+    """Search a pre-authorized projection, scoring each note independently."""
+    projects = memory.get("projects", {})
+    query = query.casefold().strip()
+    scopes = {team.casefold(): team for team in projects}
+    if query in scopes:
+        team = scopes[query]
+        return [(team, note) for note in projects[team]]
+    words = _MEMORY_WORD.findall(_MEMORY_ID.sub(" ", query))
+    selected = {scopes[w] for w in words if w in scopes}
+    words = list(
+        dict.fromkeys(w for w in words if w not in scopes and w not in _NOISE and len(w) > 1)
+    )
     if not words:
         return []
+
     notes = [(None, text) for text in memory["entries"]]
-    for team, entries in sorted(memory.get("projects", {}).items()):
-        notes.extend((team, text) for text in entries)
-    return [
-        (team, text)
-        for team, text in notes
-        if all(word == team or word in text.casefold() for word in words)
-    ]
+    for team in sorted(selected or projects):
+        notes.extend((team, text) for text in projects[team])
+    features = [(word, set(terms(word)), _concepts([word])) for word in words]
+    ranked = []
+    for team, text in notes:
+        body = _MEMORY_ID.sub(" ", text.casefold())
+        tokens = _MEMORY_WORD.findall(body)
+        lexical, concepts = set(terms(body)), _concepts(tokens)
+        scores = []
+        for word, grams, topics in features:
+            if word in tokens or (not word.isascii() and word in body):
+                scores.append(1.0)
+            else:
+                overlap = len(grams & lexical) / len(grams)
+                semantic = len(topics & concepts) / len(topics) if topics else 0
+                scores.append(max(overlap, 0.85 * semantic))
+        # Explicit scope supports a topical match but cannot create one by itself.
+        if max(scores) > 0.5 and team in selected:
+            scores.append(1.0)
+        score = sum(scores) / len(scores)
+        # A weak coincidence must not force a response. Prefer exact matches
+        # and preserve publication order for ties, including on archive replay.
+        if score > 0.5:
+            ranked.append((score, (team, text)))
+    ranked.sort(key=lambda hit: -hit[0])
+    if ranked and ranked[0][0] == 1:
+        return [note for score, note in ranked if score == 1]
+    return [note for _, note in ranked]
 
 
 def terms(text):

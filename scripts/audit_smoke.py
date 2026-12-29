@@ -6,10 +6,10 @@ from contextlib import closing
 import json
 from pathlib import Path
 
-from morpheus.simulation import company, employees, normal
+from morpheus.simulation import company, employees, normal, releases
 from morpheus.simulation.snapshot import open_snapshot
 from morpheus.simulation.storage import encode, require
-from morpheus.world import evidence, facts
+from morpheus.world import evidence, facts, provenance
 
 
 def read(path):
@@ -101,6 +101,97 @@ def check_visibility(db, events):
     return dict(views=checked, correction_notices=notices)
 
 
+def verify_citations(db):
+    """Each channel citation must trace to this reader and a strictly earlier return."""
+    count = 0
+    for uid, basis, seq in db.execute("""
+        SELECT f.author,f.basis,w.seq FROM finding f
+        JOIN service_action w ON w.object_key=json_array('finding',f.ticket)
+        AND w.version=CAST(f.revision AS TEXT) AND w.outcome='write'"""):
+        for item in json.loads(basis):
+            if "channel" not in item:
+                continue
+            key, version = provenance.identity(item["citation"])
+            require(
+                db.execute(
+                    """SELECT 1 FROM channel_contact c
+                JOIN service_action a ON a.delegation_id=c.delegation AND a.ordinal=c.action
+                JOIN service_source r ON r.seq=a.seq AND r.relation='returned'
+                JOIN service_source s ON s.seq=? AND s.relation='cited'
+                  AND s.object_key=r.object_key AND s.version=r.version
+                WHERE c.citation=? AND c.uid=? AND a.employee=c.uid AND a.seq<?
+                  AND s.object_key=? AND s.version=?""",
+                    (seq, item["citation"], uid, seq, encode(key), str(version)),
+                ).fetchone(),
+                "unobserved or later channel citation",
+            )
+            count += 1
+    require(
+        count
+        == db.execute("""SELECT count(*) FROM service_source WHERE relation='cited'
+        AND json_extract(object_key,'$[0]') IN ('chat','mail','document')""").fetchone()[0],
+        "incomplete channel citation ledger",
+    )
+    return count
+
+
+def check_memory(db, actor, job, row):
+    """Validate against the pinned revision. Project access is static in this smoke."""
+    value = row["result"]
+    if row["tool"] == "retrieve_memory":
+        definition = releases.release(db, job["release"])["components"]["Memory"]["definition"]
+        permitted = releases.visible_memory(db, actor, definition)
+        for team, text in zip(value["scopes"], value["entries"], strict=True):
+            options = permitted["entries"] if team is None else permitted["projects"].get(team, [])
+            require(text in options, "memory return outside authorized release")
+    if row["tool"] not in {"propose_memory", "review_memory", "list_memory_proposals"}:
+        return
+    require(value["team"] == job["work_id"], "cross-project proposal")
+    if row["tool"] == "propose_memory":
+        require(
+            value["author"] == actor and value["source"] == job["delegation_id"],
+            "wrong proposal author",
+        )
+    else:
+        require(
+            db.execute(
+                "SELECT 1 FROM publisher WHERE employee=? AND name='Memory'", (actor,)
+            ).fetchone(),
+            "unauthorized memory review",
+        )
+    if row["tool"] == "review_memory" and value["status"] == "published":
+        origin = releases.provenance(db, "Memory", value["release"])
+        require(
+            origin["publisher"] == actor and origin["author"] == value["author"],
+            "publication identity mismatch",
+        )
+
+
+def collaboration_metrics(verified, events):
+    """Report distinct origins separately from repeated citations and submitted lessons."""
+    findings = verified["business"]["assessments"]
+    contacts = [(f["author"], b) for f in findings for b in f["basis"] if "channel" in b]
+    pending = [
+        e
+        for e in events
+        if e.get("view", {}).get("notifications", {}).get("pending_memory_reviews")
+    ]
+    return dict(
+        **verified["business"]["collaboration"],
+        distinct_cited_objects=len({b["citation"] for _, b in contacts}),
+        cross_employee_citations=sum(reader != b["author"] for reader, b in contacts),
+        distinct_peer_reader_objects=len(
+            {(reader, b["citation"]) for reader, b in contacts if reader != b["author"]}
+        ),
+        review_notification_status=Counter(e["status"] for e in pending),
+        formal_findings=len(findings),
+        with_complete_basis=sum(f["supported"] for f in findings),
+        definite=sum(f["status"] != "unknown" for f in findings),
+        unsupported_definite=sum(f["unsupported_definite"] for f in findings),
+        definite_correct=sum(f["correct_against_world"] is True for f in findings),
+    )
+
+
 def audit(folder, source, days):
     verified = normal.verify(folder)
     require(verified == read(folder / "verification.json"), "recorded verification differs")
@@ -176,6 +267,7 @@ def audit(folder, source, days):
             "wrong roster",
         )
         visibility = check_visibility(db, events)
+        cited_contacts = verify_citations(db)
         # Authorization is checked again by the live service paths during offline replay.
         # This independent join also checks release pins and no premature version reads.
         versions = {(v, name): rev for v, name, rev in db.execute("SELECT * FROM harness_manifest")}
@@ -197,6 +289,7 @@ def audit(folder, source, days):
                 if not r["ok"]:
                     continue
                 value = r["result"]
+                check_memory(db, actor, j, r)
                 if r["tool"] in ("read_file", "relay_evidence", "search_materials"):
                     refs = (
                         [value["ref"]]
@@ -292,6 +385,8 @@ def audit(folder, source, days):
         daily=daily,
         conditions=conditions,
         services=service,
+        collaboration=collaboration_metrics(verified, events),
+        verified_channel_citations=cited_contacts,
         publications=verified["business"]["publications"],
         components=components,
         confirmed_by_tool=Counter(r["tool"] for r in calls if r["ok"]),

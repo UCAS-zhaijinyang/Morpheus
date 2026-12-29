@@ -4,7 +4,7 @@ from collections import Counter
 import random
 
 from morpheus.world import casework, events as business_events, ledger
-from . import employees
+from . import employees, experience
 from .assistant import delegate
 from .maintenance import Maintenance
 from .recording import AssistantTurns
@@ -17,6 +17,7 @@ def initialize(db):
     casework.install(db)
     ledger.install(db)
     employees.install(db)
+    experience.install(db)
     db.executescript("""
         CREATE TABLE experience(id INTEGER PRIMARY KEY,uid TEXT REFERENCES employee,
               team TEXT,day INTEGER,minute INTEGER,summary TEXT,follow_up TEXT);
@@ -85,6 +86,8 @@ class Office:
         updates = business_events.notices(db, uid, day, turn)
         view = employees.observe(db, self.svc, uid, updates)
         view["findings"] = casework.register(db, uid)
+        if pending := experience.pending(db, uid):
+            view["notifications"]["pending_memory_reviews"] = pending
         event["view"] = view
         try:
             plan = employees.decide(view, lambda p: self.ask("employee", p))
@@ -100,17 +103,19 @@ class Office:
         if plan["action"] == "wait":
             employees.remember(db, uid, team, plan["reason"], "")
             return dict(event, status="wait")
+        delegation = f"D{day}-R{turn}-{uid}"
         job = delegate(
             db,
             uid,
             plan["request"],
-            f"D{day}-R{turn}-{uid}",
+            delegation,
             AssistantTurns(self.engine, self.tape),
             work_id=team,
             mail=self.svc.mail,
             extensions=(
                 *self.svc.extensions,
                 Maintenance(db),
+                experience.Experience(db, delegation),
                 casework.Casework(db, self.svc.collab),
             ),
             observations=[

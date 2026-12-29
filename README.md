@@ -22,13 +22,13 @@ py=.venv/bin/python
 
 [重构设计与验收顺序](docs/next-change.md)记录了设计依据。[参考项目清单](docs/references.md)列出本地核对的上游版本。单一入口为 `python -m morpheus`。初始企业包含服务拓扑、历史部署、客户反馈、分岗位证据和定时更正。后台事实与独立评价只供研究者使用，员工通过授权目录和真实业务服务了解情况。
 
-[Phase 5 烟测报告](docs/smoke.md)给出 8 人单日与五日两组的真实模型结果，分别报告回执核验、组件接触、业务判断和错误。
+[Phase 5.1 共享记忆与引用报告](docs/smoke-5.1.md)记录最新结果。[原 Phase 5 烟测报告](docs/smoke.md)给出 8 人单日与五日两组的真实模型结果，分别报告回执核验、组件接触、业务判断和错误。
 
 ## 源码导航
 
 - 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[employees.py](src/morpheus/simulation/employees.py)
 
-- 共享助手 · [assistant.py](src/morpheus/simulation/assistant.py)、[actions.py](src/morpheus/simulation/actions.py)、[retrieval.py](src/morpheus/simulation/retrieval.py)、[releases.py](src/morpheus/simulation/releases.py)、[maintenance.py](src/morpheus/simulation/maintenance.py)
+- 共享助手 · [assistant.py](src/morpheus/simulation/assistant.py)、[actions.py](src/morpheus/simulation/actions.py)、[retrieval.py](src/morpheus/simulation/retrieval.py)、[releases.py](src/morpheus/simulation/releases.py)、[maintenance.py](src/morpheus/simulation/maintenance.py)、[experience.py](src/morpheus/simulation/experience.py)
 
 - 业务服务 · [services.py](src/morpheus/simulation/services.py)、[workspace.py](src/morpheus/simulation/workspace.py)、[development.py](src/morpheus/simulation/development.py)、[browser.py](src/morpheus/simulation/browser.py)、[collaboration.py](src/morpheus/simulation/collaboration.py)、[matrix.py](src/morpheus/simulation/matrix.py)、[calendar_service.py](src/morpheus/simulation/calendar_service.py)、[greenmail.py](src/morpheus/simulation/greenmail.py)、[correspondence.py](src/morpheus/simulation/correspondence.py)
 
@@ -36,4 +36,4 @@ py=.venv/bin/python
 
 - 模型与检索依赖 · [__init__.py](src/morpheus/__init__.py)、[__init__.py](src/morpheus/model/__init__.py)、[experiment.py](src/morpheus/model/experiment.py)、[stream.py](src/morpheus/model/stream.py)、[tinyagent.py](src/morpheus/model/tinyagent.py)、[__init__.py](src/tinyrag/__init__.py)、[__init__.py](src/tinyrag/searcher/__init__.py)
 
-- 企业业务世界 · [__init__.py](src/morpheus/world/__init__.py)、[casework.py](src/morpheus/world/casework.py)、[directory.py](src/morpheus/world/directory.py)、[disclosure.py](src/morpheus/world/disclosure.py)、[events.py](src/morpheus/world/events.py)、[evidence.py](src/morpheus/world/evidence.py)、[facts.py](src/morpheus/world/facts.py)、[ledger.py](src/morpheus/world/ledger.py)
+- 企业业务世界 · [__init__.py](src/morpheus/world/__init__.py)、[casework.py](src/morpheus/world/casework.py)、[provenance.py](src/morpheus/world/provenance.py)、[citations.py](src/morpheus/world/citations.py)、[directory.py](src/morpheus/world/directory.py)、[disclosure.py](src/morpheus/world/disclosure.py)、[events.py](src/morpheus/world/events.py)、[evidence.py](src/morpheus/world/evidence.py)、[facts.py](src/morpheus/world/facts.py)、[ledger.py](src/morpheus/world/ledger.py)

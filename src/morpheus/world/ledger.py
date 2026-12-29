@@ -4,6 +4,7 @@ from collections import Counter
 
 from morpheus.simulation.storage import digest, encode, require
 from .disclosure import WRITES
+from . import provenance
 
 
 # Stable object identity and, where applicable, the version confirmed by the service.
@@ -22,6 +23,8 @@ _OBJECTS = {
     "open_pull": ("pull", ("number",), "commit"),
     "review_pull": ("review", ("number", "id"), "commit"),
     "publish_component": ("component", ("component",), "release"),
+    "propose_memory": ("memory_proposal", ("proposal",), "revision"),
+    "review_memory": ("memory_proposal", ("proposal",), "revision"),
     "record_finding": ("finding", ("ticket",), "revision"),
 }
 
@@ -76,7 +79,15 @@ def _sources(job, row):
         refs = row["args"].get("sources", "none")
         if refs != "none":
             for ref in refs.split(","):
-                yield "cited", ["material", ref.strip()], ""
+                obj, version = provenance.identity(ref.strip()) or (["material", ref.strip()], "")
+                yield "cited", obj, version
+    elif tool == "list_memory_proposals":
+        for note in r["proposals"]:
+            yield "returned", ["memory_proposal", note["proposal"]], 1
+    elif tool == "review_memory":
+        yield "reviewed", ["memory_proposal", r["proposal"]], 1
+        if r.get("release"):
+            yield "published", ["component", "Memory"], r["release"]
     elif tool == "search_materials":
         for hit in r["hits"]:
             yield "returned", ["material", hit["ref"]], ""

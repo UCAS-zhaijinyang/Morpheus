@@ -8,6 +8,7 @@ import re
 
 from illustrated_agents import NativeTools
 
+from morpheus.world import evidence, provenance
 from morpheus.world.disclosure import can_disclose
 from .releases import visible_memory
 from .retrieval import TinyRagIndex, recall_shared
@@ -64,6 +65,9 @@ def build_tools(
                         result = func(**params)
                     except PermissionError:
                         result = {"error": "Resource unavailable to this employee"}
+                provenance.capture(
+                    db, context, func.__name__, params or {}, result, len(records) + 1
+                )
                 records.append(
                     {
                         **context,
@@ -115,9 +119,12 @@ def build_tools(
 
     @register("Tool", "read", "Files")
     def read_file(ref: str):
-        """Read one authorized project material at its exact ID@revision."""
+        """Read an authorized ID@revision. Where present, excerpt is a copyable summary without private account fields."""
         content = read_material(db, employee, ref)
-        return {"ref": ref, "content": content}
+        result = {"ref": ref, "content": content}
+        if excerpt := evidence.excerpt(db, employee, ref):
+            result["excerpt"] = excerpt
+        return result
 
     @register("Skill", "load")
     def load_skill():
@@ -129,7 +136,7 @@ def build_tools(
 
     @register("Memory", "recall")
     def retrieve_memory(query: str):
-        """Recall shared working knowledge by project ID or keywords, not current source data."""
+        """Recall authorized lessons by project or topic. Case identifiers alone do not retrieve live business facts."""
         memory = visible_memory(db, employee, components["Memory"]["definition"])
         matches = recall_shared(memory, query)
         if not matches:
@@ -152,7 +159,7 @@ def build_tools(
 
         @register("Tool", "read_message", "GreenMail")
         def read_mail(message_id: str):
-            """Read an ordinary message in your own inbox using its exact Message-ID."""
+            """Read your own mail by Message-ID. The returned citation identifies this letter, not its attachments."""
             return mail.execute(employee, "read_mail", message_id=message_id)
 
     for extension in extensions:

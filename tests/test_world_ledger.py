@@ -54,6 +54,8 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
         "open_pull": dict(number=1, commit="abc"),
         "review_pull": dict(number=1, id=4, commit="abc", state="COMMENT"),
         "publish_component": dict(component="Memory", release="release-3"),
+        "propose_memory": dict(proposal="1", revision=1, status="pending"),
+        "review_memory": dict(proposal="1", revision=2, status="published", release="release-4"),
         "record_finding": dict(ticket="t1", revision=1, status="unknown", author="staff"),
     }
     assert samples.keys() == WRITES | {"relay_evidence", "record_finding"}
@@ -66,8 +68,9 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
     ledger.record(db, batch, 1, 1)
     assert fingerprint(db) == before
     counts = ledger.summary(db)
-    assert counts["confirmed_writes"] == counts["objects"] == len(samples)
-    assert counts["source_links"] == 3
+    assert counts["confirmed_writes"] == len(samples)
+    assert counts["objects"] == len(samples) - 1
+    assert counts["source_links"] == 5
     assert counts["writes_by_tool"] == dict.fromkeys(samples, 1)
     changed = job(
         "second",
@@ -86,7 +89,7 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
         "2",
         "affected",
     )
-    assert ledger.summary(db)["objects"] == len(samples)
+    assert ledger.summary(db)["objects"] == len(samples) - 1
     assert ledger.summary(db)["confirmed_writes"] == len(samples) + 1
 
 
