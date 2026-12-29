@@ -8,7 +8,7 @@ from illustrated_agents import Response
 
 from morpheus.world import ledger
 from morpheus.world.disclosure import ACCOUNT
-from . import resources
+from . import requests, resources
 from .actions import build_tools, connected_services
 from .assistant import start_job
 from .storage import encode, require, set_clock
@@ -99,6 +99,8 @@ def _speak(office, event, stage, uid, public):
         team=team,
         stage=stage,
         employee=personal,
+        requests=requests.visible(office.db, uid).get(team, []),
+        previous_minutes=latest(office.db, uid).get(team),
         goal=event["goal"],
         participants=event["participants"],
         discussion=public,

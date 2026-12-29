@@ -246,7 +246,8 @@ def learning_summary(db):
                 """SELECT d.delegation_id,d.employee,d.version FROM harness_delegation d
                 JOIN harness_manifest m ON d.version=m.version AND m.name='Memory'
                 JOIN group_member g ON g.uid=d.employee AND g.team=?
-                WHERE m.revision>=? ORDER BY d.delegation_id""",
+                WHERE m.revision>=? AND d.delegation_id NOT GLOB 'M[0-9]*-*-minutes-*'
+                ORDER BY d.delegation_id""",
                 (team, origin["revision"]),
             )
             pins = {
@@ -284,7 +285,8 @@ def learning_summary(db):
             delegations=count,
         )
         for v, p, a, u, name, rev, count in db.execute("""SELECT h.version,h.parent,h.author,h.publisher,
-            r.name,r.revision,(SELECT count(*) FROM harness_delegation d WHERE d.version=h.version)
+            r.name,r.revision,(SELECT count(*) FROM harness_delegation d WHERE d.version=h.version
+                AND d.delegation_id NOT GLOB 'M[0-9]*-*-minutes-*')
             FROM harness_release h JOIN harness_revision r ON r.published_in=h.version
             WHERE h.parent IS NOT NULL ORDER BY h.rowid""")
     ]

@@ -173,6 +173,13 @@ def decide(view, choose, *, structured=False):
                 else "省略保留该项目原备忘，空串清除。\n"
             )
         )
+    if "coordination" in view:
+        guidance += (
+            "coordination 按项目列出最新纪要引用和未结或今日关闭的工作请求。可委托助手核对正文与请求历史。"
+            "按岗位自主判断是否向同项目成员发起有明确交付物的请求、接受或拒绝、提交、复核或要求返工。"
+            "有相关纪要可引用具体版本。不要重复派发已有事项。会议建议和个人备忘不产生承诺，"
+            "仅当你决定办理时明确委托助手更新请求。允许暂缓、继续原工作或等待。\n"
+        )
     if "practice_review" in view.get("employee", {}).get("harness", {}):
         guidance += (
             "项目经验库供团队跨日复用，和个人备忘、单次业务事实分开。你能委托助手查阅已有做法，"

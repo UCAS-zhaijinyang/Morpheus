@@ -12,7 +12,7 @@ from morpheus.world import (
     ledger,
     provenance,
 )
-from . import employees, experience, meetings
+from . import employees, experience, meetings, requests
 from .assistant import delegate
 from .maintenance import Maintenance
 from .recording import AssistantTurns
@@ -172,6 +172,10 @@ class Office:
         if self.growth:
             updates = arrivals.notices(db, uid, day, turn)
         view = employees.observe(db, self.svc, uid, updates)
+        if self.coordination:
+            view["coordination"] = dict(
+                minutes=meetings.latest(db, uid), requests=requests.visible(db, uid)
+            )
         if self.incident:
             view["findings"] = casework.register(db, uid)
         if self.proposals and (pending := experience.pending(db, uid)):
@@ -198,6 +202,17 @@ class Office:
             return dict(event, status="wait")
         delegation = f"D{day}-R{turn}-{uid}"
         extensions = list(self.extensions)
+        observations = [encode(view[k]) for k in ("notifications", "findings") if k in view]
+        if self.coordination:
+            extensions.append(requests.WorkRequests(db, team, delegation))
+            observations.append(
+                encode(
+                    dict(
+                        minutes=view["coordination"]["minutes"].get(team),
+                        requests=view["coordination"]["requests"].get(team, []),
+                    )
+                )
+            )
         if self.feedback:
             extensions.append(feedback.Records(db, self.ops["feedback"], team))
         if self.proposals:
@@ -234,7 +249,7 @@ class Office:
             on_action=commit,
             incoming=incoming,
             extensions=extensions,
-            observations=[encode(view[k]) for k in ("notifications", "findings") if k in view],
+            observations=observations,
         )
         event["job"] = {k: v for k, v in job.items() if k not in ("transcript", "execution")}
         reason = employees.review_reason(plan, job)
@@ -333,6 +348,7 @@ class Office:
                     mode = meetings.active(coordination, day)
                     if mode and self.coordination is None:
                         meetings.install(self.db)
+                        requests.install(self.db)
                     self.coordination = mode
                 if day in scheduled and day > self.completed:
                     with self.db:
