@@ -190,3 +190,51 @@ def test_explicit_review_is_additional_to_automatic_review():
         employees.review_reason(plan, dict(ordinary, records=[published, dict(private, ok=False)]))
         == "exception"
     )
+
+
+def test_review_and_memory_distinguish_search_bodies_from_listings_and_direct_reads():
+    original, other = "R000000003@1", "R000000004@1"
+    job = dict(
+        answer="已核对",
+        records=[
+            dict(tool="read_file", ok=True, result=dict(ref=original, content="直读正文")),
+            dict(
+                tool="search_materials",
+                ok=True,
+                result=dict(
+                    hits=[
+                        dict(ref=original, content="直读正文"),
+                        dict(ref=other, content="检索正文"),
+                    ],
+                    resources={"file:project/continuity:report.md@2": "目录标题"},
+                ),
+            ),
+            dict(
+                tool="read_messages",
+                ok=True,
+                result=dict(
+                    messages=[
+                        dict(citation="chat:7", text="消息正文"),
+                        dict(citation="chat:8", text="另一条"),
+                    ]
+                ),
+            ),
+            dict(
+                tool="search_materials",
+                ok=False,
+                result=dict(error="No matching readable materials"),
+            ),
+        ],
+    )
+    with company_db() as db:
+        initialize(db, False, False)
+        uid = "incmd-1"
+        view = dict(employee=employee_view(db, uid))
+        plan = dict(project="continuity", request="核对依据")
+        review = employees.review_input(view, plan, job)
+        employees.remember(db, uid, plan["project"], "个人判断", job=job)
+        [past] = employees.recall(db, uid, "")
+        for record in (review, past["facts"]):
+            assert record["read_refs"] == {original: 1, "chat:7": 1, "chat:8": 1}
+            assert record["search_refs"] == {original: 1, other: 1}
+            assert not any(k in encode(record) for k in ("正文", "目录标题", "report.md", "另一条"))

@@ -189,7 +189,7 @@ _WRITE_FIELDS = {
 def operation_facts(job):
     """Use the same employee-visible facts for review and future recall, even on errors."""
     receipts = []
-    reads = Counter()
+    reads, retrieved = Counter(), Counter()
     errors = Counter()
     read_count = 0
     for ordinal, row in enumerate(job["records"], 1):
@@ -212,13 +212,23 @@ def operation_facts(job):
             receipts.append(dict(ordinal=ordinal, operation=op, result=receipt))
         else:
             read_count += 1
-            # Only direct reads have an exact receipt. Never turn a listing into a read.
-            if ref := result.get("ref") or result.get("citation") or result.get("message_id"):
+            # A search may return bodies and catalog entries together. Keep the
+            # exact body references separate from direct reads and ignore listings.
+            if row["tool"] == "search_materials":
+                retrieved.update(hit["ref"] for hit in result["hits"] if "content" in hit)
+            elif row["tool"] == "read_messages":
+                reads.update(
+                    item["citation"]
+                    for item in result["messages"]
+                    if "citation" in item and "text" in item
+                )
+            elif ref := result.get("ref") or result.get("citation") or result.get("message_id"):
                 reads[ref] += 1
     return dict(
         receipts=receipts,
         reads=read_count,
         read_refs=dict(reads),
+        search_refs=dict(retrieved),
         failures=[
             dict(operation=op, target=target, error=error, count=n)
             for (op, target, error), n in errors.items()
@@ -240,8 +250,8 @@ def review_input(view, plan, job):
 
 def evaluate(visible, choose):
     raw = choose(
-        "你是委托人。按业务目标判断助手答复。read_refs 是助手已成功读取的标识和次数，"
-        "receipts 仅列成功写入。failures 的错误只适用于各自的 target。"
+        "你是委托人。按业务目标判断助手答复。read_refs 记录直接读取，search_refs 记录检索返回的正文。"
+        "两者都按具体版本计数，目录和标题不计入。receipts 仅列成功写入。failures 的错误只适用于各自的 target。"
         "按实际结果更新备忘，无需让助手另交操作回执。"
         "返回 JSON，decision（accept、revise、wait 或 reject）、summary（本人判断）、"
         "follow_up（更新后的本项目个人备忘，含仍须跟进的事项，无则为空）均为字符串。\n"

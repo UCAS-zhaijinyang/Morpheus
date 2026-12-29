@@ -117,3 +117,15 @@ def test_citations_round_trip_title_escaping():
     assert identity(token) == (["document", "continuity", title], "2")
     assert identity(doc_ref("continuity", title, "latest")) is None
     assert identity(file_ref("personal/test", "notes", 0)) is None
+
+
+def test_invalid_file_creation_explains_space_separator_without_guessing(tmp_path):
+    with company_db() as db:
+        workspace = Workspace(db, tmp_path)
+        run, records, _, _ = bind(db, "supops-1", "draft", workspace)
+        bad = "file:personal/supops-1/note.md@0"
+        error = run("write", ref=bad, text="个人草稿")
+        assert error["requested_ref"] == bad and "file:SPACE:FILENAME@0" in error["hint"]
+        assert not records[-1]["ok"] and not db.execute("SELECT 1 FROM workspace_file").fetchone()
+        fixed = "file:personal/supops-1:note.md@0"
+        assert run("write", ref=fixed, text="个人草稿")["ref"] == fixed[:-1] + "1"

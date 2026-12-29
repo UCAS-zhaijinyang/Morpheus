@@ -153,7 +153,14 @@ def build_tools(
                     result = dict(
                         result,
                         requested_ref=requested_ref,
-                        hint="Check the current catalog or search. Use a returned ref verbatim. Ask the owner for access if needed.",
+                        hint=(
+                            "To create, use file:SPACE:FILENAME@0 or doc:TEAM:TITLE@0. "
+                            "Keep the entire space ID and separate it from the filename with a colon. "
+                            "For updates, copy the current ref from the catalog."
+                            if name == "write"
+                            else "Check the current catalog or search. Use a returned ref verbatim. "
+                            "Ask the owner for access if needed."
+                        ),
                     )
                 provenance.capture(db, context, name, params or {}, result, len(records) + 1)
                 records.append(
