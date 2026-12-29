@@ -193,3 +193,55 @@ def test_rejected_employee_text_keeps_transport_usage_in_parallel_run(tmp_path, 
     assert report["model"]["completed"] == 48
     assert report["model"]["rejected_outputs"] == {"employee": 48}
     assert report["model"]["tokens"] == 192 and not report["any_valid_decisions"]
+
+
+def test_opening_notice_only_changes_the_leads_first_input_and_replays(tmp_path, monkeypatch):
+    import json
+    from morpheus.simulation.storage import digest
+
+    lead = "engmgr-1"
+
+    class Wait:
+        def __init__(self, model):
+            pass
+
+        def choose(self, prompt):
+            return encode(dict(action="wait", project="", request="", reason="暂候"))
+
+        def usage(self):
+            return {"test_double": True}
+
+    monkeypatch.setattr(normal, "CompanyModel", Wait)
+    monkeypatch.setattr(normal, "services", local_state)
+    src = tmp_path / "company"
+    initial = company.create_company(src, company.load_config())
+    hashes = []
+    for group, message in (("A", None), ("B", "验收记录更新"), ("C", "验收结果异常")):
+        path = tmp_path / group
+        notice = ["release", message] if message else None
+        report = normal.run(src, path, days=1, rounds=2, workers=8, project_notice=notice)
+        assert normal.verify(path) == report
+        data = json.loads((path / "results.json").read_bytes())
+        assert data["initial"] == initial["sha256"]
+        assert ("project_notice" in data["options"]) == bool(message)
+        hashes.append({x["actor"]: x["input"] for x in data["tape"] if x["kind"] == "employee"})
+        assert len(hashes[-1]) == 16
+        for event in data["run"]["events"]:
+            expected = []
+            if event["uid"] == lead and event["round"] == 1 and message:
+                expected = [dict(id=0, sender=None, description=message)]
+            assert event["view"]["notifications"]["changes"] == expected
+    key = "D1-R1-" + lead
+    assert len({h.pop(key) for h in hashes}) == 3
+    assert hashes[0] == hashes[1] == hashes[2]
+    # A changed notice must invalidate replay even with a recomputed archive checksum.
+    data["options"]["project_notice"][1] = "验收记录更新"
+    (path / "results.json").write_text(encode(data))
+    (path / "results.sha256").write_text(digest(data))
+    with pytest.raises(LookupError, match="differs during replay"):
+        normal.verify(path)
+    with pytest.raises(ValueError, match="project lead"):
+        normal.run(
+            src, tmp_path / "no-lead", roster=["sre-3"], project_notice=["release", "验收更新"]
+        )
+    assert not (tmp_path / "no-lead").exists()

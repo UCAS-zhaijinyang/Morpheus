@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from . import company
 from .assistant import CompanyModel
 from .recording import Tape
-from .runtime import Office, summarize
+from .runtime import Office, notice_lead, summarize
 from morpheus.world import ledger
 from .services import services
 from .snapshot import fingerprint, open_snapshot
@@ -77,7 +77,17 @@ def verify(folder):
     )
 
 
-def run(source, folder, *, days=None, rounds=None, roster=None, workers=None, env_file=None):
+def run(
+    source,
+    folder,
+    *,
+    days=None,
+    rounds=None,
+    roster=None,
+    workers=None,
+    env_file=None,
+    project_notice=None,
+):
     source, folder = Path(source), Path(folder)
     initial = company.verify_company(source)
     cfg = json.loads((source / "config.json").read_bytes())
@@ -97,6 +107,9 @@ def run(source, folder, *, days=None, rounds=None, roster=None, workers=None, en
         )
         require(type(options["workers"]) is int and options["workers"] >= 1, "invalid worker count")
         n = options["roster"]
+        if project_notice is not None:
+            notice_lead(original, n, project_notice)
+            options["project_notice"] = project_notice
         require(
             n and len(n) == len(set(n)) and set(n) <= set(names), "unknown or duplicate employee"
         )

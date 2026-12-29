@@ -24,6 +24,12 @@ def main(argv=None):
             sub.add_argument("--env-file", type=Path)
             sub.add_argument("--days", type=int)
             sub.add_argument(
+                "--project-notice",
+                nargs=2,
+                metavar=("PROJECT", "TEXT"),
+                help="deliver one opening notice to this project's lead",
+            )
+            sub.add_argument(
                 "--workers", type=int, help="maximum active employees, 1 for serial execution"
             )
             sub.add_argument("--rounds", type=int, help="observations per employee per day")
@@ -47,6 +53,7 @@ def main(argv=None):
                 days=args.days,
                 rounds=args.rounds,
                 workers=args.workers,
+                project_notice=args.project_notice,
                 roster=args.employee,
                 env_file=args.env_file,
             )

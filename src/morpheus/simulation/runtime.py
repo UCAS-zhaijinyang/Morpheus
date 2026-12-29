@@ -30,6 +30,23 @@ def initialize(db, incident, proposals):
     """)
 
 
+def notice_lead(db, roster, notice):
+    """Resolve the recipient from the snapshot, never from a model-generated address."""
+    require(
+        isinstance(notice, (tuple, list))
+        and len(notice) == 2
+        and all(isinstance(s, str) and s.strip() for s in notice),
+        "expected a project and a nonempty notice",
+    )
+    row = db.execute(
+        """SELECT lead FROM project JOIN group_member USING(team)
+           WHERE team=? AND uid=lead""",
+        (notice[0],),
+    ).fetchone()
+    require(row and row[0] in roster, "project lead is not in the active roster")
+    return row[0]
+
+
 def changes(db, row):
     """Deliver metadata as soon as a service commits, without assigning work."""
     actor = row["employee"]
@@ -173,7 +190,7 @@ class Office:
             event, status="assistant_error" if job.get("error") else "reviewed", review=review
         )
 
-    def run(self, days, rounds, roster, *, workers=None, observer=None):
+    def run(self, days, rounds, roster, *, workers=None, observer=None, project_notice=None):
         require(
             type(days) is int
             and 1 <= days <= self.settings["days"]
@@ -188,6 +205,14 @@ class Office:
         if workers is None:
             workers = self.settings.get("workers", 1)
         require(type(workers) is int and workers >= 1, "invalid worker count")
+        if project_notice is not None:
+            uid = notice_lead(self.db, roster, project_notice)
+            # Reserve zero so the ordinary service notifications still start at one.
+            with self.db:
+                self.db.execute(
+                    "INSERT INTO notification(id,uid,sender,description) VALUES(0,?,NULL,?)",
+                    (uid, project_notice[1]),
+                )
         events = []
         with Scheduler(self.tape, min(workers, len(roster))) as scheduler:
             for day in range(1, days + 1):
