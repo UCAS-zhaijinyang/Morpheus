@@ -199,7 +199,7 @@ class DeepSeekModel:
         self.thinking = thinking
         self.max_tokens = max_tokens
 
-    def generate(self, messages, tools=None, *, max_tokens=None):
+    def generate(self, messages, tools=None, *, max_tokens=None, response_format=None):
         if max_tokens is not None and (type(max_tokens) is not int or max_tokens < 1):
             raise ValueError("Expected a positive output limit")
         limit = self.max_tokens if max_tokens is None else min(self.max_tokens, max_tokens)
@@ -221,6 +221,10 @@ class DeepSeekModel:
             "temperature": self.temperature,
             "max_tokens": limit,
         }
+        if response_format is not None:
+            if tools:
+                raise ValueError("A structured decision cannot issue tools")
+            body["response_format"] = response_format
         thinking_off = self.thinking is False or (self.thinking is None and _thinking_disabled())
         external = self.model in EXTERNAL_MODELS
         if external:

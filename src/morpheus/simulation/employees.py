@@ -133,7 +133,31 @@ def _decision(data, keys):
     return {k: v.strip() for k, v in data.items()}
 
 
-def decide(view, choose):
+def decision_format(kind):
+    """Constrain the response envelope only. Project and work choices remain the employee's."""
+    if kind == "employee":
+        fields = {
+            "action": dict(type="string", enum=["delegate", "wait"]),
+            "project": dict(type="string"),
+            "request": dict(type="string"),
+            "reason": dict(type="string"),
+            "review": dict(type="boolean"),
+            "follow_up": dict(type=["string", "null"]),
+        }
+    else:
+        require(kind == "employee_review", "unsupported decision type")
+        fields = {
+            "decision": dict(type="string", enum=["accept", "revise", "wait", "reject"]),
+            "summary": dict(type="string"),
+            "follow_up": dict(type="string"),
+        }
+    schema = dict(
+        type="object", properties=fields, required=list(fields), additionalProperties=False
+    )
+    return dict(type="json_schema", json_schema=dict(name=kind, strict=True, schema=schema))
+
+
+def decide(view, choose, *, structured=False):
     guidance = ""
     if "project_progress" in view:
         guidance = (
@@ -141,7 +165,11 @@ def decide(view, choose):
             "memory_id 对应 memory 的 id，delegate 仅表示委托过。"
             "即使没有新通知，也可依据岗位、授权与已有线索自行选择推进工作，复用、形成或分享成果，"
             "也可等待或调整计划。指定项目时可附字符串 follow_up，写明下一步或等待什么条件再行动，"
-            "省略保留该项目原备忘，空串清除。\n"
+            + (
+                "follow_up 为 null 保留原备忘，空串清除。没有指定项目时用 null。\n"
+                if structured
+                else "省略保留该项目原备忘，空串清除。\n"
+            )
         )
     if "practice_review" in view.get("employee", {}).get("harness", {}):
         guidance += (
@@ -158,12 +186,24 @@ def decide(view, choose):
         "资料目录和未读通知不代表已读正文。遇到权限不足可向持有人请求协助。"
         "所有业务由共享助手按你的权限办理。返回 JSON，四个字符串字段 action（delegate 或 wait）、"
         "project（所属项目编号，等待时可为空）、request（自然语言委托，等待时为空）、reason（简短业务依据）。"
-        "普通查询、整理和个人草稿省略 review。共享写入和执行异常会自动复核。"
+        + (
+            "普通查询、整理和个人草稿设置 review 为 false。"
+            if structured
+            else "普通查询、整理和个人草稿省略 review。"
+        )
+        + "共享写入和执行异常会自动复核。"
         "仅当答复涉及需由你本人拍板的重要业务判断时，才额外设置布尔字段 review 为 true。\n"
         + guidance
         + encode(view)
     )
     data = json.loads(raw)
+    if structured:
+        require(
+            isinstance(data, dict) and "review" in data and "follow_up" in data,
+            "missing structured employee fields",
+        )
+        if data["follow_up"] is None:
+            del data["follow_up"]
     review = data.pop("review", False) if isinstance(data, dict) else False
     keys = ("action", "project", "request", "reason")
     if guidance and isinstance(data, dict) and "follow_up" in data:

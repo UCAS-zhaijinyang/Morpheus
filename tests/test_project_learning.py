@@ -24,7 +24,7 @@ class Learning(ToolTurns):
         self.decision = decision
         super().__init__([])
 
-    def choose(self, prompt):
+    def choose(self, prompt, *, response_format):
         v = json.loads(prompt.splitlines()[-1])
         if "receipts" in v:
             return encode(dict(decision="accept", summary="确认", follow_up=""))
@@ -48,6 +48,8 @@ class Learning(ToolTurns):
         return encode(
             dict(
                 action="delegate" if calls else "wait",
+                review=False,
+                follow_up=None,
                 project="continuity",
                 request="核实方法" if calls else "",
                 reason="按职责决定",

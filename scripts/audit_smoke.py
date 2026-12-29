@@ -18,7 +18,7 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def decision_errors(progress):
+def decision_errors(progress, *, structured=False):
     """Classify rejected decisions from the stored input without a second model request."""
     reasons = Counter()
     responses = {
@@ -48,7 +48,7 @@ def decision_errors(progress):
 
         try:
             if stage == "employee":
-                employees.decide(event["view"], answer)
+                employees.decide(event["view"], answer, structured=structured)
             else:
                 employees.evaluate(event["review_input"], answer)
         except json.JSONDecodeError:
@@ -485,6 +485,7 @@ def audit(folder, source, days):
     research = analyze_verified(folder, verified)
     data = read(folder / "results.json")
     initial = company.verify_company(source)
+    structured = read(source / "config.json")["simulation"].get("decision_format") == "json_schema"
     require(data["initial"] == initial["sha256"], "unexpected source")
     opts = data["options"]
     require(
@@ -517,6 +518,9 @@ def audit(folder, source, days):
     rejected_outputs = Counter()
     for t, u in zip(model_rows, usage["requests"], strict=True):
         require(u.get("request_id", t["request_id"]) == t["request_id"], "model identity differs")
+        if structured:
+            expected_format = t["kind"] if t["kind"] != "assistant" else None
+            require(u.get("format") == expected_format, "unexpected model response format")
         require(u["status"] in {"ok", "failed"}, "unfinished provider request")
         if u["status"] == "ok" and "failure" in t:
             # choose() validates employee text after the provider has returned successfully.
@@ -684,7 +688,7 @@ def audit(folder, source, days):
         timing=performance,
         visibility=visibility,
         any_valid_decisions=any(d["decisions"] for d in daily),
-        rejected_decisions=decision_errors(progress),
+        rejected_decisions=decision_errors(progress, structured=structured),
         completed_reviews=sum("review" in e for e in events),
         assistant_errors=Counter(j["error"] for j in jobs if "error" in j),
         initial=data["initial"],

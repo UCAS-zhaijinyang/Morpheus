@@ -30,7 +30,7 @@ class Probe(ToolTurns):
     def usage(self):
         return {"test_double": True}
 
-    def choose(self, prompt):
+    def choose(self, prompt, *, response_format):
         v = json.loads(prompt.splitlines()[-1])
         if "receipts" in v:
             return encode(dict(decision="accept", summary="确认", follow_up="核对后续记录"))
@@ -107,6 +107,8 @@ class Probe(ToolTurns):
         return encode(
             dict(
                 action="delegate" if calls else "wait",
+                review=False,
+                follow_up=None,
                 project="brief" if uid == "sre-3" else "release",
                 request="核对交接" if calls else "",
                 reason="按职责核验",

@@ -181,3 +181,28 @@ def test_internal_malformed_batch_fails_before_dispatch(monkeypatch, payload):
     monkeypatch.setattr(tinyagent, "urlopen", lambda *a, **kw: fixture_response(payload))
     with pytest.raises(ValueError):
         tinyagent.DeepSeekModel(experiment.PRIMARY).generate([])
+
+
+def test_structured_employee_turns_do_not_leak_into_assistant_calls(monkeypatch):
+    from morpheus.simulation.assistant import CompanyModel
+    from morpheus.simulation.employees import decision_format
+
+    sent = []
+
+    def respond(request, timeout):
+        sent.append(json.loads(request.data))
+        return fixture_response(
+            answer(text='{"decision":"wait","summary":"待确认","follow_up":""}')
+        )
+
+    monkeypatch.setattr(tinyagent, "urlopen", respond)
+    model = CompanyModel(MODEL)
+    fmt = decision_format("employee_review")
+    assert json.loads(model.choose("复核", response_format=fmt))["decision"] == "wait"
+    model.generate([{"role": "user", "content": "核对"}], tools=[{"type": "function"}])
+    assert sent[0]["response_format"] == fmt and not sent[0].get("tools")
+    assert sent[1]["tools"] and "response_format" not in sent[1]
+    assert [r.get("format") for r in model.usage()["requests"]] == ["employee_review", None]
+    with pytest.raises(ValueError, match="cannot issue tools"):
+        model.backend.generate([], tools=[{"type": "function"}], response_format=fmt)
+    assert len(sent) == 2

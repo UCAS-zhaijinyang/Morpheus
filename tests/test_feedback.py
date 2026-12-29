@@ -24,7 +24,7 @@ class Worker(ToolTurns):
         super().__init__([])
         self.request = request
 
-    def choose(self, prompt):
+    def choose(self, prompt, *, response_format):
         view = json.loads(prompt.splitlines()[-1])
         if "receipts" in view:
             return encode(dict(decision="wait", summary="收到回执", follow_up="等答复"))
@@ -47,6 +47,8 @@ class Worker(ToolTurns):
         return encode(
             dict(
                 action="delegate" if actions else "wait",
+                review=False,
+                follow_up=None,
                 project="continuity",
                 request="核实来源" if actions else "",
                 reason="值班",
@@ -107,11 +109,11 @@ def test_invalid_feedback_configuration_fails_before_run():
 
 def test_end_of_day_request_waits_for_next_clock_tick_and_survives_pending_audit(tmp_path):
     class Late(Worker):
-        def choose(self, prompt):
+        def choose(self, prompt, *, response_format):
             frame = json.loads(prompt.splitlines()[-1])
             if "receipts" not in frame:
                 self.request = frame["clock"]["minute"] > 540
-            return super().choose(prompt)
+            return super().choose(prompt, response_format=response_format)
 
     with closing(sqlite3.connect(":memory:")) as db, closing(sqlite3.connect(":memory:")) as day0:
         cfg = company.load_config(company.ENTERPRISE)

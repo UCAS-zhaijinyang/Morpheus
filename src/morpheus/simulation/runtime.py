@@ -108,6 +108,7 @@ class Office:
         self.db, self.svc, self.tape, self.engine = db, svc, tape, engine
         cfg = _meta(db, "normal_config")
         self.settings = cfg["simulation"]
+        self.structured = self.settings.get("decision_format") == "json_schema"
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -130,6 +131,11 @@ class Office:
             self.extensions.append(casework.Casework(db))
 
     def ask(self, kind, prompt):
+        if self.structured:
+            fmt = employees.decision_format(kind)
+            return self.tape.call(
+                kind, [prompt, fmt], lambda: self.engine.choose(prompt, response_format=fmt)
+            )
         return self.tape.call(kind, prompt, lambda: self.engine.choose(prompt))
 
     def step(self, uid, day, turn, minute):
@@ -155,7 +161,9 @@ class Office:
         ).fetchone()[0]
         event["view"] = view
         try:
-            plan = employees.decide(view, lambda p: self.ask("employee", p))
+            plan = employees.decide(
+                view, lambda p: self.ask("employee", p), structured=self.structured
+            )
         except (ValueError, RuntimeError, OSError) as exc:
             return dict(event, status="decision_error", error=type(exc).__name__)
         event["plan"] = plan

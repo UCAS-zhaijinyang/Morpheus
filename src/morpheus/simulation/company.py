@@ -71,7 +71,7 @@ def load_config(path=DEFAULT):
             and set(cfg) - {"liaisons"} == {"extends", "simulation", "operations"}
             and isinstance(cfg.get("liaisons", {}), dict)
             and isinstance(cfg["simulation"], dict)
-            and set(cfg["simulation"]) == {"days"},
+            and set(cfg["simulation"]) - {"decision_format"} == {"days"},
             "invalid enterprise overlay",
         )
         base = load_config(path.with_name("growth.yaml"))
@@ -141,8 +141,11 @@ def validate(c):
         "supported range: 8–30 employees, 4–5 departments, 3–5 projects",
     )
     require(
-        set(s) - {"memory_proposals", "workers"}
+        set(s) - {"memory_proposals", "workers", "decision_format"}
         == {"days", "work_minutes", "rounds_per_day", "model"}
+        and (
+            "decision_format" not in s or (s["decision_format"] == "json_schema" and "growth" in c)
+        )
         and type(s.get("memory_proposals", False)) is bool
         and type(s.get("workers", 1)) is int
         and s.get("workers", 1) > 0

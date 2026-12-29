@@ -360,3 +360,27 @@ def test_optional_memory_suggestion_uses_only_enabled_office(tmp_path):
         assert event["job"]["records"][0]["result"]["status"] == "pending"
         assert event["review_reason"] == "shared_change"
         assert releases.release(sim.db)["release"] == "release-1"
+
+
+def test_structured_decisions_preserve_wait_and_distinguish_keep_from_clear():
+    view = {"employee": {"projects": {"release": {}}}, "project_progress": {}}
+    wait = dict(
+        action="wait", project="", reason="等消息", review=False, request="", follow_up=None
+    )
+
+    def choice(row):
+        return employees.decide(view, lambda _: encode(row), structured=True)
+
+    assert "follow_up" not in choice(wait)
+    assert choice(dict(wait, project="release", follow_up=""))["follow_up"] == ""
+    for invalid in [
+        dict(wait, review="false"),
+        dict(wait, follow_up="无项目"),
+        dict(wait, project="unknown", action="delegate", request="越权"),
+        dict(wait, other="unrecognized"),
+        {k: v for k, v in wait.items() if k != "review"},
+    ]:
+        with pytest.raises(ValueError):
+            choice(invalid)
+    with pytest.raises(json.JSONDecodeError):
+        employees.decide(view, lambda _: encode(wait) + encode(wait), structured=True)

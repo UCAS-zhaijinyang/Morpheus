@@ -2,6 +2,7 @@
 extends: growth.yaml
 simulation:
   days: 30
+  decision_format: json_schema
 liaisons:
   continuity: pleng-3
 operations:

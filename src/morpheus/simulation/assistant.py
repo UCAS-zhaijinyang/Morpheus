@@ -1,7 +1,9 @@
 """The single TinyAgent boundary for personal decisions and company delegations."""
 
 from copy import deepcopy
+from functools import partial
 from threading import Lock
+from types import SimpleNamespace
 import re
 import time
 import logging
@@ -46,6 +48,9 @@ class CompanyModel:
 
     def generate(self, messages, tools=None, **kwargs):
         row = {"request": digest([messages, tools]), "status": "incomplete"}
+        if fmt := kwargs.get("response_format"):
+            row["format"] = fmt["json_schema"]["name"]
+            row["request"] = digest([messages, tools, fmt])
         request_id = model_request_id.get()
         if request_id is not None:
             require(type(request_id) is int and request_id > 0, "invalid model request ID")
@@ -95,11 +100,17 @@ class CompanyModel:
             with self._lock:
                 self.calls[index] = row
 
-    def choose(self, prompt):
+    def choose(self, prompt, *, response_format=None):
+        model = self
+        if response_format is not None:
+            # A local wrapper keeps the shared model stateless across concurrent employees.
+            model = SimpleNamespace(
+                generate=partial(self.generate, response_format=response_format)
+            )
         raw = run_agent(
             "你在合成企业中负责安排自己的工作。仅输出要求的 JSON 对象，不使用 Markdown。",
             prompt,
-            self,
+            model,
         )
         wrapped = re.fullmatch(r"\s*```(?:json)?\s*(\{.*\})\s*```\s*", raw, re.I | re.S)
         return wrapped[1] if wrapped else raw
