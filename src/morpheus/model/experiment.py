@@ -17,6 +17,7 @@ EXTERNAL_MODELS = (
     "glm-5.3-flash",
     "minimax-m3.1-flash",
     "gpt-6-luna",
+    "gpt-6.1-terra",
     "glm-5.4",
     "gemini-3.5-flash-lite",
     "kimi-k3",
