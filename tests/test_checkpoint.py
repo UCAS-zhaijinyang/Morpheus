@@ -10,6 +10,7 @@ from helpers import ToolTurns
 from morpheus.simulation import browser, checkpoint, company, development, greenmail, normal
 from morpheus.simulation.snapshot import open_snapshot
 from morpheus.simulation.storage import digest, encode
+from scripts.audit_branches import audit
 
 
 NOTE = "交接时分别核查候选提交和默认分支的回归记录。"
@@ -221,6 +222,19 @@ def test_complete_snapshot_with_isolated_branches_and_repeated_restore(tmp_path,
                 == [(2, 1)]
             )
     assert Probe.days == [2] * 16 and checkpoint.verify(frozen) == snap
+    pair = audit(frozen, [ctrl, changed])
+    a, b = pair["branches"]
+    assert pair["boundary"] == snap["boundary"]
+    assert a["notice"] is None and b["notice"]["recipient"] == "engmgr-1"
+    assert b["notice"]["observations"] == [
+        dict(day=2, round=1, status="reviewed", project="release")
+    ]
+    assert a["carryover"]["prior_peer_channel_contacts"] == dict(file=1, document=2, mail=1, chat=2)
+    assert a["carryover"]["git_reads_of_prior_writes"] == dict(read_pull=1, read_issue=1)
+    assert a["carryover"]["pending_then_delivered"] == 1
+    assert not a["writes"] and b["writes"] == dict(edit_document=1)
+    with pytest.raises(ValueError, match="duplicate"):
+        audit(frozen, [ctrl, ctrl])
     twice = tmp_path / "snapshot2"
     second = checkpoint.freeze(changed, twice)
     assert normal.resume(twice, final, days=1)["history"] == [snap["boundary"], second["boundary"]]
@@ -230,6 +244,8 @@ def test_complete_snapshot_with_isolated_branches_and_repeated_restore(tmp_path,
         r["opened"] for r in rows[2]["result"]["messages"]
     )
     assert normal.verify(ctrl)["history"] == [snap["boundary"]]
+    with pytest.raises(ValueError, match="direct continuation"):
+        audit(frozen, [final])
     # A child is independently replayable; a damaged source cannot start more work.
     (frozen / "progress.jsonl").write_text("")
     with pytest.raises(ValueError, match="checksums"):

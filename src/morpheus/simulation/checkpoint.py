@@ -67,7 +67,7 @@ def _files(folder, *, sealed):
     return hashes
 
 
-def _progress(folder, report):
+def check_progress(folder, report):
     with (folder / "progress.jsonl").open(encoding="utf-8") as stream:
         rows = [json.loads(line) for line in stream]
     require(
@@ -107,7 +107,7 @@ def _manifest(folder, hashes):
     require(config.get("operations", {}).get("portable"), "legacy runs support replay only")
     actual = normal.verify(folder)
     require(actual == json.loads((folder / "verification.json").read_bytes()), "wrong verification")
-    _progress(folder, report)
+    check_progress(folder, report)
     with closing(open_snapshot(folder / "final.sqlite3")) as db:
         anchor = boundary(db, report["run"]["events"], report["tape"])
         require(anchor["day"] == report["options"]["days"], "partial simulation day")
