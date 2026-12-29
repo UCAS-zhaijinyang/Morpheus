@@ -9,6 +9,7 @@ import imaplib
 
 from illustrated_agents import Response
 
+from .metrics import MODEL_STAGES
 from .storage import digest
 
 
@@ -56,7 +57,7 @@ class Tape:
         header = {"kind": kind, "input": digest(args)}
         if self.actor is not None:
             header["actor"] = self.actor
-        if self.schedule is not None and kind in {"employee", "assistant", "employee_review"}:
+        if self.schedule is not None and kind in MODEL_STAGES:
             run = self.schedule(header, run)
         # Append only completed turns. Other employees may have made progress while
         # this actor was waiting, including issuing service calls in the meantime.

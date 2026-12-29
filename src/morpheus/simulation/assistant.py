@@ -152,6 +152,15 @@ class Observations:
         return reply
 
 
+def start_job(db, employee, work_id, delegation_id, request):
+    """Both free-form delegations and signed minutes use the employee's pinned tools."""
+    pin = begin(db, employee, work_id, delegation_id)
+    identity = {k: pin[k] for k in ("employee", "release", "work_id", "delegation_id")}
+    revisions = {k: v["revision"] for k, v in pin["components"].items()}
+    origins = {k: provenance(db, k, pin["release"]) for k in revisions}
+    return pin, dict(**identity, revisions=revisions, origins=origins, request=request, records=[])
+
+
 def delegate(
     db,
     employee,
@@ -166,24 +175,13 @@ def delegate(
     on_action=None,
     incoming=None,
 ):
-    pin = begin(db, employee, work_id, delegation_id)
+    pin, result = start_job(db, employee, work_id, delegation_id, request)
     components = pin["components"]
-    identity = {k: pin[k] for k in ("employee", "release", "work_id", "delegation_id")}
-    definitions = {k: v["revision"] for k, v in components.items()}
-    origins = {k: provenance(db, k, pin["release"]) for k in definitions}
     # Service availability is local to the run. Publishing a catalog cannot grant credentials.
     service = connected_services(components["Tool"]["definition"], extensions, mail)
     components["Tool"]["definition"] = service
-    records, transcript, execution = [], [], {}
-    result = {
-        **identity,
-        "revisions": definitions,
-        "origins": origins,
-        "request": request,
-        "records": records,
-        "execution": execution,
-        "transcript": transcript,
-    }
+    records, transcript, execution = result["records"], [], {}
+    result.update(execution=execution, transcript=transcript)
     tools = build_tools(
         db,
         pin,

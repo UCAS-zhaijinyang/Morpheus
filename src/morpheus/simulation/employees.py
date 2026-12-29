@@ -144,6 +144,8 @@ def decision_format(kind):
             "review": dict(type="boolean"),
             "follow_up": dict(type=["string", "null"]),
         }
+    elif kind == "meeting":
+        fields = {"text": dict(type="string")}
     else:
         require(kind == "employee_review", "unsupported decision type")
         fields = {

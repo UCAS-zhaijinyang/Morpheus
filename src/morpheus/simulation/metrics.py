@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 
 model_request_id: ContextVar[int | None] = ContextVar("model_request_id", default=None)
 transport_usage: ContextVar[dict | None] = ContextVar("transport_usage", default=None)
+MODEL_STAGES = ("employee", "assistant", "employee_review", "meeting")
 
 
 @contextmanager
@@ -67,7 +68,7 @@ def summary(timings, usage):
 
     # Aggregate simultaneous start/end events. Adjacent and zero-length intervals
     # produce no overlap, even when the scheduler rounded timestamps to microseconds.
-    stages = {name: [] for name in ("employee", "assistant", "employee_review")}
+    stages = {name: [] for name in MODEL_STAGES}
     edges = Counter()
     for row in timings["model"]:
         if row["kind"] not in stages:
@@ -92,7 +93,7 @@ def summary(timings, usage):
         model_peak_concurrency=peak,
         model_busy_seconds=round(busy, 6),
         model=durations("model"),
-        stages={name: _distribution(rows) for name, rows in stages.items()},
+        stages={name: _distribution(rows) for name, rows in stages.items() if rows or name != "meeting"},
         queue=_distribution(r["start"] - r["queued"] for r in timings["model"]),
         tools=durations("tools"),
         employees=durations("employees"),

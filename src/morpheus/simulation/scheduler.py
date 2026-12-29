@@ -70,7 +70,7 @@ class Scheduler:
                 raise LookupError("missing scheduled response") from None
         return self.ready.get()
 
-    def round(self, order, step, day, turn, minute):
+    def round(self, order, step, day, turn, minute, *, prefix=None):
         """Limit active employees, not the number of model requests or tool calls."""
         remaining = iter(order)
         active = {}
@@ -94,7 +94,7 @@ class Scheduler:
                 uid = next(remaining, None)
                 if uid is None:
                     break
-                actor = f"D{day}-R{turn}-{uid}"
+                actor = f"{prefix or f'D{day}-R{turn}'}-{uid}"
                 active[actor] = greenlet(step)
                 starts[actor] = self.tape.elapsed()
                 event = resume(actor, uid, day, turn, minute)
