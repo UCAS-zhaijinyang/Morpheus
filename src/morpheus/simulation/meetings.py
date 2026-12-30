@@ -209,6 +209,16 @@ def _speak(office, event, stage, uid, public):
             "archives 是档案申请记录，和员工工单 requests 分开。delivered 的 ref 已到档，"
             "核对内容请查阅该版本。不要给档案申请推断工单承接人或截止日。"
         )
+    if getattr(office, "project_state", False) and stage != "minutes":
+        frame["work_request_total"] = requests.totals(office.db, uid)[team]
+        guidance += "work_request_total 是该项目员工工单总数，含已结工单。"
+        if event["mode"] == "review" and stage == "prepare":
+            if pending := improvements.pending(office.db, uid).get(team):
+                frame["improvements"] = pending
+                guidance += (
+                    "improvements 为上次会议留给你的待处理建议。可回顾现状、是否能通过配置实现或需要开发，"
+                    "还未决定可暂缓。不要把原建议重复登记为新提议。具体处置由会后另行决定。"
+                )
     agenda = {key: _optional(choices)} if key else {}
     prompt = (
         "你在参加项目例会。只公开本项目许可分享的信息，不披露私人备忘、账号、非全组可读的资料引用，省略私有或部门文件路径。"

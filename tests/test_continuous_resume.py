@@ -62,6 +62,12 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
     normal.resume(again, last, days=2)
     audit(again, [last])
     final = normal.read_report(last)
+    assert final["options"]["project_state_from"] == 4
+    assert all(
+        e["view"]["coordination"]["work_request_totals"]["release"] == 0
+        for e in final["run"]["events"]
+        if "view" in e and e["day"] > 3
+    )
     with (
         closing(open_snapshot(last / "final.sqlite3")) as db,
         closing(open_snapshot(src / "day0.sqlite3")) as original,

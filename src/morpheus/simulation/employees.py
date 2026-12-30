@@ -198,6 +198,11 @@ def decide(view, choose, *, structured=False, guided=False):
             "档案申请没有员工工单的承接人、截止日或修订历史。list_work_requests 包含项目全部员工工单和状态变更，"
             "空列表即没有工单，不需追查隐藏工单。可根据新增业务事实判断是否产生独立交付需求。\n"
         )
+        if "work_request_totals" in view["coordination"]:
+            guidance += (
+                "work_request_totals 已统计各项目全部员工工单（含历史和已关闭）。0 就是截至当前从未建单，"
+                "无须委托重复查询空列表。需要核对具体修订或办理变更时再查工单。\n"
+            )
         if view["coordination"]["improvements"]:
             guidance += (
                 "improvements 是你有权处理的会议改进建议。可在相应项目委托助手核对组件、记录评估、暂缓、拒绝或转开发需求。"

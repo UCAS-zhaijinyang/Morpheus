@@ -401,6 +401,12 @@ def check_visibility(db, events):
                 and (status not in ("declined", "completed") or changed == e["day"])
             )
             require(visible == expected, "wrong visible work requests")
+            if "work_request_totals" in context:
+                totals = {
+                    team: sum(t == team for t, _ in commitments)
+                    for team in view["employee"]["projects"]
+                }
+                require(context["work_request_totals"] == totals, "wrong project request totals")
         require(
             current | dynamic == set(view["employee"]["readable"]),
             "directory differs from current grants",

@@ -102,6 +102,8 @@ def test_delivery_is_traceable_without_duplicating_an_application_or_read(record
 
 def test_full_work_request_history_and_empty_authoritative_scope(records):
     db, specs, invoke = records
+    assert requests.totals(db, "sre-3")["continuity"] == 0
+    assert "continuity" not in requests.totals(db, "beng-6")
     before = invoke("sre-3", "list_work_requests")
     assert before["complete"] and before["requests"] == [] and "Archive" in before["scope"]
     assert invoke("sre-3", "list_work_requests", traceable=False) == dict(
@@ -111,6 +113,7 @@ def test_full_work_request_history_and_empty_authoritative_scope(records):
     invoke("sre-3", "update_work_request", id="1", base="1", action="decline", note="需授权")
     set_clock(db, 2, 540)
     assert requests.visible(db, "sre-3") == {}
+    assert requests.totals(db, "sre-3")["continuity"] == 1
     [row] = invoke("sre-3", "list_work_requests")["requests"]
     assert [(v["revision"], v["status"]) for v in row["history"]] == [
         (1, "requested"),

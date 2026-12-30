@@ -35,6 +35,18 @@ def _rows(db, uid, team=None):
     return [dict(zip(fields, row)) for row in cursor]
 
 
+def totals(db, uid):
+    """Include closed work. A zero at the observation boundary is authoritative."""
+    return dict(
+        db.execute(
+            """SELECT g.team,count(w.id) FROM group_member g
+           LEFT JOIN work_request w ON g.team=w.team
+           WHERE g.uid=? GROUP BY g.team ORDER BY g.team""",
+            (uid,),
+        )
+    )
+
+
 def visible(db, uid):
     """Project commitments remain visible across days. The tool lists older closed items too."""
     today, teams = state(db)["day"], {}

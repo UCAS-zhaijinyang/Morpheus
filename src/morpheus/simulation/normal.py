@@ -81,8 +81,10 @@ def _protocol(options, cfg, boundaries):
         boundaries,
         options.get("guidance", ()),
     )
-    if "fresh_context_from" in options:
-        start = options["fresh_context_from"]
+    for option in ("fresh_context_from", "project_state_from"):
+        if option not in options:
+            continue
+        start = options[option]
         require(
             type(start) is int
             and start in boundaries
@@ -261,7 +263,8 @@ def _live(folder, cfg, initial, options, env_file, source=None, parent=None, bou
     if boundary:
         boundaries.add(boundary["day"] + 1)
     if "enterprise_from" in options:
-        options.setdefault("fresh_context_from", boundary["day"] + 1 if boundary else 1)
+        for option in ("fresh_context_from", "project_state_from"):
+            options.setdefault(option, boundary["day"] + 1 if boundary else 1)
     _protocol(options, cfg, boundaries)
     if cfg["simulation"].get("decision_format") == "json_schema":
         options.setdefault("format_retry_from", boundary["day"] + 1 if boundary else 1)

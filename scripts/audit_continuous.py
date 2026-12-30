@@ -140,6 +140,11 @@ def check(db, data, after=0):
         uid, day, turn, seq = e["uid"], e["day"], e["round"], e["view_seq"]
         visible = e["view"]["coordination"]
         require(
+            ("work_request_totals" in visible)
+            == (day >= data["options"].get("project_state_from", data["options"]["days"] + 1)),
+            "missing or premature project totals",
+        )
+        require(
             visible.get("archives") == _archives(db, specs, uid, (day, turn), seq),
             "wrong archive status at observation",
         )

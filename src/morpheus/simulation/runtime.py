@@ -119,6 +119,7 @@ class Office:
         self.guidance = None
         self.enterprise = False
         self.fresh_context = False
+        self.project_state = False
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -174,6 +175,8 @@ class Office:
             data.update(
                 archives=self.archives(uid), improvements=improvements.pending(self.db, uid)
             )
+        if self.project_state:
+            data["work_request_totals"] = requests.totals(self.db, uid)
         return data
 
     def step(self, uid, day, turn, minute):
@@ -239,6 +242,14 @@ class Office:
                     archive_scope="档案申请与员工工单分开。delivered 已到档，按 ref 读正文，不重复申请。list_work_requests 覆盖本项目全部员工工单，空列表即没有工单。",
                     improvements=visible["improvements"].get(team, []),
                 )
+            if self.project_state:
+                context["employee_work_requests_including_closed"] = visible["work_request_totals"][
+                    team
+                ]
+                if not context["employee_work_requests_including_closed"]:
+                    context["scope"] = (
+                        "本项目当前和历史员工工单共 0 条，无须另查空列表。档案状态以 archives 为准。"
+                    )
             observations.append(encode(context))
         if self.feedback:
             extensions.append(
@@ -325,6 +336,7 @@ class Office:
         guidance=(),
         enterprise_from=None,
         fresh_context_from=None,
+        project_state_from=None,
     ):
         require(
             type(days) is int
@@ -385,6 +397,9 @@ class Office:
                         requests.install(self.db)
                     self.coordination = mode
                     self.guidance = meetings.active(guidance, day)
+                    self.project_state = (
+                        project_state_from is not None and day >= project_state_from
+                    )
                     self.fresh_context = (
                         fresh_context_from is not None and day >= fresh_context_from
                     )
