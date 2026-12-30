@@ -329,6 +329,7 @@ class Office:
         observer=None,
         project_notice=None,
         notices=(),
+        branch_materials=(),
         review_receipts_from=None,
         format_retry_from=None,
         day_end=None,
@@ -352,6 +353,7 @@ class Office:
         arrivals.check_horizon(self.growth, days, rounds)
         if self.growth:
             calendar = arrivals.schedule(self.growth, days, ongoing_from=enterprise_from)
+            calendar.extend(branch_materials)
         if workers is None:
             workers = self.settings.get("workers", 1)
         require(type(workers) is int and workers >= 1, "invalid worker count")

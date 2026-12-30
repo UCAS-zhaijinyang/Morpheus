@@ -124,3 +124,56 @@ def test_explicit_continuous_uses_review_when_no_prior_policy(tmp_path, monkeypa
     assert opts["coordination"] == [[2 if from_snapshot else 1, "review"]]
     assert opts["enterprise_from"] == opts["fresh_context_from"] == opts["coordination"][0][0]
     assert normal.verify(run)["verified"]
+
+
+def test_controlled_material_is_a_scoped_new_fact_and_survives_replay(tmp_path, monkeypatch):
+    monkeypatch.setattr(normal, "CompanyModel", Engine)
+    monkeypatch.setattr(normal, "services", restored)
+    src, base, snap, first, again, last, control = (
+        tmp_path / n for n in ("org", "base", "day1", "material", "day2", "more", "control")
+    )
+    company.create_company(src, company.load_config(company.ENTERPRISE))
+    normal.run(src, base, days=1, roster=["engmgr-1", "incmd-1"], workers=1, continuous=True)
+    checkpoint.freeze(base, snap)
+    record = ["release", "季度账务归档", "账务核对记录", "本季度无额外导入批次。"]
+    normal.resume(snap, first, days=1, project_material=record)
+    normal.resume(snap, control, days=1)
+    pair = audit(snap, [control, first])["branches"]
+    assert "branch_materials" not in pair[0]
+    (row,) = pair[1]["branch_materials"]
+    assert row["day"] == 2 and row["body"] == record[-1]
+    assert pair[1]["coordination"]["requests"]["created"] == 0
+    checkpoint.freeze(first, again)
+    normal.resume(again, last, days=1)
+    assert not audit(again, [last])["branches"][0]["branch_materials"]
+    report = normal.read_report(last)
+    with (
+        closing(open_snapshot(last / "final.sqlite3")) as db,
+        closing(open_snapshot(src / "day0.sqlite3")) as original,
+    ):
+        check_publications(
+            db, original, 3, 2, report["run"]["events"], ongoing_from=1, branch_materials=[row]
+        )
+        people = [
+            (e["day"], e["round"], e["uid"])
+            for e in report["run"]["events"]
+            if any(
+                n["title"] == record[2]
+                for n in e.get("view", {}).get("notifications", {}).get("external", [])
+            )
+        ]
+        assert people == [(2, 1, "engmgr-1")]
+        with pytest.raises(ValueError, match="publications differ"):
+            check_publications(db, original, 3, 2, report["run"]["events"], ongoing_from=1)
+    cfg = company.load_config(company.ENTERPRISE)
+    for bad in [
+        dict(day=1),
+        dict(day=3),
+        dict(round=2),
+        dict(key="calendar/ac17-batch"),
+        dict(body=" "),
+        dict(project="nonexistent"),
+    ]:
+        options = dict(report["options"], branch_materials=[dict(row, **bad)])
+        with pytest.raises(ValueError):
+            normal._protocol(options, cfg, {1, 2})

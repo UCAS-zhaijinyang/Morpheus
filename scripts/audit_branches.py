@@ -41,6 +41,15 @@ def _prefix(parent, report, anchor):
             f"invalid branch {option} change",
         )
         base = {**base, option: changes}
+    materials = opts.get("branch_materials", [])
+    if materials != base.get("branch_materials", []):
+        require(
+            materials
+            and materials[:-1] == base.get("branch_materials", [])
+            and materials[-1]["day"] == anchor["day"] + 1,
+            "branch changed inherited materials",
+        )
+        base = {**base, "branch_materials": materials}
     days = opts["days"] - base["days"]
     old = base.get("notices", [])
     notices = opts.get("notices", [])
@@ -198,6 +207,11 @@ def _branch(snapshot, parent, anchor, path):
         )
         return dict(
             path=str(path),
+            **(
+                {"branch_materials": [r for r in opts["branch_materials"] if r["day"] > start]}
+                if "branch_materials" in opts
+                else {}
+            ),
             **coordination(db, report, after=start),
             **(
                 {"fresh_context_from": opts["fresh_context_from"]}
@@ -268,6 +282,17 @@ def audit(snapshot, paths):
         require(
             len({(n["project"], n["text"]) if n else None for n in notices}) == 1,
             "different notices in guidance comparison",
+        )
+    if len({digest(r.get("branch_materials", [])) for r in branches}) > 1:
+        require(
+            len(
+                {
+                    (r.get("guidance"), r.get("coordination", {}).get("mode"), digest(r["notice"]))
+                    for r in branches
+                }
+            )
+            == 1,
+            "material comparison also changed guidance, meetings or lead notice",
         )
     require(len({r["review_receipts_from"] for r in branches}) == 1, "different review protocols")
     require(len({r["format_retry_from"] for r in branches}) == 1, "different retry protocols")

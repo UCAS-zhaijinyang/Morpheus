@@ -171,10 +171,13 @@ def check_responses(db, cfg, events, days, rounds):
     return list(expected.values())
 
 
-def check_publications(db, original, days, rounds, events=(), *, ongoing_from=None):
+def check_publications(
+    db, original, days, rounds, events=(), *, ongoing_from=None, branch_materials=()
+):
     """Derive the expected stream revisions and grants from the verified day-zero company."""
     cfg = _meta(original, "normal_config")
     schedule = arrivals.schedule(cfg["growth"], days, ongoing_from=ongoing_from)
+    schedule.extend(branch_materials)
     if "feedback" in cfg.get("operations", {}):
         schedule.extend(check_responses(db, cfg, events, days, rounds))
     leads = dict(original.execute("SELECT team,lead FROM project"))
@@ -902,6 +905,7 @@ def audit(folder, source, days, *, employees_expected=None):
                     opts["rounds"],
                     events,
                     ongoing_from=opts.get("enterprise_from"),
+                    branch_materials=opts.get("branch_materials", ()),
                 )
         visibility = check_visibility(db, events)
         cited_contacts = verify_citations(db, research["assessments"])

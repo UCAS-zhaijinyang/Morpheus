@@ -93,6 +93,32 @@ def _protocol(options, cfg, boundaries):
             and options["enterprise_from"] <= start <= options["days"],
             "invalid live context boundary",
         )
+    if "branch_materials" in options:
+        rows = options["branch_materials"]
+        require(
+            "enterprise_from" in options and isinstance(rows, list) and rows,
+            "branch materials require continuous enterprise operation",
+        )
+        projects = cfg["organization"]["projects"][: cfg["enterprise"]["projects"]]
+        arrivals.validate(
+            dict(growth=dict(events=rows), simulation=cfg["simulation"]),
+            {p["team"] for p in projects},
+        )
+        previous = 1
+        configured = {r["key"] for r in cfg["growth"]["events"]}
+        for row in rows:
+            d = row["day"]
+            require(
+                previous < d <= options["days"]
+                and d in boundaries
+                and type(options["enterprise_from"]) is int
+                and d >= options["enterprise_from"]
+                and row["round"] == 1
+                and row["key"] == f"branch/{d}"
+                and row["key"] not in configured,
+                "invalid branch material boundary or stream",
+            )
+            previous = d
     if "enterprise_from" in options:
         first = options["enterprise_from"]
         projects = cfg["organization"]["projects"][: cfg["enterprise"]["projects"]]
@@ -227,6 +253,7 @@ def resume(
     project_notice=None,
     coordination=None,
     guidance=None,
+    project_material=None,
     continuous=False,
 ):
     """Continue only whole verified days, with the original participants and round clock."""
@@ -247,6 +274,25 @@ def resume(
         options["coordination"] = [
             *prior.get("coordination", []),
             [prior["days"] + 1, coordination],
+        ]
+    if project_material is not None:
+        require(
+            isinstance(project_material, (list, tuple)) and len(project_material) == 4,
+            "expected project, source, title and body",
+        )
+        team, origin, title, body = project_material
+        day = prior["days"] + 1
+        options["branch_materials"] = [
+            *prior.get("branch_materials", []),
+            dict(
+                day=day,
+                round=1,
+                key=f"branch/{day}",
+                project=team,
+                source=origin,
+                title=title,
+                body=body,
+            ),
         ]
     if guidance is not None:
         options["guidance"] = [*prior.get("guidance", []), [prior["days"] + 1, guidance]]

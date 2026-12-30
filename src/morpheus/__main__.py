@@ -34,6 +34,12 @@ def main(argv=None):
         if mode == "resume":
             sub.add_argument("--snapshot", type=Path, required=True)
             sub.add_argument(
+                "--project-material",
+                nargs=4,
+                metavar=("PROJECT", "SOURCE", "TITLE", "BODY"),
+                help="publish a controlled project material on the first new morning",
+            )
+            sub.add_argument(
                 "--continuous",
                 action="store_true",
                 help="upgrade a prior enterprise snapshot at the next day boundary",
@@ -109,6 +115,7 @@ def main(argv=None):
                 args.snapshot,
                 args.folder,
                 guidance=args.guidance,
+                project_material=args.project_material,
                 continuous=args.continuous,
                 days=args.days,
                 env_file=args.env_file,
