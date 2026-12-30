@@ -62,7 +62,7 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
     normal.resume(again, last, days=2)
     audit(again, [last])
     final = normal.read_report(last)
-    assert final["options"]["project_state_from"] == 4
+    assert final["options"]["project_state_from"] == final["options"]["meeting_results_from"] == 4
     assert all(
         e["view"]["coordination"]["work_request_totals"]["release"] == 0
         for e in final["run"]["events"]
@@ -98,6 +98,7 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
         ("enterprise_from", True),
         ("fresh_context_from", 2),
         ("fresh_context_from", 1),
+        ("meeting_results_from", 2),
     ],
 )
 def test_rollout_can_only_begin_on_an_existing_day_boundary(key, day):

@@ -338,6 +338,7 @@ class Office:
         enterprise_from=None,
         fresh_context_from=None,
         project_state_from=None,
+        meeting_results_from=None,
     ):
         require(
             type(days) is int
@@ -399,6 +400,9 @@ class Office:
                         requests.install(self.db)
                     self.coordination = mode
                     self.guidance = meetings.active(guidance, day)
+                    self.meeting_results = (
+                        meeting_results_from is not None and day >= meeting_results_from
+                    )
                     self.project_state = (
                         project_state_from is not None and day >= project_state_from
                     )

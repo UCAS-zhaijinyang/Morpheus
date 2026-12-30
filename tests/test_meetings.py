@@ -196,3 +196,70 @@ def test_publication_pin_and_use_are_separate_from_meeting_activity(tmp_path):
             )
         ]
         assert not coordination_outcomes(db, events, after=2)["published_components"]
+
+
+def test_private_meeting_history_separates_no_matches_from_actual_failures():
+    from morpheus.simulation.meetings import _recent_facts
+    from morpheus.simulation.storage import encode
+
+    raw = encode(
+        dict(
+            receipts=[dict(operation="write", result="private title")],
+            failures=[
+                dict(
+                    operation="retrieve_memory", error="No matching shared memory", target="private"
+                ),
+                dict(operation="search", error="No matching readable materials", target="private"),
+                dict(operation="retrieve_memory", error="Invalid tool arguments", target="private"),
+                dict(
+                    operation="read",
+                    error="Resource unavailable to this employee",
+                    target="private",
+                ),
+            ],
+        )
+    )
+    assert _recent_facts(raw, False) == dict(
+        operations=["write"], failures=["retrieve_memory", "search", "retrieve_memory", "read"]
+    )
+    assert _recent_facts(raw, True) == dict(
+        operations=["write"],
+        no_matches=["retrieve_memory", "search"],
+        failures=["retrieve_memory", "read"],
+    )
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_meeting_reads_the_private_receipt_with_its_original_protocol(tmp_path, enabled):
+    class Lookup(Staff):
+        def choose(self, prompt, *, response_format):
+            raw = super().choose(prompt, response_format=response_format)
+            if json.loads(raw).get("action") == "delegate":
+                self.calls = iter([("retrieve_memory", {"query": "CS-101"})])
+            return raw
+
+    options = dict(
+        days=3,
+        rounds=2,
+        roster=["engmgr-1", "beng-6", "pleng-3"],
+        workers=1,
+        coordination=[[1, "review"]],
+        enterprise_from=1,
+        **({"meeting_results_from": 1} if enabled else {}),
+    )
+    staff, tape = Lookup(propose=True), Tape()
+    with closing(sqlite3.connect(":memory:")) as db:
+        events = office(db, tmp_path / "office", tape, staff).run(**options)
+    private = [
+        frame["employee"]["recent"][0]
+        for frame in staff.frames
+        if frame["employee"]["id"] == "beng-6" and frame["stage"] == "prepare"
+    ]
+    assert len(private) == 1
+    assert private[0]["failures"] == ([] if enabled else ["retrieve_memory"])
+    assert private[0].get("no_matches") == (["retrieve_memory"] if enabled else None)
+    assert not any("no_matches" in encode(frame["discussion"]) for frame in staff.frames)
+    with closing(sqlite3.connect(":memory:")) as db:
+        replay = Tape(tape.entries)
+        assert office(db, tmp_path / "replay", replay, None).run(**options) == events
+        assert replay.position == len(tape.entries)

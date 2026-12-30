@@ -96,7 +96,26 @@ def latest(db, uid):
     )
 
 
-def _context(db, uid, team):
+def _recent_facts(raw, separate_misses):
+    """Project only operation names. An empty search is not a failed retrieval service."""
+    facts = json.loads(raw)
+    misses, failures = [], []
+    for row in facts["failures"]:
+        if separate_misses and row.get("error") in (
+            "No matching shared memory",
+            "No matching readable materials",
+        ):
+            misses.append(row["operation"])
+        else:
+            failures.append(row["operation"])
+    return dict(
+        operations=[v["operation"] for v in facts["receipts"]],
+        failures=failures,
+        **({"no_matches": misses} if misses else {}),
+    )
+
+
+def _context(db, uid, team, *, separate_misses=False):
     role, duty = db.execute("SELECT role,duty FROM employee WHERE id=?", (uid,)).fetchone()
     # Only the speaker sees personal history. Never pass a full company view to the meeting.
     recent = [
@@ -105,8 +124,7 @@ def _context(db, uid, team):
             day=d,
             summary=summary[:400],
             follow_up=note,
-            operations=[v["operation"] for v in json.loads(facts)["receipts"]],
-            failures=[v["operation"] for v in json.loads(facts)["failures"]],
+            **_recent_facts(facts, separate_misses),
         )
         for i, d, summary, note, facts in db.execute(
             """SELECT id,day,summary,follow_up,facts FROM experience
@@ -192,7 +210,9 @@ def _speak(office, event, stage, uid, public):
     )
     if stage != "minutes":
         frame.update(
-            employee=_context(office.db, uid, team),
+            employee=_context(
+                office.db, uid, team, separate_misses=getattr(office, "meeting_results", False)
+            ),
             requests=requests.visible(office.db, uid).get(team, []),
             previous_minutes=latest(office.db, uid).get(team),
         )

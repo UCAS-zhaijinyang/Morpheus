@@ -25,6 +25,7 @@ def _prefix(parent, report, anchor):
         "enterprise_from",
         "fresh_context_from",
         "project_state_from",
+        "meeting_results_from",
     ):
         if option in opts and option not in base:
             base = {**base, option: anchor["day"] + 1}
@@ -224,6 +225,11 @@ def _branch(snapshot, parent, anchor, path):
                 if "project_state_from" in opts
                 else {}
             ),
+            **(
+                {"meeting_results_from": opts["meeting_results_from"]}
+                if "meeting_results_from" in opts
+                else {}
+            ),
             **({"guidance": opts["guidance"][-1][1]} if opts.get("guidance") else {}),
             days=days,
             last_day=opts["days"],
@@ -269,6 +275,10 @@ def audit(snapshot, paths):
     require(
         len({r.get("project_state_from") for r in branches}) == 1,
         "different project state protocols",
+    )
+    require(
+        len({r.get("meeting_results_from") for r in branches}) == 1,
+        "different meeting outcome protocols",
     )
     require(len({r["days"] for r in branches}) == 1, "different continuation lengths")
     require(len({"coordination" in r for r in branches}) == 1, "different work request protocols")

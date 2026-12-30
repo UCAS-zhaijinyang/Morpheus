@@ -81,7 +81,7 @@ def _protocol(options, cfg, boundaries):
         boundaries,
         options.get("guidance", ()),
     )
-    for option in ("fresh_context_from", "project_state_from"):
+    for option in ("fresh_context_from", "project_state_from", "meeting_results_from"):
         if option not in options:
             continue
         start = options[option]
@@ -309,7 +309,7 @@ def _live(folder, cfg, initial, options, env_file, source=None, parent=None, bou
     if boundary:
         boundaries.add(boundary["day"] + 1)
     if "enterprise_from" in options:
-        for option in ("fresh_context_from", "project_state_from"):
+        for option in ("fresh_context_from", "project_state_from", "meeting_results_from"):
             options.setdefault(option, boundary["day"] + 1 if boundary else 1)
     _protocol(options, cfg, boundaries)
     if cfg["simulation"].get("decision_format") == "json_schema":
