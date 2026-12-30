@@ -17,6 +17,7 @@ from . import employees, experience, improvements, meetings, requests
 from .assistant import delegate
 from .maintenance import Maintenance
 from .recording import AssistantTurns
+from .reporting import Reporting
 from .scheduler import Scheduler
 from .snapshot import _meta
 from .storage import encode, require, set_clock, state
@@ -122,6 +123,7 @@ class Office:
         self.fresh_context = False
         self.project_state = False
         self.support = False
+        self.evidence_scope = False
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -216,6 +218,7 @@ class Office:
                 lambda p: self.ask("employee", p, event),
                 structured=self.structured,
                 guided=self.guidance in ("employee", "both"),
+                evidence_scope=self.evidence_scope,
             )
         except (ValueError, RuntimeError, OSError) as exc:
             return dict(event, status="decision_error", error=type(exc).__name__)
@@ -355,6 +358,7 @@ class Office:
         project_state_from=None,
         meeting_results_from=None,
         support_from=None,
+        evidence_scope_from=None,
     ):
         require(
             type(days) is int
@@ -373,6 +377,9 @@ class Office:
             if support_from is not None:
                 calendar.extend(business_sources.schedule(self.db, calendar, support_from, days))
             calendar.extend(branch_materials)
+        for service in self.extensions:
+            if isinstance(service, Reporting):
+                service.sample_checks_from = evidence_scope_from if self.growth else None
         if workers is None:
             workers = self.settings.get("workers", 1)
         require(type(workers) is int and workers >= 1, "invalid worker count")
@@ -418,6 +425,9 @@ class Office:
                         requests.install(self.db)
                     self.coordination = mode
                     self.guidance = meetings.active(guidance, day)
+                    self.evidence_scope = (
+                        evidence_scope_from is not None and day >= evidence_scope_from
+                    )
                     self.support = support_from is not None and day >= support_from
                     self.meeting_results = (
                         meeting_results_from is not None and day >= meeting_results_from

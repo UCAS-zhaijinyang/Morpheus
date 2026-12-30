@@ -4,7 +4,8 @@ import ast
 import hashlib
 import re
 
-from .storage import digest, require
+from morpheus.world.arrivals import BILLING_ARCHIVE, BILLING_SAMPLES
+from .storage import digest, require, state
 
 
 def validate(spec, teams):
@@ -126,7 +127,26 @@ def _program(source):
     return namespace
 
 
-def run_checks(spec, code):
+def _preview(statement_period):
+    """Render just the period field from the actual statement function, outside UAT."""
+    rows = []
+    for name, original, expected in BILLING_SAMPLES:
+        value = statement_period() if original is None else statement_period(original)
+        actual = value if type(value) is int else None
+        rows.append(
+            dict(
+                sample=name,
+                original=original,
+                expected=expected,
+                actual=actual,
+                display=f"第 {actual} 期" if actual is not None else None,
+                passed=actual == expected,
+            )
+        )
+    return rows
+
+
+def run_checks(spec, code, *, archive=None):
     content = code["content"].encode("utf-8")
     commit, blob = code["commit"], code["blob"]
     require(
@@ -143,6 +163,18 @@ def run_checks(spec, code):
     cases = [("report_period", [], spec["current"]), ("statement_period", [], spec["current"])]
     cases += [("statement_period", [old], old) for old in spec["history"]]
     receipt = dict(commit=commit, blob=blob, contract=digest(cases), checks=[])
+    if archive:
+        receipt.update(
+            function_contract=receipt["contract"],
+            contract=digest([receipt["contract"], "billing-preview-v1", archive, BILLING_SAMPLES]),
+            preview=dict(
+                environment="isolated-period-preview-v1",
+                archive=archive,
+                batch="AC17-B02",
+                dataset="billing-02",
+                samples=[],
+            ),
+        )
     try:
         module = _program(code["content"])
     except (ValueError, SyntaxError, RecursionError, OverflowError) as exc:
@@ -159,9 +191,11 @@ def run_checks(spec, code):
                 passed=valid and result == expected,
             )
         )
-    return dict(
-        receipt, status="passed" if all(t["passed"] for t in receipt["checks"]) else "failed"
-    )
+    samples = []
+    if archive:
+        samples = receipt["preview"]["samples"] = _preview(module["statement_period"])
+    passed = all(t["passed"] for t in receipt["checks"] + samples)
+    return dict(receipt, status="passed" if passed else "failed")
 
 
 class Reporting:
@@ -169,6 +203,26 @@ class Reporting:
 
     def __init__(self, db, spec, repo):
         self.db, self.spec, self.repo = db, spec, repo
+        self.sample_checks_from = None
+
+    def _archive(self, uid):
+        if self.sample_checks_from is None or state(self.db)["day"] < self.sample_checks_from:
+            return None
+        team, key, source, title, body = BILLING_ARCHIVE
+        if self.spec["team"] != team or self.spec["current"] != 2 or self.spec["history"] != [1, 2]:
+            return None
+        # Check the latest published edition first. A missing grant must not revive an old one.
+        row = self.db.execute(
+            """SELECT p.ref,p.source,m.title,m.content,EXISTS(
+                    SELECT 1 FROM accessible a WHERE a.employee=? AND a.ref=p.ref)
+               FROM business_publication p JOIN material m USING(ref)
+               WHERE p.team=? AND p.stream=? AND p.day<=?
+               ORDER BY p.day DESC,p.turn DESC LIMIT 1""",
+            (uid, team, "calendar/" + key, state(self.db)["day"]),
+        ).fetchone()
+        if row and row[1:] == (source, title, body, 1):
+            return row[0]
+        return None
 
     def tools(self, uid):
         def authorized():
@@ -191,8 +245,13 @@ class Reporting:
                 return code
             if ref != "main" and code["commit"] != ref:
                 return {"error": "Wrong repository revision"}
-            return run_checks(self.spec, code)
+            return run_checks(self.spec, code, archive=self._archive(uid))
 
+        if self._archive(uid):
+            test_report.__doc__ += (
+                " Includes an isolated billing-02 period preview for N17, H09 and H10."
+                " It does not run UAT-B or establish a link to its original image."
+            )
         return [test_report]
 
 

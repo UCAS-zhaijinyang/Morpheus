@@ -84,3 +84,28 @@ def test_guidance_history_requires_coordination_and_real_boundaries():
             meetings.validate(coordination, 10, 2, cfg, {1, 6}, bad)
     with pytest.raises(ValueError, match="guidance boundary"):
         meetings.validate([], 10, 2, cfg, {1, 6}, [[6, "baseline"]])
+
+
+def test_evidence_scope_is_optional_and_only_for_the_responsible_employee():
+    seen = []
+    waiting = dict(action="wait", project="", request="", reason="仍需确认适用范围")
+
+    def choose(prompt):
+        seen.append(prompt)
+        return json.dumps(waiting)
+
+    row = dict(status="accepted", assignee="a")
+    view = dict(employee=dict(id="a"), coordination=dict(requests={"team": [row]}))
+    for guided, scope, uid, status, active in [
+        (True, False, "a", "accepted", False),
+        (False, True, "a", "accepted", False),
+        (True, True, "a", "accepted", True),
+        (True, True, "a", "revision_requested", True),
+        (True, True, "b", "accepted", False),
+        (True, True, "a", "submitted", False),
+    ]:
+        view["employee"]["id"] = uid
+        row["status"] = status
+        assert employees.decide(view, choose, guided=guided, evidence_scope=scope) == waiting
+        assert (employees.EVIDENCE_SCOPE in seen[-1]) is active
+    assert seen[2].replace(employees.EVIDENCE_SCOPE, "") == seen[0]

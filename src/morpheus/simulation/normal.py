@@ -86,6 +86,7 @@ def _protocol(options, cfg, boundaries):
         "project_state_from",
         "meeting_results_from",
         "support_from",
+        "evidence_scope_from",
     ):
         if option not in options:
             continue
@@ -97,6 +98,11 @@ def _protocol(options, cfg, boundaries):
             and type(options["enterprise_from"]) is int
             and options["enterprise_from"] <= start <= options["days"],
             "invalid live context boundary",
+        )
+    if "evidence_scope_from" in options:
+        require(
+            "support_from" in options and options["support_from"] <= options["evidence_scope_from"],
+            "evidence scope requires operating support",
         )
     if "branch_materials" in options:
         rows = options["branch_materials"]
@@ -235,6 +241,7 @@ def run(
         if continuous:
             options["enterprise_from"] = 1
             options["support_from"] = 1
+            options["evidence_scope_from"] = 1
         n = options["roster"]
         if project_notice is not None:
             notice_lead(original, n, project_notice)
@@ -275,6 +282,7 @@ def resume(
     if continuous:
         options.setdefault("enterprise_from", prior["days"] + 1)
         options.setdefault("support_from", prior["days"] + 1)
+        options.setdefault("evidence_scope_from", prior["days"] + 1)
         if coordination is None and not prior.get("coordination"):
             coordination = "review"
     if coordination is not None:

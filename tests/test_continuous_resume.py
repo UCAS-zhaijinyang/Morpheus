@@ -62,7 +62,7 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
     normal.resume(again, last, days=2)
     audit(again, [last])
     final = normal.read_report(last)
-    assert final["options"]["support_from"] == 4
+    assert final["options"]["support_from"] == final["options"]["evidence_scope_from"] == 4
     assert final["options"]["project_state_from"] == final["options"]["meeting_results_from"] == 4
     assert all(
         e["view"]["coordination"]["work_request_totals"]["release"] == 0
@@ -103,6 +103,7 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
         ("fresh_context_from", 1),
         ("meeting_results_from", 2),
         ("support_from", 2),
+        ("evidence_scope_from", 6),
     ],
 )
 def test_rollout_can_only_begin_on_an_existing_day_boundary(key, day):
@@ -128,7 +129,8 @@ def test_explicit_continuous_uses_review_when_no_prior_policy(tmp_path, monkeypa
     opts = normal.read_report(run)["options"]
     assert opts["coordination"] == [[2 if from_snapshot else 1, "review"]]
     assert (
-        opts["support_from"]
+        opts["evidence_scope_from"]
+        == opts["support_from"]
         == opts["enterprise_from"]
         == opts["fresh_context_from"]
         == opts["coordination"][0][0]

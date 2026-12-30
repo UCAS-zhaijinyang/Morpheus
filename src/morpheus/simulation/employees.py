@@ -171,7 +171,14 @@ WORK_GUIDANCE = (
 )
 
 
-def decide(view, choose, *, structured=False, guided=False):
+EVIDENCE_SCOPE = (
+    "按原请求区分内部交付、后续审批和实际执行。若互相等待，核对哪些条件是本次交付所必需的。"
+    "原请求允许反馈缺口时，可提交有依据的范围、未决项及复查安排，或说明继续等待的理由。"
+    "内部提交不授予对外发送、上线或验收通过的权限。\n"
+)
+
+
+def decide(view, choose, *, structured=False, guided=False, evidence_scope=False):
     guidance = ""
     if "project_progress" in view:
         guidance = (
@@ -192,6 +199,17 @@ def decide(view, choose, *, structured=False, guided=False):
             "有相关纪要可引用具体版本。不要重复派发已有事项。会议建议和个人备忘不产生承诺，"
             "仅当你决定办理时明确委托助手更新请求。允许暂缓、继续原工作或等待。\n"
         )
+    if (
+        guided
+        and evidence_scope
+        and any(
+            row["status"] in ("accepted", "revision_requested")
+            and row["assignee"] == view["employee"]["id"]
+            for rows in view.get("coordination", {}).get("requests", {}).values()
+            for row in rows
+        )
+    ):
+        guidance += EVIDENCE_SCOPE
     if "archives" in view.get("coordination", {}):
         guidance += (
             "archives 是按申请键列出的档案状态。available 可申请，pending 等待到档，delivered 已到档可按 ref 读正文。"

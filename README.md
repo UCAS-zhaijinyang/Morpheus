@@ -10,11 +10,11 @@ Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人�
 
 [6.6 会议与员工提示词对照](docs/behavior-guidance.md)从同一企业快照独立改变会议目的与员工履责指导，比较五天内的承接、交付和协作。
 
-[6.9 业务依据与维护机会](docs/operating-support.md)说明项目原件如何到达、维护者如何选择处理建议，以及共享 Memory 的无匹配策略如何随版本生效。
-
 [6.7 持续经营](docs/continuous.md)说明档案追溯、后续业务事件、会议改进建议的跨日处理和[权限审计](scripts/audit_continuous.py)。
 
 [业务交付与维护决策诊断](docs/work-evidence.md)对照原始咨询、归档摘要与可核验的原件，并核对共享记忆无匹配时的会议记录。
+
+[6.9 业务依据与维护机会](docs/operating-support.md)说明业务原件、账期样本预览、工单交付范围和可选的共享 Memory 改动，分列三天真实仿真和单项验证。
 
 ## 使用
 

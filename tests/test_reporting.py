@@ -126,3 +126,68 @@ def test_fresh_repository_preserves_commit_and_branch_identity():
             assert tools["read_code"]("main") == start
             attempts.append((start, changes))
     assert attempts[0] == attempts[1]
+
+
+def test_preview_requires_a_published_matching_and_still_readable_archive():
+    from morpheus.simulation.storage import set_clock
+    from morpheus.world import arrivals
+
+    s = spec()
+
+    class Repo:
+        def tools(self, uid):
+            def read_code(ref):
+                return fixture(s["source"])
+
+            return [read_code]
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        cfg = company.load_config(company.ENTERPRISE)
+        company.generate(db, cfg)
+        arrivals.install(db)
+        schedule = arrivals.schedule(cfg["growth"], 6, ongoing_from=1)
+        row = next(e for e in schedule if e["key"] == "calendar/ac17-batch")
+        svc = reporting.Reporting(db, s, Repo())
+        svc.sample_checks_from = 1
+        set_clock(db, 6, 540)
+        [check] = svc.tools("beng-6")
+        plain = check("main")
+        assert "preview" not in plain and "N17" not in check.__doc__
+        ref = arrivals.publish(db, row, 6, 1)
+        svc.sample_checks_from = 7
+        assert check("main") == plain
+        set_clock(db, 7, 540)
+        [check] = svc.tools("beng-6")
+        assert "N17" in check.__doc__
+        receipt = check("main")
+        assert receipt["status"] == "failed"
+        assert receipt["contract"] != plain["contract"] == receipt["function_contract"]
+        assert receipt["preview"]["archive"] == ref
+        assert [(r["sample"], r["actual"], r["passed"]) for r in receipt["preview"]["samples"]] == [
+            ("N17", 1, False),
+            ("H09", 1, True),
+            ("H10", 2, True),
+        ]
+        assert not svc.tools("supops-1")
+        db.execute("DELETE FROM reader WHERE employee='beng-6' AND ref=?", (ref,))
+        assert check("main") == plain
+        ref2 = arrivals.publish(db, row, 7, 1)
+        assert check("main")["preview"]["archive"] == ref2
+        assert check("main")["contract"] != receipt["contract"]
+        arrivals.publish(db, dict(row, body=row["body"].replace("H09", "H99")), 7, 2)
+        assert check("main") == plain
+
+
+def test_sample_preview_computes_outputs_and_never_claims_unsupported_code_passed():
+    s = spec()
+    fixed = s["source"].replace("return 1", "return 2")
+    broken = fixed.replace("return original_period", "return 2")
+    valid, invalid, rejected = (
+        reporting.run_checks(s, fixture(source), archive="R000000018@1")
+        for source in (fixed, broken, "import os")
+    )
+    assert valid["status"] == "passed"
+    assert [r["display"] for r in valid["preview"]["samples"]] == ["第 2 期", "第 1 期", "第 2 期"]
+    assert invalid["status"] == "failed"
+    assert not invalid["preview"]["samples"][1]["passed"]
+    assert rejected["status"] == "unsupported" and not rejected["preview"]["samples"]

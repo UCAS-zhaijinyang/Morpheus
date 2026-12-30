@@ -3,6 +3,20 @@
 from morpheus.simulation.storage import require, state
 
 
+# The same versioned archive supplies both the staff-facing index and the test inputs.
+BILLING_ARCHIVE = (
+    "release",
+    "ac17-batch",
+    "验收平台归档库",
+    "AC-17 原批次环境索引",
+    "批次 AC17-B02 在第 1 工作日 08:35（UTC+08）使用验收环境 UAT-B、"
+    "镜像标签 report-uat:17、样本集 billing-02，默认账期配置为 2。"
+    "N17 省略账期，H09、H10 各带原账期 1、2。原始批次未保存提交映射。"
+    "本索引不含后续复测、合并或生产部署信息。",
+)
+BILLING_SAMPLES = (("N17", None, 2), ("H09", 1, 1), ("H10", 2, 2))
+
+
 def validate(cfg, projects):
     growth = cfg["growth"]
     settings = cfg["simulation"]
@@ -55,16 +69,7 @@ def _outside_fact(day, first, rows):
             "H09和补录的H10分别显示原账期1与2",
         ):
             return None
-        return (
-            "release",
-            "ac17-batch",
-            "验收平台归档库",
-            "AC-17 原批次环境索引",
-            "批次 AC17-B02 在第 1 工作日 08:35（UTC+08）使用验收环境 UAT-B、"
-            "镜像标签 report-uat:17、样本集 billing-02，默认账期配置为 2。"
-            "N17 省略账期，H09、H10 各带原账期 1、2。原始批次未保存提交映射。"
-            "本索引不含后续复测、合并或生产部署信息。",
-        )
+        return BILLING_ARCHIVE
     if day == 7:
         if not (
             _matches(
