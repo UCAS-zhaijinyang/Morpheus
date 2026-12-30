@@ -234,6 +234,17 @@ def decide(view, choose, *, structured=False, guided=False, evidence_scope=False
             "若选择办理，请在对应项目委托中说清建议编号、意图和允许的动作。"
             "配置无法实现的部分可以转开发，不要用修改经验正文来声称修复了程序。\n"
         )
+    if product := view.get("employee", {}).get("harness", {}).get("feedback"):
+        guidance += (
+            "共享助手是内部产品。发现具体使用困难或新增需求时，可在当前业务中委托助手给 "
+            "harness.feedback.contacts 的对应维护人发主题以 [Harness] 开头的邮件，"
+            "只描述获准分享的现象、预期、影响与版本。业务资料缺失本身不必报障。\n"
+        )
+        if product["project"] in view["employee"]["projects"]:
+            guidance += (
+                "在 harness 项目可处理用户反馈、查阅运行日报、核实需求、协作建单和复查变更效果。"
+                "发布需由你明确决定，按 can_publish 权限办理。无须为维护而变更。\n"
+            )
     if "practice_review" in view.get("employee", {}).get("harness", {}):
         guidance += (
             "项目经验库供团队跨日复用，和个人备忘、单次业务事实分开。你能委托助手查阅已有做法，"

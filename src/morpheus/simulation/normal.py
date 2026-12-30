@@ -223,6 +223,12 @@ def run(
     initial = company.verify_company(source)
     cfg = json.loads((source / "config.json").read_bytes())
     s = cfg["simulation"]
+    if cfg.get("operations", {}).get("harness_project"):
+        if continuous is None and coordination is None:
+            continuous = True
+        # Preserve the five-day initial CLI run while keeping the full continuation horizon.
+        if days is None:
+            days = min(5, s["days"])
     with closing(open_snapshot(source / "day0.sqlite3")) as original:
         names = [uid for (uid,) in original.execute("SELECT uid FROM staff ORDER BY uid")]
         options = dict(

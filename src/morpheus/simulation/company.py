@@ -17,6 +17,7 @@ from .storage import COMPONENTS, encode, require, save_json
 DEFAULT = Path(__file__).resolve().parents[3] / "config" / "simulation" / "normal.yaml"
 INCIDENT = DEFAULT.with_name("incident.yaml")
 ENTERPRISE = DEFAULT.with_name("enterprise.yaml")
+PRODUCT = DEFAULT.with_name("product.yaml")
 COMMON_SERVICES = ("Matrix", "Radicale", "GreenMail", "Workspace", "Browser", "Harness")
 CATALOG = [
     "Files",
@@ -65,6 +66,30 @@ def load_config(path=DEFAULT):
     """Resolve the optional scenario profile before freezing the whole configuration."""
     path = Path(path)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if isinstance(cfg, dict) and cfg.get("extends") == ENTERPRISE.name:
+        require(
+            path.name != ENTERPRISE.name
+            and set(cfg) == {"extends", "project", "duties"}
+            and isinstance(cfg["project"], dict)
+            and isinstance(cfg["duties"], dict),
+            "invalid product overlay",
+        )
+        base = load_config(path.with_name(ENTERPRISE.name))
+        project, duties = cfg["project"], cfg["duties"]
+        org = base["organization"]
+        require(
+            project.get("team") == "harness"
+            and set(project.get("members", [])) == duties.keys()
+            and duties.keys() <= org["people"].keys()
+            and all(isinstance(v, str) and v.strip() for v in duties.values()),
+            "missing Harness responsibilities",
+        )
+        org["projects"].insert(base["enterprise"]["projects"], project)
+        base["enterprise"]["projects"] += 1
+        base["operations"]["harness_project"] = project["team"]
+        for uid, duty in duties.items():
+            org["people"][uid]["duty"] += duty
+        return base
     if isinstance(cfg, dict) and cfg.get("extends") == "growth.yaml":
         require(
             path.name != "growth.yaml"
@@ -209,11 +234,22 @@ def validate(c):
     if "operations" in c:
         require(
             "growth" in c
-            and set(c["operations"]) - {"learning", "portable"}
+            and set(c["operations"]) - {"learning", "portable", "harness_project"}
             in ({"reporting"}, {"reporting", "feedback"})
             and c["operations"].get("portable", True) is True,
             "invalid enterprise capabilities",
         )
+        if "harness_project" in c["operations"]:
+            product = next((p for p in projects if p["team"] == "harness"), None)
+            require(
+                c["operations"]["harness_project"] == "harness"
+                and product is not None
+                and h["publishers"].keys() <= set(product["members"])
+                and c["operations"].get("portable")
+                and "feedback" in c["operations"]
+                and not any(r["key"] == "product/usage" for r in c["growth"]["events"]),
+                "invalid Harness project or usage stream",
+            )
         reporting.validate(c["operations"]["reporting"], names)
         if "feedback" in c["operations"]:
             feedback.validate(c)

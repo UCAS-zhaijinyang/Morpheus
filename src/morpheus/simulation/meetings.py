@@ -239,6 +239,20 @@ def _speak(office, event, stage, uid, public):
                     "improvements 为上次会议留给你的待处理建议。可回顾现状、是否能通过配置实现或需要开发，"
                     "还未决定可暂缓。不要把原建议重复登记为新提议。具体处置由会后另行决定。"
                 )
+    if team == getattr(office, "product", None) and stage != "minutes":
+        frame["usage_catalog"] = [
+            dict(ref=ref, title=title)
+            for ref, title in office.db.execute(
+                """SELECT p.ref,m.title FROM business_publication p JOIN accessible m USING(ref)
+                   WHERE p.team=? AND p.stream='product/usage' AND m.employee=?
+                   ORDER BY p.day DESC LIMIT 3""",
+                (team, uid),
+            )
+        ]
+        guidance += (
+            "讨论全员共享助手的使用反馈、维护取舍、分工和后续验证。usage_catalog 只是日报目录，"
+            "仅以实际核实过的内容发言。不要把无匹配或其他业务项目的问题直接归因于助手。"
+        )
     agenda = {key: _optional(choices)} if key else {}
     prompt = (
         "你在参加项目例会。只公开本项目许可分享的信息，不披露私人备忘、账号、非全组可读的资料引用，省略私有或部门文件路径。"

@@ -76,7 +76,8 @@ def _proposals(db, sessions):
 
 def check(db, data, after=0):
     first = data["options"]["enterprise_from"]
-    specs = _meta(db, "normal_config")["operations"]["feedback"]
+    ops = _meta(db, "normal_config")["operations"]
+    specs = ops["feedback"]
     records = [e for e in data["run"]["events"] if e["day"] >= first]
     proposals = _proposals(db, [e for e in data["run"]["events"] if e.get("kind") == "meeting"])
     grants = set(
@@ -116,16 +117,18 @@ def check(db, data, after=0):
             "wrong suggestion reviewer, revision or receipt",
         )
         if decision == "published":
+            product = ops.get("harness_project")
             require(
                 db.execute(
                     """SELECT 1 FROM service_action WHERE tool='publish_component'
-                AND outcome='write' AND version=? AND object_key=? AND employee=? AND work_id=?
+                AND outcome='write' AND version=? AND object_key=? AND employee=? AND work_id IN (?,?)
                 AND seq>? AND seq<?""",
                     (
                         version,
                         encode(["component", component]),
                         uid,
                         team,
+                        product if (uid, product, component) in grants else team,
                         proposals[i - 1][-1],
                         seq,
                     ),

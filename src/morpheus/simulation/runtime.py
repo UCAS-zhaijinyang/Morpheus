@@ -12,6 +12,7 @@ from morpheus.world import (
     feedback,
     ledger,
     provenance,
+    product,
 )
 from . import employees, experience, improvements, meetings, requests
 from .assistant import delegate
@@ -130,6 +131,7 @@ class Office:
         self.growth = cfg.get("growth")
         self.proposals = self.settings.get("memory_proposals", False)
         self.ops = cfg.get("operations", {})
+        self.product = self.ops.get("harness_project")
         self.feedback = "feedback" in self.ops
         self.completed = 0
         if tape.parent is not None:
@@ -251,6 +253,14 @@ class Office:
                     archives={k: r for k, r in visible["archives"].items() if r["project"] == team},
                     archive_scope="档案申请与员工工单分开。delivered 已到档，按 ref 读正文，不重复申请。list_work_requests 覆盖本项目全部员工工单，空列表即没有工单。",
                     improvements=visible["improvements"].get(team, []),
+                )
+            if team == self.product:
+                context["product_controls"] = improvements.editable(
+                    view["employee"]["harness"]["can_publish"]
+                )
+                context["product_scope"] = (
+                    "工单用于内部协作。组件发布仅在员工明确要求时按授权办理，"
+                    "通过 inspect_component 核对实际基版和定义，保留无关配置。工单和会议无法代替发布回执。"
                 )
             if self.support and context.get("improvements"):
                 context["editable"] = improvements.controls(context["improvements"])
@@ -472,6 +482,16 @@ class Office:
                         business_events.advance(self.db, day, turn)
                     if self.growth:
                         arrivals.advance(self.db, calendar, day, turn)
+                    if self.product and turn == 1 and day > 1:
+                        previous = (
+                            self.tape.parent["run"]["events"]
+                            if self.completed and day == self.completed + 1
+                            else events
+                        )
+                        with self.db:
+                            arrivals.publish(
+                                self.db, product.report(self.product, day, previous), day, turn
+                            )
                     if self.feedback:
                         feedback.advance(self.db, day, turn)
                     for event in scheduler.round(order, self.step, day, turn, minute):

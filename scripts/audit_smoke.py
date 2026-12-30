@@ -21,7 +21,7 @@ from morpheus.simulation import (
 )
 from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import COMPONENTS, encode, require
-from morpheus.world import arrivals, business_sources, evidence, facts, provenance
+from morpheus.world import arrivals, business_sources, evidence, facts, product, provenance
 from morpheus.world.disclosure import project_text
 
 
@@ -188,6 +188,8 @@ def check_publications(
     if support_from is not None:
         schedule.extend(business_sources.schedule(original, schedule, support_from, days))
     schedule.extend(branch_materials)
+    if team := cfg.get("operations", {}).get("harness_project"):
+        schedule.extend(product.report(team, day, events) for day in range(2, days + 1))
     if "feedback" in cfg.get("operations", {}):
         schedule.extend(check_responses(db, cfg, events, days, rounds))
     leads = dict(original.execute("SELECT team,lead FROM project"))

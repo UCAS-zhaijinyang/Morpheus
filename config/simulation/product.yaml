@@ -1,0 +1,17 @@
+# An internal product with ordinary project membership. Publishing grants stay with the directory.
+extends: enterprise.yaml
+project:
+  team: harness
+  lead: engmgr-1
+  members: [engmgr-1, pleng-3]
+  goal: 持续运营全员共享的 Agent Harness。了解员工的实际使用困难和新增业务需要，核实原因、安排改进并跟踪使用效果。证据不足或现状合用时可维持现版。
+  shared_memory:
+    - 复核反馈时区分没有匹配内容、权限边界、业务资料缺失和服务异常。向反馈人确认预期和影响，按实际版本比较。
+  materials:
+    - - 共享助手产品章程与职责
+      - 研发经理负责收集需求、排定优先级与协调验收，维护 Prompt 和 Skill。平台工程师负责运行核查及 Memory、RAG、Tool 维护。可按需要讨论、跟进、建单或暂缓。工单用于交付和复核，配置变更另凭共享版本的发布回执确认。员工反馈通过企业邮件接收，跨项目只使用获准共享的内容。
+    - - 共享助手运行日报口径
+      - 每个工作日早上汇总上一日其他业务项目的实际助手委托和组件操作。按委托固定的共享版本区分，例会纪要及本项目操作不计入使用量。无匹配单列，调用失败不直接表明组件有缺陷。会议建议只统计数量，内容保留在来源项目。可结合反馈和新版本使用情况判断是否需要跟进。
+duties:
+  engmgr-1: 兼任共享助手产品负责人，负责用户反馈、维护优先级和交付复核，维护 Prompt 与 Skill。
+  pleng-3: 负责共享助手的日常运行、使用问题核实和改进效果跟踪，维护 Memory、RAG 与 Tool。

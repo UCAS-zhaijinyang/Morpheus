@@ -205,6 +205,15 @@ def delegate(
         "可用文件空间": spaces(db, employee) if "Workspace" in service["connected"] else [],
         "本人当前可见通知": list(observations),
     }
+    if "feedback" in profile["harness"]:
+        context["共享助手反馈联系人"] = profile["harness"]["feedback"]
+        if (
+            work_id != profile["harness"]["feedback"]["project"]
+            and profile["harness"]["can_publish"]
+        ):
+            context["改进建议登记"] = (
+                "在原项目登记会议建议时，可关联本人在共享助手项目发布的对应组件版本及回执。"
+            )
     if "growth" in _meta(db, "normal_config"):
         context["项目资料说明"] = (
             "项目文档和项目空间文件供本项目成员后续查阅，个人文件默认私有。"

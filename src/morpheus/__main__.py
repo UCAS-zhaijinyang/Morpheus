@@ -26,7 +26,7 @@ def main(argv=None):
         sub = commands.add_parser(mode)
         sub.add_argument("folder", type=Path)
         if mode == "create":
-            sub.add_argument("--config", type=Path, default=company.DEFAULT)
+            sub.add_argument("--config", type=Path, default=company.PRODUCT)
         if mode == "view":
             sub.add_argument("--employee", required=True)
         if mode == "freeze":

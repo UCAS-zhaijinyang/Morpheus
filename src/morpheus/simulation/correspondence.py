@@ -8,6 +8,7 @@ import imaplib
 import json
 import re
 
+from morpheus.world.disclosure import project_text
 from .snapshot import _meta
 from .storage import addresses, encode, state
 
@@ -107,6 +108,13 @@ class Correspondence:
             return {"error": "Only an employee ID in this test company can receive mail"}
         if "\r" in subject or "\n" in subject:
             return {"error": "Invalid mail subject"}
+        if subject.startswith("[Harness]") and (
+            team := _meta(self.db, "normal_config").get("operations", {}).get("harness_project")
+        ):
+            if not self.db.execute(
+                "SELECT 1 FROM group_member WHERE team=? AND uid=?", (team, recipient)
+            ).fetchone() or not project_text(self.db, team, subject + " " + body):
+                return {"error": "Use a Harness project contact and omit restricted references"}
         # An uncertain SMTP outcome permits reconciliation, never an implicit second send.
         pending = self._rows(
             """sender=? AND recipient=? AND sender_address=? AND recipient_address=?

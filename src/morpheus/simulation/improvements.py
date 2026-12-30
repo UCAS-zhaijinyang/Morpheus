@@ -5,6 +5,7 @@ import json
 
 from morpheus.world.disclosure import project_text
 from . import releases
+from .snapshot import _meta
 from .storage import encode, state
 
 
@@ -116,9 +117,13 @@ _CONTROLS = {
 }
 
 
+def editable(names):
+    return {name: _CONTROLS[name] for name in names}
+
+
 def controls(items):
     """Describe the editable surface only for components in this employee's authorized queue."""
-    return {row["component"]: _CONTROLS[row["component"]] for row in items}
+    return editable(row["component"] for row in items)
 
 
 def after_review(db, pending, day):
@@ -139,19 +144,24 @@ def after_review(db, pending, day):
 
 
 def _confirmed(db, uid, item, version):
-    # A real, changed component and its service receipt must match the exact release.
+    # The suggestion stays private to its source project. Its authorized reviewer
+    # can cite their own product release without copying the source discussion.
+    product = _meta(db, "normal_config").get("operations", {}).get("harness_project")
     return db.execute(
         """SELECT 1 FROM service_action a
            JOIN harness_release h ON h.version=a.version AND h.publisher=a.employee
            JOIN harness_revision r ON r.published_in=h.version
            JOIN harness_revision previous ON previous.name=r.name AND previous.revision=r.revision-1
            WHERE a.tool='publish_component' AND a.outcome='write' AND a.receipt IS NOT NULL
-             AND a.employee=? AND a.work_id=? AND r.name=? AND a.version=?
+             AND a.employee=? AND (a.work_id=? OR (a.work_id=? AND EXISTS (
+                 SELECT 1 FROM group_member WHERE team=a.work_id AND uid=a.employee)))
+             AND r.name=? AND a.version=?
              AND a.seq>(SELECT opened_seq FROM harness_improvement WHERE id=?)
              AND a.object_key=? AND r.definition<>previous.definition""",
         (
             uid,
             item["team"],
+            product,
             item["component"],
             version,
             item["id"],

@@ -72,6 +72,17 @@ def employee_view(db, employee, *, services=None):
     }
 
     ops = _meta(db, "normal_config").get("operations", {})
+    if team := ops.get("harness_project"):
+        contacts = {}
+        for name, uid in db.execute(
+            """SELECT name,employee FROM publisher JOIN group_member ON uid=employee
+               WHERE team=? ORDER BY name,employee""",
+            (team,),
+        ):
+            contacts.setdefault(name, []).append(uid)
+        view["harness"]["feedback"] = dict(
+            project=team, contacts=contacts, subject_prefix="[Harness]"
+        )
     if ops.get("learning"):
         view["harness"]["practice_review"] = {
             team: _column(
