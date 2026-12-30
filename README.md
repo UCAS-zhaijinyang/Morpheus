@@ -12,6 +12,8 @@ Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人�
 
 [6.7 持续经营](docs/continuous.md)说明档案追溯、后续业务事件、会议改进建议的跨日处理和[权限审计](scripts/audit_continuous.py)。
 
+[业务交付与维护决策诊断](docs/work-evidence.md)对照原始咨询、归档摘要与可核验的原件，并核对共享记忆无匹配时的会议记录。
+
 ## 使用
 
 先按[本地服务与安装](docs/normal-services.md)准备环境。公司创建、检查、离线重放和研究评价不会访问模型。只有 `run` 和 `resume` 会调用指定模型并启动本地企业服务。
