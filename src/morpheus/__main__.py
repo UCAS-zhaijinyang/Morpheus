@@ -33,6 +33,11 @@ def main(argv=None):
             sub.add_argument("--run", type=Path, required=True)
         if mode == "resume":
             sub.add_argument("--snapshot", type=Path, required=True)
+            sub.add_argument(
+                "--guidance",
+                choices=meetings.GUIDANCE,
+                help="additional meeting and employee instructions for new days only (default: inherit)",
+            )
         if mode in ("run", "resume"):
             sub.add_argument("--env-file", type=Path)
             sub.add_argument(
@@ -91,6 +96,7 @@ def main(argv=None):
             result = normal.resume(
                 args.snapshot,
                 args.folder,
+                guidance=args.guidance,
                 days=args.days,
                 env_file=args.env_file,
                 project_notice=args.project_notice,

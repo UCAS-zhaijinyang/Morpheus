@@ -159,7 +159,19 @@ def decision_format(kind, *, agenda=None):
     return dict(type="json_schema", json_schema=dict(name=kind, strict=True, schema=schema))
 
 
-def decide(view, choose, *, structured=False):
+WORK_GUIDANCE = (
+    "先用本人编号核对每项请求的 requester 和 assignee，用当前工作日与 due_day 比较。"
+    "优先考虑本人负责、已到期或长期停滞的工作。作为承接人，判断是否接受或说明拒绝理由，"
+    "已接手的工作由你推进，不要催自己交付。证据不足时可主动核查、请持有人协助，"
+    "也可记录已有结果、失败检查和缺口，说明适用范围，不虚构完成。"
+    "作为发起人，区分跟进和新需求，先读交付物再验收或要求返工。"
+    "会后核对与自己有关的纪要。委托共享助手时讲清本人角色、已有请求编号和允许的动作，"
+    "提醒不等于接受、改状态或新建请求。若更新，id 是请求编号，base 是当前 revision，分开填写。"
+    "没有可推进的事项时可以等待并说明条件。project 为空时 follow_up 必须为 null。\n"
+)
+
+
+def decide(view, choose, *, structured=False, guided=False):
     guidance = ""
     if "project_progress" in view:
         guidance = (
@@ -203,6 +215,7 @@ def decide(view, choose, *, structured=False):
         + "共享写入和执行异常会自动复核。"
         "仅当答复涉及需由你本人拍板的重要业务判断时，才额外设置布尔字段 review 为 true。\n"
         + guidance
+        + (WORK_GUIDANCE if guided else "")
         + encode(view)
     )
     data = json.loads(raw)

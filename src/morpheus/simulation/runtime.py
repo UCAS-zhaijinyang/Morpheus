@@ -116,6 +116,7 @@ class Office:
         self.structured = self.settings.get("decision_format") == "json_schema"
         self.receipts_from = None
         self.coordination = None
+        self.guidance = None
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -186,7 +187,10 @@ class Office:
         event["view"] = view
         try:
             plan = employees.decide(
-                view, lambda p: self.ask("employee", p, event), structured=self.structured
+                view,
+                lambda p: self.ask("employee", p, event),
+                structured=self.structured,
+                guided=self.guidance in ("employee", "both"),
             )
         except (ValueError, RuntimeError, OSError) as exc:
             return dict(event, status="decision_error", error=type(exc).__name__)
@@ -293,6 +297,7 @@ class Office:
         format_retry_from=None,
         day_end=None,
         coordination=(),
+        guidance=(),
     ):
         require(
             type(days) is int
@@ -350,6 +355,7 @@ class Office:
                         meetings.install(self.db)
                         requests.install(self.db)
                     self.coordination = mode
+                    self.guidance = meetings.active(guidance, day)
                 if day in scheduled and day > self.completed:
                     with self.db:
                         self.db.execute(

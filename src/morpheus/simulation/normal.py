@@ -89,6 +89,7 @@ def verify(folder):
         opts["rounds"],
         json.loads((folder / "origin/config.json").read_bytes()),
         {1, *(row["day"] + 1 for row in history)},
+        opts.get("guidance", ()),
     )
     for option in ("review_receipts_from", "format_retry_from"):
         if option not in opts:
@@ -176,7 +177,9 @@ def run(
     return _live(folder, cfg, initial, options, env_file)
 
 
-def resume(source, folder, *, days, env_file=None, project_notice=None, coordination=None):
+def resume(
+    source, folder, *, days, env_file=None, project_notice=None, coordination=None, guidance=None
+):
     """Continue only whole verified days, with the original participants and round clock."""
     source, folder = Path(source), Path(folder)
     require(not folder.resolve().is_relative_to(source.resolve()), "branch inside snapshot")
@@ -192,6 +195,8 @@ def resume(source, folder, *, days, env_file=None, project_notice=None, coordina
             *prior.get("coordination", []),
             [prior["days"] + 1, coordination],
         ]
+    if guidance is not None:
+        options["guidance"] = [*prior.get("guidance", []), [prior["days"] + 1, guidance]]
     if project_notice is not None:
         with closing(open_snapshot(source / "final.sqlite3")) as db:
             notice_lead(db, prior["roster"], project_notice)
@@ -205,7 +210,12 @@ def _live(folder, cfg, initial, options, env_file, source=None, parent=None, bou
     if boundary:
         boundaries.add(boundary["day"] + 1)
     meetings.validate(
-        options.get("coordination", ()), options["days"], options["rounds"], cfg, boundaries
+        options.get("coordination", ()),
+        options["days"],
+        options["rounds"],
+        cfg,
+        boundaries,
+        options.get("guidance", ()),
     )
     if cfg["simulation"].get("decision_format") == "json_schema":
         options.setdefault("format_retry_from", boundary["day"] + 1 if boundary else 1)

@@ -13,6 +13,25 @@ from .assistant import start_job
 from .storage import COMPONENTS, encode, require, set_clock
 
 MODES = ("off", "business", "review")
+GUIDANCE = ("baseline", "meeting", "employee", "both")
+PURPOSE = {
+    "prepare": (
+        "目的是决定下一阶段怎样推进项目。对照当前工作日、职责和未结事项，说明自己能推进什么、"
+        "缺什么支持。考虑已有成果是否带来新的真实需求，没有依据可维持原计划。"
+    ),
+    "reply": (
+        "看清谁在等谁。对停滞或逾期事项，讨论谁愿意采取哪一步、交付什么、何时复查。"
+        "若依赖暂时无法满足，说明能否先给出部分结论或需要谁协调。允许拒绝或暂缓。"
+    ),
+    "minutes": (
+        "请让会后成员能据此行动。按已有请求归纳下一步、交付物、责任人和复查时间，"
+        "标明哪些是本人表态，哪些仅为建议或尚待确认。缺项留待确认，避免重复派单。"
+    ),
+}
+RETROSPECTIVE = (
+    "回想使用共享助手时有没有反复出错、重复劳动或协作受阻。区分业务资料缺失与助手本身可改进之处，"
+    "只有能举出实例和具体改法才建议调整，使用顺畅时可以不提。"
+)
 TITLE = "例会纪要-D"
 STEPS = {
     "prepare": "先独立思考。简述可共享的项目进展、阻碍或下一步建议。没有新议题可以不提。",
@@ -28,7 +47,18 @@ def install(db):
         minutes_ref TEXT UNIQUE, status TEXT, PRIMARY KEY(day,team))""")
 
 
-def validate(changes, days, rounds, cfg, boundaries):
+def validate(changes, days, rounds, cfg, boundaries, guidance=()):
+    previous = 1
+    for start, policy in guidance:
+        require(
+            type(start) is int
+            and previous < start <= days
+            and start in boundaries
+            and policy in GUIDANCE
+            and active(changes, start) is not None,
+            "invalid guidance boundary",
+        )
+        previous = start
     if not changes:
         return
     require(
@@ -169,6 +199,10 @@ def _speak(office, event, stage, uid, public):
     key, choices, guidance = None, {}, ""
     if event["mode"] == "review" and stage != "minutes":
         key, choices, guidance = _agenda(office.db, frame)
+    if office.guidance in ("meeting", "both"):
+        guidance = PURPOSE[stage] + guidance
+        if key == "proposal":
+            guidance += RETROSPECTIVE
     agenda = {key: _optional(choices)} if key else {}
     prompt = (
         "你在参加项目例会。只公开本项目许可分享的信息，不披露私人备忘、账号、非全组可读的资料引用，省略私有或部门文件路径。"
