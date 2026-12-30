@@ -1,16 +1,16 @@
 """Meeting overhead belongs in total costs, never in ordinary business output."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import pytest
 from helpers import company_db
 from illustrated_agents import Response
 from test_smoke_audit import local_state
 
-from morpheus.simulation import company, normal, runtime
+from morpheus.simulation import checkpoint, company, normal, restoration, runtime
 from morpheus.simulation.snapshot import open_snapshot
 from morpheus.simulation.storage import encode
-from scripts.audit_branches import _prefix
+from scripts.audit_branches import _prefix, audit as audit_branches
 from scripts.audit_smoke import _check_review, audit, coordination
 
 TEAM = ["engmgr-1", "beng-6", "pleng-3"]
@@ -82,6 +82,71 @@ def test_only_one_coordination_change_may_follow_a_snapshot():
     ):
         child["options"]["coordination"] = changes
         with pytest.raises(ValueError, match="coordination"):
+            _prefix(parent, child, anchor)
+
+
+def test_guidance_comparison_distinguishes_legacy_and_preserves_prior_prompts(
+    tmp_path, monkeypatch
+):
+    @contextmanager
+    def local_office(db, root, tape, engineers):
+        with local_state(db, root, tape, engineers) as services:
+            if tape.parent is not None:
+                tape.restored = restoration.inventory(db, tape.parent["run"]["events"])
+            yield services
+
+    def wait(*args, **kwargs):
+        reply = dict(
+            action="wait", project="", request="", reason="等反馈", review=False, follow_up=None
+        )
+        return Response(
+            content=encode(reply), metadata={"total_tokens": 2, "backend": "gpt-6-luna"}
+        )
+
+    monkeypatch.setattr(normal, "services", local_office)
+    monkeypatch.setattr("morpheus.simulation.assistant.DeepSeekModel.generate", wait)
+    src, run, snapshot = (tmp_path / name for name in ("company", "run", "snapshot"))
+    company.create_company(src, company.load_config(company.ENTERPRISE))
+    normal.run(src, run, days=1, roster=TEAM, coordination="review")
+    checkpoint.freeze(run, snapshot)
+    modes = ["baseline", "meeting", "employee", "both"]
+    branches = [tmp_path / mode for mode in modes]
+    for mode, path in zip(modes, branches, strict=True):
+        normal.resume(snapshot, path, days=1, guidance=mode)
+    paired = audit_branches(snapshot, branches)["branches"]
+    assert [b["guidance"] for b in paired] == modes
+    legacy = tmp_path / "legacy"
+    normal.resume(snapshot, legacy, days=1)
+    assert "guidance" not in audit_branches(snapshot, [legacy])["branches"][0]
+    with pytest.raises(ValueError, match="different guidance protocols"):
+        audit_branches(snapshot, [legacy, branches[0]])
+    for error, option in (
+        ("different meeting modes", dict(coordination="off")),
+        ("different notices", dict(project_notice=["release", "临时通知"])),
+    ):
+        other = tmp_path / error
+        normal.resume(snapshot, other, days=1, guidance="both", **option)
+        with pytest.raises(ValueError, match=error):
+            audit_branches(snapshot, [branches[0], other])
+
+    parent = normal.read_report(branches[1])
+    anchor = dict(day=2)
+    child = dict(
+        parent, history=[*parent["history"], anchor], options=dict(parent["options"], days=3)
+    )
+    assert _prefix(parent, child, anchor) == (1, [])
+    prior = parent["options"]["guidance"]
+    child["options"]["guidance"] = [*prior, [3, "both"]]
+    assert _prefix(parent, child, anchor) == (1, [])
+    for bad in (
+        [],
+        [[2, "baseline"]],
+        [*prior, [4, "employee"]],
+        [*prior, [3, "invalid"]],
+        [*prior, [3, "meeting"], [3, "both"]],
+    ):
+        child["options"]["guidance"] = bad
+        with pytest.raises(ValueError, match="guidance"):
             _prefix(parent, child, anchor)
 
 

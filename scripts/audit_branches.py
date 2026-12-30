@@ -6,7 +6,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 
-from morpheus.simulation import checkpoint, normal
+from morpheus.simulation import checkpoint, meetings, normal
 from morpheus.simulation.runtime import notice_lead
 from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import digest, require
@@ -22,16 +22,19 @@ def _prefix(parent, report, anchor):
     for option in ("review_receipts_from", "format_retry_from"):
         if option in opts and option not in base:
             base = {**base, option: anchor["day"] + 1}
-    changes = opts.get("coordination", [])
-    if changes != base.get("coordination", []):
+    for option, modes in (("coordination", meetings.MODES), ("guidance", meetings.GUIDANCE)):
+        changes = opts.get(option, [])
+        if changes == base.get(option, []):
+            continue
         require(
-            changes
-            and changes[:-1] == base.get("coordination", [])
-            and changes[-1]
-            in [[anchor["day"] + 1, mode] for mode in ("off", "business", "review")],
-            "invalid branch coordination change",
+            isinstance(changes, list)
+            and changes
+            and changes[:-1] == base.get(option, [])
+            and changes[-1] in [[anchor["day"] + 1, mode] for mode in modes]
+            and type(changes[-1][0]) is int,
+            f"invalid branch {option} change",
         )
-        base = {**base, "coordination": changes}
+        base = {**base, option: changes}
     days = opts["days"] - base["days"]
     old = base.get("notices", [])
     notices = opts.get("notices", [])
@@ -190,6 +193,7 @@ def _branch(snapshot, parent, anchor, path):
         return dict(
             path=str(path),
             **coordination(db, report, after=start),
+            **({"guidance": opts["guidance"][-1][1]} if opts.get("guidance") else {}),
             days=days,
             last_day=opts["days"],
             database=verified["database"],
@@ -226,6 +230,17 @@ def audit(snapshot, paths):
     branches = [_branch(snapshot, parent, source["boundary"], path) for path in paths]
     require(len({r["days"] for r in branches}) == 1, "different continuation lengths")
     require(len({"coordination" in r for r in branches}) == 1, "different work request protocols")
+    require(len({"guidance" in r for r in branches}) == 1, "different guidance protocols")
+    if "guidance" in branches[0]:
+        require(
+            len({r["coordination"]["mode"] for r in branches}) == 1,
+            "different meeting modes in guidance comparison",
+        )
+        notices = [r["notice"] for r in branches]
+        require(
+            len({(n["project"], n["text"]) if n else None for n in notices}) == 1,
+            "different notices in guidance comparison",
+        )
     require(len({r["review_receipts_from"] for r in branches}) == 1, "different review protocols")
     require(len({r["format_retry_from"] for r in branches}) == 1, "different retry protocols")
     return dict(
