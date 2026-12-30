@@ -57,6 +57,7 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
         "publish_component": dict(component="Memory", release="release-3"),
         "propose_memory": dict(proposal="1", revision=1, status="pending"),
         "review_memory": dict(proposal="1", revision=2, status="published", release="release-4"),
+        "review_improvement": dict(id=1, revision=2, component="Skill", status="defer"),
         "request_record": dict(request="ingress-log", team="continuity", status="pending"),
         "record_finding": dict(ticket="t1", revision=1, status="unknown", author="staff"),
     }
@@ -72,7 +73,11 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
     counts = ledger.summary(db)
     assert counts["confirmed_writes"] == len(samples)
     assert counts["objects"] == len(samples) - 1
-    assert counts["source_links"] == 4
+    assert counts["source_links"] == 5
+    assert db.execute(
+        "SELECT relation,version FROM service_source WHERE object_key=?",
+        (encode(["improvement", 1]),),
+    ).fetchall() == [("reviewed", "1")]
     assert counts["writes_by_tool"] == dict.fromkeys(samples, 1)
     changed = job(
         "second",

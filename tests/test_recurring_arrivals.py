@@ -30,8 +30,10 @@ def test_calendar_is_opt_in_stable_across_boundaries_and_never_backfills():
         assert arrivals.schedule(growth, cut, ongoing_from=6) == [
             r for r in long if r["day"] <= cut
         ]
-        assert arrivals.schedule(growth, 100, ongoing_from=cut + 1) == baseline + [
-            r for r in long if r["day"] > cut
+        upgraded = arrivals.schedule(growth, 100, ongoing_from=cut + 1)
+        assert [r for r in upgraded if r["day"] <= cut] == baseline
+        assert [r for r in upgraded if r["day"] > cut + 2] == [
+            r for r in long if r["day"] > cut + 2
         ]
     for start in range(6, 101, 5):
         week = [r for r in long if start <= r["day"] < start + 5]
@@ -41,6 +43,59 @@ def test_calendar_is_opt_in_stable_across_boundaries_and_never_backfills():
     assert len({r["body"] for r in long}) == len(long)
     imports = [r["key"] for r in long if r["key"].startswith("calendar/billing-import-")]
     assert len(set(imports)) == len(imports) == 19
+
+
+@pytest.mark.parametrize("end", [10, 15, 30, 80])
+def test_late_upgrade_starts_a_new_enquiry_without_inventing_a_prior_version(end):
+    growth = _growth()
+
+    def enquiries(start):
+        return [
+            r
+            for r in arrivals.schedule(growth, end, ongoing_from=start)
+            if r["project"] == "brief" and r["day"] >= start
+        ]
+
+    first, second = enquiries(end - 2)
+    assert first["day"] == end - 2 and second["day"] == end
+    assert first["key"] == second["key"] and "补充" in second["title"]
+    for start in (end - 1, end):
+        [single] = enquiries(start)
+        assert single["day"] == end and single["title"] == first["title"]
+        assert "企业网关续约" in single["body"] and "华东企业接入点" in single["body"]
+        assert f"第 {end + 1} 工作日" in single["body"]
+        assert single in arrivals.schedule(growth, end + 10, ongoing_from=start)
+
+
+@pytest.mark.parametrize(
+    ("day", "key", "before", "after"),
+    [
+        (6, "billing-acceptance", "AC-17", "AC-18"),
+        (6, "billing-acceptance", "H10", "H100"),
+        (6, "billing-acceptance", "第 2 期原验收批次", "第 3 期原验收批次"),
+        (7, "gateway-feedback", "青屿", "青河"),
+        (7, "gateway-feedback", "F31", "F310"),
+        (7, "tenant-routing", "使用 E8", "使用 E9"),
+    ],
+)
+def test_case_specific_facts_require_the_actual_past_business_context(day, key, before, after):
+    growth = _growth()
+    latest = max((e for e in growth["events"] if e["key"] == key), key=lambda e: e["day"])
+    future = dict(latest, day=12)
+    for field in ("title", "body"):
+        latest[field] = latest[field].replace(before, after)
+    growth["events"].append(future)
+
+    def generated():
+        return [
+            r["day"]
+            for r in arrivals.schedule(growth, 12, ongoing_from=6)
+            if r["key"].startswith("calendar/")
+        ]
+
+    assert day not in generated() and 8 in generated()
+    growth["events"] = [r for r in growth["events"] if r["key"] != key]
+    assert day not in generated()
 
 
 @pytest.mark.parametrize("start", [0, -1, True, "6"])

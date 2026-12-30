@@ -28,9 +28,33 @@ def validate(cfg, projects):
         seen.add(slot)
 
 
-def _outside_fact(day):
+def _matches(rows, day, project, key, case, *details):
+    """Special archive entries depend on the most recent *past* version of the same case."""
+    record = max(
+        (r for r in rows if r["day"] < day and r["project"] == project and r["key"] == key),
+        key=lambda r: (r["day"], r["round"]),
+        default=None,
+    )
+    if not record or case not in record["title"].split():
+        return False
+    body = "".join(record["body"].split())
+    return all(detail in body for detail in details)
+
+
+def _outside_fact(day, first, rows):
     """One company's business calendar. Only sources outside the staff simulation speak here."""
     if day == 6:
+        if not _matches(
+            rows,
+            day,
+            "release",
+            "billing-acceptance",
+            "AC-17",
+            "第2期原验收批次",
+            "N17默认显示第1期，预期第2期",
+            "H09和补录的H10分别显示原账期1与2",
+        ):
+            return None
         return (
             "release",
             "ac17-batch",
@@ -42,6 +66,29 @@ def _outside_fact(day):
             "本索引不含后续复测、合并或生产部署信息。",
         )
     if day == 7:
+        if not (
+            _matches(
+                rows,
+                day,
+                "continuity",
+                "gateway-feedback",
+                "GW-31",
+                "青屿",
+                "16:02至16:08",
+                "登记号F31与F32来自同一租户",
+            )
+            and _matches(
+                rows,
+                day,
+                "continuity",
+                "tenant-routing",
+                "GW-31",
+                "青屿",
+                "15:30至16:03青屿使用E7",
+                "16:03至17:00实际使用E8",
+            )
+        ):
+            return None
         return (
             "continuity",
             "gw31-ingress",
@@ -96,6 +143,17 @@ def _outside_fact(day):
             "接入方询问两类输入的取值规则，以及能否沿用同一导入方式。"
             "仅含来源样本，尚无导入结果。",
         )
+    if day - 2 < first:
+        # An upgrade cannot insert the earlier enquiry into a sealed snapshot.
+        return (
+            "brief",
+            f"question-{week}",
+            "客户来信登记",
+            f"{case} {tenant}网关服务咨询",
+            f"{tenant}正在评估企业网关续约，询问华东企业接入点的{concern}。"
+            f"客户希望在第 {day + 1} 工作日前取得可对外使用的按区域汇总说明，"
+            "无需提供原始请求或其他租户信息。",
+        )
     return (
         "brief",
         f"question-{week}",
@@ -114,8 +172,9 @@ def schedule(growth, days, *, ongoing_from=None):
         require(type(ongoing_from) is int and ongoing_from > 0, "invalid calendar boundary")
         # Keep configured streams wholly separate, including their later revisions.
         configured = {(r["project"], r["key"]) for r in growth["events"]}
-        for day in range(max(6, ongoing_from), days + 1):
-            if fact := _outside_fact(day):
+        first = max(6, ongoing_from)
+        for day in range(first, days + 1):
+            if fact := _outside_fact(day, first, rows):
                 team, key, source, title, body = fact
                 key = "calendar/" + key
                 if (team, key) not in configured:

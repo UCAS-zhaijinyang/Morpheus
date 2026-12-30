@@ -81,6 +81,16 @@ def _protocol(options, cfg, boundaries):
         boundaries,
         options.get("guidance", ()),
     )
+    if "fresh_context_from" in options:
+        start = options["fresh_context_from"]
+        require(
+            type(start) is int
+            and start in boundaries
+            and "enterprise_from" in options
+            and type(options["enterprise_from"]) is int
+            and options["enterprise_from"] <= start <= options["days"],
+            "invalid live context boundary",
+        )
     if "enterprise_from" in options:
         first = options["enterprise_from"]
         projects = cfg["organization"]["projects"][: cfg["enterprise"]["projects"]]
@@ -90,6 +100,8 @@ def _protocol(options, cfg, boundaries):
             and first <= options["days"]
             and meetings.active(options.get("coordination", ()), first) is not None
             and "feedback" in cfg.get("operations", {})
+            and cfg["operations"]["reporting"]["current"] == 2
+            and cfg["operations"]["reporting"]["team"] == "release"
             and {"release", "brief", "continuity"} <= {p["team"] for p in projects},
             "continuous operations require the three-project enterprise, a meeting policy and a verified start day",
         )
@@ -244,6 +256,8 @@ def _live(folder, cfg, initial, options, env_file, source=None, parent=None, bou
     boundaries = {1, *(row["day"] + 1 for row in (parent or {}).get("history", []))}
     if boundary:
         boundaries.add(boundary["day"] + 1)
+    if "enterprise_from" in options:
+        options.setdefault("fresh_context_from", boundary["day"] + 1 if boundary else 1)
     _protocol(options, cfg, boundaries)
     if cfg["simulation"].get("decision_format") == "json_schema":
         options.setdefault("format_retry_from", boundary["day"] + 1 if boundary else 1)

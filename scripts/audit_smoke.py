@@ -25,6 +25,12 @@ from morpheus.world import arrivals, evidence, facts, provenance
 from morpheus.world.disclosure import project_text
 
 
+if __package__:
+    from . import audit_continuous
+else:
+    import audit_continuous
+
+
 def read(path):
     return json.loads(path.read_bytes())
 
@@ -732,7 +738,7 @@ def coordination(db, data, *, after=0):
             requests=requests.summary(db, after=after),
             outcomes=coordination_outcomes(db, events, after=after),
             **(
-                {"improvements": improvements.summary(db, after)}
+                {"improvements": audit_continuous.check(db, data, after)}
                 if "enterprise_from" in opts
                 else {}
             ),

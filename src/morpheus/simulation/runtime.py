@@ -118,6 +118,7 @@ class Office:
         self.coordination = None
         self.guidance = None
         self.enterprise = False
+        self.fresh_context = False
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -167,6 +168,14 @@ class Office:
             if team is None or row["project"] == team
         }
 
+    def coordination_view(self, uid):
+        data = dict(minutes=meetings.latest(self.db, uid), requests=requests.visible(self.db, uid))
+        if self.enterprise:
+            data.update(
+                archives=self.archives(uid), improvements=improvements.pending(self.db, uid)
+            )
+        return data
+
     def step(self, uid, day, turn, minute):
         db = self.db
         event = dict(uid=uid, day=day, round=turn, minute=minute)
@@ -182,13 +191,7 @@ class Office:
             updates = arrivals.notices(db, uid, day, turn)
         view = employees.observe(db, self.svc, uid, updates)
         if self.coordination:
-            view["coordination"] = dict(
-                minutes=meetings.latest(db, uid), requests=requests.visible(db, uid)
-            )
-        if self.enterprise:
-            view["coordination"].update(
-                archives=self.archives(uid), improvements=improvements.pending(db, uid)
-            )
+            view["coordination"] = self.coordination_view(uid)
         if self.incident:
             view["findings"] = casework.register(db, uid)
         if self.proposals and (pending := experience.pending(db, uid)):
@@ -223,7 +226,9 @@ class Office:
             extensions.append(
                 requests.WorkRequests(db, team, delegation, traceable=self.enterprise)
             )
-            visible = view["coordination"]
+            # A colleague can update the project during the employee's model turn.
+            # Keep the employee observation intact and refresh only the assistant's context.
+            visible = self.coordination_view(uid) if self.fresh_context else view["coordination"]
             context = dict(
                 minutes=visible["minutes"].get(team), requests=visible["requests"].get(team, [])
             )
@@ -319,6 +324,7 @@ class Office:
         coordination=(),
         guidance=(),
         enterprise_from=None,
+        fresh_context_from=None,
     ):
         require(
             type(days) is int
@@ -379,6 +385,9 @@ class Office:
                         requests.install(self.db)
                     self.coordination = mode
                     self.guidance = meetings.active(guidance, day)
+                    self.fresh_context = (
+                        fresh_context_from is not None and day >= fresh_context_from
+                    )
                     if (
                         enterprise_from is not None
                         and day >= enterprise_from
@@ -386,6 +395,15 @@ class Office:
                     ):
                         self.enterprise = True
                         improvements.install(self.db)
+                        if day == enterprise_from and day > 1:
+                            prior = (
+                                self.tape.parent["run"]["events"] if self.tape.parent else events
+                            )
+                            # A pre-upgrade vote is evidence of a suggestion, never approval.
+                            with self.db:
+                                for session in prior:
+                                    if session.get("kind") == "meeting":
+                                        improvements.record(self.db, session)
                 if day in scheduled and day > self.completed:
                     with self.db:
                         self.db.execute(
