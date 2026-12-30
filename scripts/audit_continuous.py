@@ -230,3 +230,57 @@ def business_contacts(db, after=0):
         for ref, team, day, stream, count in rows
         if day > after or count
     ]
+
+
+def memory_outcomes(db, events, after=0):
+    """Report actual lookups, including empty returns, separately from successful activation."""
+    from morpheus.simulation import releases
+
+    usage = {}
+    for event in events:
+        job = event.get("job")
+        if not job or event["day"] <= after:
+            continue
+        for row in job["records"]:
+            if row["tool"] != "retrieve_memory":
+                continue
+            version = job["release"]
+            policy = releases.release(db, version)["components"]["Memory"]["definition"].get(
+                "on_miss"
+            )
+            count = usage.setdefault(
+                version,
+                dict(
+                    policy=policy,
+                    calls=0,
+                    hits=0,
+                    misses=0,
+                    hints=0,
+                    fallbacks=0,
+                    fallback_hits=0,
+                    other_errors=0,
+                ),
+            )
+            result = row["result"]
+            missed = result.get("error") == "No matching shared memory"
+            hint = result.get("status") == "no_match"
+            fallback = result.get("fallback") == "keyword"
+            require(
+                hint == bool(missed and policy)
+                and bool(result.get("hint")) == hint
+                and (
+                    "fallback" not in result
+                    or (fallback and policy == "keyword" and (row["ok"] or missed))
+                ),
+                "memory receipt differs from pinned policy",
+            )
+            if fallback and row["ok"]:
+                require(set(result["scopes"]) <= {None, job["work_id"]}, "cross-project fallback")
+            count["calls"] += 1
+            count["hits"] += int(row["ok"])
+            count["misses"] += int(missed)
+            count["hints"] += int(hint)
+            count["fallbacks"] += int(fallback)
+            count["fallback_hits"] += int(fallback and row["ok"])
+            count["other_errors"] += int(not row["ok"] and not missed)
+    return usage

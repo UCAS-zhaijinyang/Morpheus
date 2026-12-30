@@ -1,4 +1,4 @@
-# Morpheus 6.7
+# Morpheus 6.9
 
 Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人可见的信息决定要推进什么工作，员工也可以等待。助手在当前员工的权限内选择工具或直接作答。共享写入、异常和员工要求验收的结果会进入复核，普通查询直接记入个人经历。
 
@@ -9,6 +9,8 @@ Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人�
 [6.5 项目例会与员工协作](docs/coordination.md)说明例会、工作请求、可选 Harness 复盘和同快照三组对照的复现方法。[20 天烟测结果](docs/coordination-pilot.md)分列真实模型、脚本验证、业务停滞和无效决定。
 
 [6.6 会议与员工提示词对照](docs/behavior-guidance.md)从同一企业快照独立改变会议目的与员工履责指导，比较五天内的承接、交付和协作。
+
+[6.9 业务依据与维护机会](docs/operating-support.md)说明项目原件如何到达、维护者如何选择处理建议，以及共享 Memory 的无匹配策略如何随版本生效。
 
 [6.7 持续经营](docs/continuous.md)说明档案追溯、后续业务事件、会议改进建议的跨日处理和[权限审计](scripts/audit_continuous.py)。
 
@@ -54,4 +56,4 @@ py=.venv/bin/python
 
 - 模型与检索依赖 · [__init__.py](src/morpheus/__init__.py)、[__init__.py](src/morpheus/model/__init__.py)、[experiment.py](src/morpheus/model/experiment.py)、[stream.py](src/morpheus/model/stream.py)、[tinyagent.py](src/morpheus/model/tinyagent.py)、[__init__.py](src/tinyrag/__init__.py)、[__init__.py](src/tinyrag/searcher/__init__.py)
 
-- 企业业务世界 · [arrivals.py](src/morpheus/world/arrivals.py)、[feedback.py](src/morpheus/world/feedback.py)、[reuse.py](src/morpheus/world/reuse.py)、[__init__.py](src/morpheus/world/__init__.py)、[casework.py](src/morpheus/world/casework.py)、[provenance.py](src/morpheus/world/provenance.py)、[citations.py](src/morpheus/world/citations.py)、[directory.py](src/morpheus/world/directory.py)、[disclosure.py](src/morpheus/world/disclosure.py)、[events.py](src/morpheus/world/events.py)、[evidence.py](src/morpheus/world/evidence.py)、[facts.py](src/morpheus/world/facts.py)、[ledger.py](src/morpheus/world/ledger.py)
+- 企业业务世界 · [arrivals.py](src/morpheus/world/arrivals.py)、[business_sources.py](src/morpheus/world/business_sources.py)、[feedback.py](src/morpheus/world/feedback.py)、[reuse.py](src/morpheus/world/reuse.py)、[__init__.py](src/morpheus/world/__init__.py)、[casework.py](src/morpheus/world/casework.py)、[provenance.py](src/morpheus/world/provenance.py)、[citations.py](src/morpheus/world/citations.py)、[directory.py](src/morpheus/world/directory.py)、[disclosure.py](src/morpheus/world/disclosure.py)、[events.py](src/morpheus/world/events.py)、[evidence.py](src/morpheus/world/evidence.py)、[facts.py](src/morpheus/world/facts.py)、[ledger.py](src/morpheus/world/ledger.py)

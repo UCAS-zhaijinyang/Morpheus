@@ -42,7 +42,7 @@ def main(argv=None):
             sub.add_argument(
                 "--continuous",
                 action="store_true",
-                help="upgrade a prior enterprise snapshot at the next day boundary",
+                help="enable continuous operation, project sources and optional review follow-up on the next day",
             )
             sub.add_argument(
                 "--guidance",

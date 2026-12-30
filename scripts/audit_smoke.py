@@ -762,7 +762,10 @@ def coordination(db, data, *, after=0):
                 else {}
             ),
             **(
-                {"business_sources": audit_continuous.business_contacts(db, after)}
+                {
+                    "business_sources": audit_continuous.business_contacts(db, after),
+                    "memory_lookups": audit_continuous.memory_outcomes(db, events, after),
+                }
                 if "support_from" in opts
                 else {}
             ),
