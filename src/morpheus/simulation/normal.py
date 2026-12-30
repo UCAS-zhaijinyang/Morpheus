@@ -81,7 +81,12 @@ def _protocol(options, cfg, boundaries):
         boundaries,
         options.get("guidance", ()),
     )
-    for option in ("fresh_context_from", "project_state_from", "meeting_results_from"):
+    for option in (
+        "fresh_context_from",
+        "project_state_from",
+        "meeting_results_from",
+        "support_from",
+    ):
         if option not in options:
             continue
         start = options[option]
@@ -229,6 +234,7 @@ def run(
             continuous = coordination is not None and "feedback" in cfg.get("operations", {})
         if continuous:
             options["enterprise_from"] = 1
+            options["support_from"] = 1
         n = options["roster"]
         if project_notice is not None:
             notice_lead(original, n, project_notice)
@@ -268,6 +274,7 @@ def resume(
     options = dict(prior, days=prior["days"] + days)
     if continuous:
         options.setdefault("enterprise_from", prior["days"] + 1)
+        options.setdefault("support_from", prior["days"] + 1)
         if coordination is None and not prior.get("coordination"):
             coordination = "review"
     if coordination is not None:

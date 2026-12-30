@@ -12,7 +12,7 @@ from morpheus.world import evidence, provenance
 from morpheus.world.disclosure import WRITES, can_disclose
 from .releases import visible_memory
 from . import resources
-from .retrieval import recall_shared
+from .retrieval import recall_keywords, recall_shared
 from .snapshot import read_material
 
 
@@ -242,11 +242,29 @@ def build_tools(
     @register("Memory", "recall")
     def retrieve_memory(query: str):
         """Recall authorized lessons by project or topic. Case identifiers alone do not retrieve live business facts."""
-        memory = visible_memory(db, employee, components["Memory"]["definition"])
+        definition = components["Memory"]["definition"]
+        memory = visible_memory(db, employee, definition)
         matches = recall_shared(memory, query)
+        details = {}
+        if not matches and memory.get("on_miss") == "keyword":
+            fallback = recall_keywords(
+                memory, query, context["work_id"], definition.get("projects", {})
+            )
+            if fallback is not None:
+                matches = fallback
+                details["fallback"] = "keyword"
         if not matches:
-            return {"error": "No matching shared memory"}
-        return {"entries": [text for _, text in matches], "scopes": [team for team, _ in matches]}
+            if "on_miss" in memory:
+                details.update(
+                    status="no_match",
+                    hint="授权经验中未匹配到相关内容。可用项目编号或更少的主题词改查，具体业务事实请查阅对应版本的项目资料。",
+                )
+            return {"error": "No matching shared memory", **details}
+        return {
+            "entries": [text for _, text in matches],
+            "scopes": [team for team, _ in matches],
+            **details,
+        }
 
     if mail is not None:
 

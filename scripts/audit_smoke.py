@@ -21,7 +21,7 @@ from morpheus.simulation import (
 )
 from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import COMPONENTS, encode, require
-from morpheus.world import arrivals, evidence, facts, provenance
+from morpheus.world import arrivals, business_sources, evidence, facts, provenance
 from morpheus.world.disclosure import project_text
 
 
@@ -172,11 +172,21 @@ def check_responses(db, cfg, events, days, rounds):
 
 
 def check_publications(
-    db, original, days, rounds, events=(), *, ongoing_from=None, branch_materials=()
+    db,
+    original,
+    days,
+    rounds,
+    events=(),
+    *,
+    ongoing_from=None,
+    branch_materials=(),
+    support_from=None,
 ):
     """Derive the expected stream revisions and grants from the verified day-zero company."""
     cfg = _meta(original, "normal_config")
     schedule = arrivals.schedule(cfg["growth"], days, ongoing_from=ongoing_from)
+    if support_from is not None:
+        schedule.extend(business_sources.schedule(original, schedule, support_from, days))
     schedule.extend(branch_materials)
     if "feedback" in cfg.get("operations", {}):
         schedule.extend(check_responses(db, cfg, events, days, rounds))
@@ -751,6 +761,11 @@ def coordination(db, data, *, after=0):
                 if "enterprise_from" in opts
                 else {}
             ),
+            **(
+                {"business_sources": audit_continuous.business_contacts(db, after)}
+                if "support_from" in opts
+                else {}
+            ),
             model_calls=len(calls),
             model_tokens=sum(usage[c["request_id"] - 1].get("tokens") or 0 for c in calls)
             if usage is not None
@@ -906,6 +921,7 @@ def audit(folder, source, days, *, employees_expected=None):
                     events,
                     ongoing_from=opts.get("enterprise_from"),
                     branch_materials=opts.get("branch_materials", ()),
+                    support_from=opts.get("support_from"),
                 )
         visibility = check_visibility(db, events)
         cited_contacts = verify_citations(db, research["assessments"])

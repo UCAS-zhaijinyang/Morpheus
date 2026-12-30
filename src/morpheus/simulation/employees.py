@@ -208,6 +208,14 @@ def decide(view, choose, *, structured=False, guided=False):
                 "improvements 是你有权处理的会议改进建议。可在相应项目委托助手核对组件、记录评估、暂缓、拒绝或转开发需求。"
                 "只有现有配置可实现且你明确决定修改时才可按当前版本发布，发布后凭实际版本登记。会议支持不授权自动发布。\n"
             )
+    if view.get("coordination", {}).get("maintenance_window"):
+        guidance += (
+            "本轮是项目复盘后的可选维护时段。maintenance_window 列出你可处理的建议及可编辑范围。"
+            "请按业务紧迫性、实际使用证据和改动影响决定是否安排维护，也可以继续业务或等待。"
+            "本人提出的组件改进也可自行评估，与共享经验入库审核分开。"
+            "若选择办理，请在对应项目委托中说清建议编号、意图和允许的动作。"
+            "配置无法实现的部分可以转开发，不要用修改经验正文来声称修复了程序。\n"
+        )
     if "practice_review" in view.get("employee", {}).get("harness", {}):
         guidance += (
             "项目经验库供团队跨日复用，和个人备忘、单次业务事实分开。你能委托助手查阅已有做法，"

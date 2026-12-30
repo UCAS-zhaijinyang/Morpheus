@@ -12,9 +12,9 @@ from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import digest, require
 
 if __package__:
-    from .audit_smoke import check_timeline, check_visibility, coordination
+    from .audit_smoke import check_publications, check_timeline, check_visibility, coordination
 else:
-    from audit_smoke import check_timeline, check_visibility, coordination
+    from audit_smoke import check_publications, check_timeline, check_visibility, coordination
 
 
 def _prefix(parent, report, anchor):
@@ -26,6 +26,7 @@ def _prefix(parent, report, anchor):
         "fresh_context_from",
         "project_state_from",
         "meeting_results_from",
+        "support_from",
     ):
         if option in opts and option not in base:
             base = {**base, option: anchor["day"] + 1}
@@ -198,6 +199,18 @@ def _branch(snapshot, parent, anchor, path):
     with closing(open_snapshot(path / "final.sqlite3")) as db:
         if "coordination" in opts:
             check_visibility(db, report["run"]["events"])
+        if "support_from" in opts:
+            with closing(open_snapshot(snapshot / "origin/day0.sqlite3")) as original:
+                check_publications(
+                    db,
+                    original,
+                    opts["days"],
+                    opts["rounds"],
+                    report["run"]["events"],
+                    ongoing_from=opts["enterprise_from"],
+                    branch_materials=opts.get("branch_materials", ()),
+                    support_from=opts["support_from"],
+                )
         receipts = Counter(
             t
             for (t,) in db.execute(
@@ -230,6 +243,7 @@ def _branch(snapshot, parent, anchor, path):
                 if "meeting_results_from" in opts
                 else {}
             ),
+            **({"support_from": opts["support_from"]} if "support_from" in opts else {}),
             **({"guidance": opts["guidance"][-1][1]} if opts.get("guidance") else {}),
             days=days,
             last_day=opts["days"],
@@ -280,6 +294,7 @@ def audit(snapshot, paths):
         len({r.get("meeting_results_from") for r in branches}) == 1,
         "different meeting outcome protocols",
     )
+    require(len({r.get("support_from") for r in branches}) == 1, "different support protocols")
     require(len({r["days"] for r in branches}) == 1, "different continuation lengths")
     require(len({"coordination" in r for r in branches}) == 1, "different work request protocols")
     require(len({"guidance" in r for r in branches}) == 1, "different guidance protocols")

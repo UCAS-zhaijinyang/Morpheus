@@ -134,6 +134,13 @@ def check(db, data, after=0):
             )
         changes[i].append((seq, rev, uid, decision, reason))
     exposures = set()
+    support = data["options"].get("support_from")
+    window_count = 0
+    reviewed = {
+        (s["day"], s["team"])
+        for s in records
+        if s.get("kind") == "meeting" and s["mode"] == "review" and s["status"] == "held"
+    }
     for e in records:
         if "view" not in e:
             continue
@@ -180,8 +187,46 @@ def check(db, data, after=0):
             if day > after:
                 exposures.add((i, uid))
         require(visible.get("improvements") == pending, "wrong maintenance inbox at observation")
+        expected = {}
+        if support and day >= support and turn == 2:
+            for team, queue in pending.items():
+                if (day, team) in reviewed:
+                    expected[team] = dict(
+                        ids=[item["id"] for item in queue], editable=improvements.controls(queue)
+                    )
+        require(
+            visible.get("maintenance_window") == (expected or None)
+            and ("maintenance_window" in visible) == bool(expected),
+            "invalid maintenance window at observation",
+        )
+        if day > after and expected:
+            window_count += 1
     return dict(
         **improvements.summary(db, after),
+        **({"maintenance_windows": window_count} if support else {}),
         seen_by_maintainers=len(exposures),
         imported=sum(p[0] < first for p in proposals),
     )
+
+
+def business_contacts(db, after=0):
+    """Measure source contact by exact version and actor. Notification alone is not a read."""
+    rows = db.execute(
+        """
+        SELECT p.ref,p.team,p.day,p.stream,count(distinct e.uid)
+        FROM business_publication p
+        LEFT JOIN (
+            SELECT s.uid,s.citation FROM source_event s JOIN service_action a
+            ON s.delegation=a.delegation_id AND s.action=a.ordinal
+            WHERE s.kind='material' AND a.outcome='read' AND a.day>?
+        ) e ON e.citation=p.ref
+        WHERE p.stream LIKE 'evidence/%'
+        GROUP BY p.ref,p.team,p.day,p.stream ORDER BY p.day,p.ref
+    """,
+        (after,),
+    )
+    return [
+        dict(ref=ref, team=team, day=day, stream=stream, readers=count)
+        for ref, team, day, stream, count in rows
+        if day > after or count
+    ]

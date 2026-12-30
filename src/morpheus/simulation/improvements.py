@@ -103,6 +103,41 @@ def pending(db, uid):
     return groups
 
 
+_CONTROLS = {
+    "Prompt": "共享助手的工作说明 template",
+    "Skill": "规程名称 name 和检查项 checks",
+    "Memory": (
+        "共享经验 entries、项目经验 projects。可选 on_miss 省略时沿用现状，"
+        "hint 区分无匹配并提示改查，keyword 允许一次同项目关键词回退，未命中再提示。"
+        "不改变服务故障重试或算法代码"
+    ),
+    "RAG": "现有检索源 sources 的可用范围，不能新增数据源或修改检索器",
+    "Tool": "已接入服务的目录与说明，不能增加凭证、权限或新的服务实现",
+}
+
+
+def controls(items):
+    """Describe the editable surface only for components in this employee's authorized queue."""
+    return {row["component"]: _CONTROLS[row["component"]] for row in items}
+
+
+def after_review(db, pending, day):
+    """A voluntary choice in an existing work round, only after a held project review."""
+    if not pending:
+        return {}
+    held = {
+        t
+        for (t,) in db.execute(
+            "SELECT team FROM project_session WHERE day=? AND status='held'", (day,)
+        )
+    }
+    return {
+        team: dict(ids=[row["id"] for row in items], editable=controls(items))
+        for team, items in pending.items()
+        if team in held
+    }
+
+
 def _confirmed(db, uid, item, version):
     # A real, changed component and its service receipt must match the exact release.
     return db.execute(

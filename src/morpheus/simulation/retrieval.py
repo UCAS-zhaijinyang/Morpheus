@@ -90,6 +90,32 @@ def recall_shared(memory, query):
     return [note for _, note in ranked]
 
 
+def recall_keywords(memory, query, team, project_names):
+    """Return None if a scoped keyword pass is inapplicable, or its actual matches."""
+    if team not in memory["projects"]:
+        return None
+    words = set(_MEMORY_WORD.findall(_MEMORY_ID.sub(" ", query.casefold())))
+    scopes = {name.casefold() for name in project_names}
+    if (words & scopes) - {team.casefold()}:
+        return None
+    terms = {word for word in words - scopes - _NOISE if len(word) > 1}
+    # A repeated or nested word cannot count twice. Skip overly broad keyword lists.
+    if not 2 <= len(terms) <= 32:
+        return None
+    terms = [word for word in terms if not any(word != other and word in other for other in terms)]
+    if len(terms) < 2:
+        return None
+    matches = []
+    for scope, notes in ((None, memory["entries"]), (team, memory["projects"][team])):
+        for note in notes:
+            body = _MEMORY_ID.sub(" ", note.casefold())
+            tokens = set(_MEMORY_WORD.findall(body))
+            hits = sum(word in tokens if word.isascii() else word in body for word in terms)
+            if hits >= 2:
+                matches.append((scope, note))
+    return matches
+
+
 def terms(text):
     # A reference can be next to CJK text without intervening whitespace.
     text = RESOURCE_ID.sub(r" \g<0> ", text.casefold())

@@ -136,6 +136,7 @@ def visible_memory(db, employee, definition):
     return {
         "entries": definition["entries"],
         "projects": {team: notes for team, notes in projects.items() if team in teams},
+        **({"on_miss": definition["on_miss"]} if "on_miss" in definition else {}),
     }
 
 
@@ -154,7 +155,8 @@ def _valid(name, data, initial):
     if name == "Memory":
         projects = data.get("projects", {})
         return (
-            data.keys() <= {"entries", "projects"}
+            data.keys() <= {"entries", "projects", "on_miss"}
+            and ("on_miss" not in data or data["on_miss"] in ("hint", "keyword"))
             and _strings(data.get("entries"))
             and isinstance(projects, dict)
             and projects.keys() <= initial.get("projects", {}).keys()

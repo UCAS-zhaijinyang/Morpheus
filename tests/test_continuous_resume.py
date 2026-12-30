@@ -62,6 +62,7 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
     normal.resume(again, last, days=2)
     audit(again, [last])
     final = normal.read_report(last)
+    assert final["options"]["support_from"] == 4
     assert final["options"]["project_state_from"] == final["options"]["meeting_results_from"] == 4
     assert all(
         e["view"]["coordination"]["work_request_totals"]["release"] == 0
@@ -72,7 +73,9 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
         closing(open_snapshot(last / "final.sqlite3")) as db,
         closing(open_snapshot(src / "day0.sqlite3")) as original,
     ):
-        check_publications(db, original, 7, 2, final["run"]["events"], ongoing_from=4)
+        check_publications(
+            db, original, 7, 2, final["run"]["events"], ongoing_from=4, support_from=4
+        )
         assert db.execute("select count(*) from harness_improvement where day=3").fetchone() == (1,)
         assert db.execute(
             "select count(*) from business_publication where stream like 'calendar/%'"
@@ -99,6 +102,7 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
         ("fresh_context_from", 2),
         ("fresh_context_from", 1),
         ("meeting_results_from", 2),
+        ("support_from", 2),
     ],
 )
 def test_rollout_can_only_begin_on_an_existing_day_boundary(key, day):
@@ -123,7 +127,12 @@ def test_explicit_continuous_uses_review_when_no_prior_policy(tmp_path, monkeypa
         normal.run(src, run, days=1, roster=["engmgr-1"], workers=1, continuous=True)
     opts = normal.read_report(run)["options"]
     assert opts["coordination"] == [[2 if from_snapshot else 1, "review"]]
-    assert opts["enterprise_from"] == opts["fresh_context_from"] == opts["coordination"][0][0]
+    assert (
+        opts["support_from"]
+        == opts["enterprise_from"]
+        == opts["fresh_context_from"]
+        == opts["coordination"][0][0]
+    )
     assert normal.verify(run)["verified"]
 
 
@@ -153,7 +162,14 @@ def test_controlled_material_is_a_scoped_new_fact_and_survives_replay(tmp_path, 
         closing(open_snapshot(src / "day0.sqlite3")) as original,
     ):
         check_publications(
-            db, original, 3, 2, report["run"]["events"], ongoing_from=1, branch_materials=[row]
+            db,
+            original,
+            3,
+            2,
+            report["run"]["events"],
+            ongoing_from=1,
+            support_from=1,
+            branch_materials=[row],
         )
         people = [
             (e["day"], e["round"], e["uid"])
@@ -165,7 +181,9 @@ def test_controlled_material_is_a_scoped_new_fact_and_survives_replay(tmp_path, 
         ]
         assert people == [(2, 1, "engmgr-1")]
         with pytest.raises(ValueError, match="publications differ"):
-            check_publications(db, original, 3, 2, report["run"]["events"], ongoing_from=1)
+            check_publications(
+                db, original, 3, 2, report["run"]["events"], ongoing_from=1, support_from=1
+            )
     cfg = company.load_config(company.ENTERPRISE)
     for bad in [
         dict(day=1),

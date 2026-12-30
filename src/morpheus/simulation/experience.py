@@ -167,7 +167,7 @@ class Experience:
                         uid,
                         "Memory",
                         base,
-                        {"entries": memory["entries"], "projects": {team: [*entries, note]}},
+                        dict(memory, projects={team: [*entries, note]}),
                         author=author,
                         at=f"D{now['day']} {now['minute']}",
                     )

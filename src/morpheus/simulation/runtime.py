@@ -6,6 +6,7 @@ import random
 
 from morpheus.world import (
     arrivals,
+    business_sources,
     casework,
     events as business_events,
     feedback,
@@ -120,6 +121,7 @@ class Office:
         self.enterprise = False
         self.fresh_context = False
         self.project_state = False
+        self.support = False
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -195,6 +197,11 @@ class Office:
         view = employees.observe(db, self.svc, uid, updates)
         if self.coordination:
             view["coordination"] = self.coordination_view(uid)
+            if self.support and self.coordination == "review" and turn == 2:
+                pending = view["coordination"]["improvements"]
+                window = improvements.after_review(db, pending, day)
+                if window:
+                    view["coordination"]["maintenance_window"] = window
         if self.incident:
             view["findings"] = casework.register(db, uid)
         if self.proposals and (pending := experience.pending(db, uid)):
@@ -241,6 +248,14 @@ class Office:
                     archives={k: r for k, r in visible["archives"].items() if r["project"] == team},
                     archive_scope="档案申请与员工工单分开。delivered 已到档，按 ref 读正文，不重复申请。list_work_requests 覆盖本项目全部员工工单，空列表即没有工单。",
                     improvements=visible["improvements"].get(team, []),
+                )
+            if self.support and context.get("improvements"):
+                context["editable"] = improvements.controls(context["improvements"])
+                context["maintenance_scope"] = (
+                    "当前项目会议建议可由获授权的提议人本人评估。维护决定与共享经验入库审核分开。"
+                    "仅在明确受托时办理。维护前 inspect_component 查看现有定义，"
+                    "发布时保留无关字段并使用实际基版。review_improvement 只登记决定及理由，"
+                    "id 和 base 分别是建议编号和修订号，登记 published 还须给实际新版本 release。"
                 )
             if self.project_state:
                 context["employee_work_requests_including_closed"] = visible["work_request_totals"][
@@ -339,6 +354,7 @@ class Office:
         fresh_context_from=None,
         project_state_from=None,
         meeting_results_from=None,
+        support_from=None,
     ):
         require(
             type(days) is int
@@ -354,6 +370,8 @@ class Office:
         arrivals.check_horizon(self.growth, days, rounds)
         if self.growth:
             calendar = arrivals.schedule(self.growth, days, ongoing_from=enterprise_from)
+            if support_from is not None:
+                calendar.extend(business_sources.schedule(self.db, calendar, support_from, days))
             calendar.extend(branch_materials)
         if workers is None:
             workers = self.settings.get("workers", 1)
@@ -400,6 +418,7 @@ class Office:
                         requests.install(self.db)
                     self.coordination = mode
                     self.guidance = meetings.active(guidance, day)
+                    self.support = support_from is not None and day >= support_from
                     self.meeting_results = (
                         meeting_results_from is not None and day >= meeting_results_from
                     )
