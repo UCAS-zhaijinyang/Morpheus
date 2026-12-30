@@ -1,0 +1,3 @@
+# Same employees, grants, projects and incoming work as the product baseline.
+extends: product.yaml
+information_flow: true

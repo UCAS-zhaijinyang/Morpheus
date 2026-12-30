@@ -189,7 +189,12 @@ def check_publications(
         schedule.extend(business_sources.schedule(original, schedule, support_from, days))
     schedule.extend(branch_materials)
     if team := cfg.get("operations", {}).get("harness_project"):
-        schedule.extend(product.report(team, day, events) for day in range(2, days + 1))
+        schedule.extend(
+            product.report(
+                team, day, events, information=cfg["operations"].get("information_flow", False)
+            )
+            for day in range(2, days + 1)
+        )
     if "feedback" in cfg.get("operations", {}):
         schedule.extend(check_responses(db, cfg, events, days, rounds))
     leads = dict(original.execute("SELECT team,lead FROM project"))
@@ -283,7 +288,7 @@ def check_visibility(db, events):
         {c["ticket"]: c["account"] for c in facts.cases(db)} if company.has_incident(db) else {}
     )
     files, documents, shares, written = {}, {}, set(), set()
-    minutes, commitments = {}, {}
+    minutes = {}
     checked = notices = 0
     for e, action in _timeline(db, events):
         if (not action and "view" not in e) or (action and not action["ok"]):
@@ -321,13 +326,6 @@ def check_visibility(db, events):
                 written.add(documents[key])
                 if e.get("kind") == "meeting":
                     minutes[key[0]] = documents[key]
-            elif tool in {"create_work_request", "update_work_request"}:
-                team = value["team"]
-                require(
-                    "project/" + team in spaces and action["work_id"] == team,
-                    "request outside project",
-                )
-                commitments[team, value["id"]] = (value["revision"], value["status"], e["day"])
             elif tool in {"read_workspace", "read_document"}:
                 if tool == "read_workspace":
                     key = (value["space"], value["filename"])
@@ -404,24 +402,6 @@ def check_visibility(db, events):
                 == {k: v for k, v in minutes.items() if "project/" + k in spaces},
                 "wrong visible meeting minutes",
             )
-            visible = sorted(
-                (team, r["id"], r["revision"], r["status"], r["day"])
-                for team, rows in context["requests"].items()
-                for r in rows
-            )
-            expected = sorted(
-                (team, i, rev, status, changed)
-                for (team, i), (rev, status, changed) in commitments.items()
-                if "project/" + team in spaces
-                and (status not in ("declined", "completed") or changed == e["day"])
-            )
-            require(visible == expected, "wrong visible work requests")
-            if "work_request_totals" in context:
-                totals = {
-                    team: sum(t == team for t, _ in commitments)
-                    for team in view["employee"]["projects"]
-                }
-                require(context["work_request_totals"] == totals, "wrong project request totals")
         require(
             current | dynamic == set(view["employee"]["readable"]),
             "directory differs from current grants",
@@ -666,7 +646,7 @@ def coordination(db, data, *, after=0):
     if "coordination" not in opts:
         require(not sessions and not calls, "unexpected meetings")
         return {}
-    from morpheus.simulation import meetings, requests
+    from morpheus.simulation import meetings
 
     groups = {}
     for team, lead in db.execute("SELECT team,lead FROM project ORDER BY team"):
@@ -756,7 +736,6 @@ def coordination(db, data, *, after=0):
         coordination=dict(
             mode=mode,
             meetings=meetings.summary(db, events, after=after),
-            requests=requests.summary(db, after=after),
             outcomes=coordination_outcomes(db, events, after=after),
             **(
                 {"improvements": audit_continuous.check(db, data, after)}

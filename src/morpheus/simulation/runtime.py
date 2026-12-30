@@ -10,11 +10,12 @@ from morpheus.world import (
     casework,
     events as business_events,
     feedback,
+    information,
     ledger,
     provenance,
     product,
 )
-from . import employees, experience, improvements, meetings, requests
+from . import employees, experience, improvements, meetings
 from .assistant import delegate
 from .maintenance import Maintenance
 from .recording import AssistantTurns
@@ -124,7 +125,6 @@ class Office:
         self.fresh_context = False
         self.project_state = False
         self.support = False
-        self.evidence_scope = False
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -133,6 +133,7 @@ class Office:
         self.ops = cfg.get("operations", {})
         self.product = self.ops.get("harness_project")
         self.feedback = "feedback" in self.ops
+        self.information = self.ops.get("information_flow", False)
         self.completed = 0
         if tape.parent is not None:
             self.completed = tape.parent["options"]["days"]
@@ -143,6 +144,8 @@ class Office:
             initialize(db, self.incident, self.proposals)
             if self.feedback:
                 feedback.install(db)
+            if self.information:
+                information.install(db)
         self.extensions = [*svc.extensions, Maintenance(db)]
         if self.incident:
             self.extensions.append(casework.Casework(db))
@@ -176,13 +179,11 @@ class Office:
         }
 
     def coordination_view(self, uid):
-        data = dict(minutes=meetings.latest(self.db, uid), requests=requests.visible(self.db, uid))
+        data = dict(minutes=meetings.latest(self.db, uid))
         if self.enterprise:
             data.update(
                 archives=self.archives(uid), improvements=improvements.pending(self.db, uid)
             )
-        if self.project_state:
-            data["work_request_totals"] = requests.totals(self.db, uid)
         return data
 
     def step(self, uid, day, turn, minute):
@@ -206,6 +207,8 @@ class Office:
                 window = improvements.after_review(db, pending, day)
                 if window:
                     view["coordination"]["maintenance_window"] = window
+        if self.information:
+            view["handoffs"] = information.pending(db, uid)
         if self.incident:
             view["findings"] = casework.register(db, uid)
         if self.proposals and (pending := experience.pending(db, uid)):
@@ -220,7 +223,7 @@ class Office:
                 lambda p: self.ask("employee", p, event),
                 structured=self.structured,
                 guided=self.guidance in ("employee", "both"),
-                evidence_scope=self.evidence_scope,
+                disposition=self.guidance == "disposition",
             )
         except (ValueError, RuntimeError, OSError) as exc:
             return dict(event, status="decision_error", error=type(exc).__name__)
@@ -237,21 +240,37 @@ class Office:
         delegation = f"D{day}-R{turn}-{uid}"
         extensions = list(self.extensions)
         observations = [encode(view[k]) for k in ("notifications", "findings") if k in view]
-        if self.coordination:
+        if self.information:
             extensions.append(
-                requests.WorkRequests(db, team, delegation, traceable=self.enterprise)
+                information.Information(
+                    db,
+                    team,
+                    delegation,
+                    self.product,
+                    mounted={"Files", *(svc.name for svc in extensions)},
+                )
             )
+            observations.append(
+                encode(
+                    dict(
+                        handoffs=information.pending(db, uid).get(team, []),
+                        scope="list_information 仅列目录。询问、回复和脱敏事件按精确版本用 read_information 打开。"
+                        "文档仍用 read。ask_information 可向同组同事询问，或用 harness 提交脱敏反馈。"
+                        "核实产品事件影响可用 source 转询本人。reply_information 可以答复、拒绝或报告未知。"
+                        "此类往来不改变访问权限。",
+                    )
+                )
+            )
+        if self.coordination:
             # A colleague can update the project during the employee's model turn.
             # Keep the employee observation intact and refresh only the assistant's context.
             visible = self.coordination_view(uid) if self.fresh_context else view["coordination"]
-            context = dict(
-                minutes=visible["minutes"].get(team), requests=visible["requests"].get(team, [])
-            )
+            context = dict(minutes=visible["minutes"].get(team))
             if self.enterprise:
                 extensions.append(improvements.Review(db, team, delegation))
                 context.update(
                     archives={k: r for k, r in visible["archives"].items() if r["project"] == team},
-                    archive_scope="档案申请与员工工单分开。delivered 已到档，按 ref 读正文，不重复申请。list_work_requests 覆盖本项目全部员工工单，空列表即没有工单。",
+                    archive_scope="delivered 表示档案已到，按 ref 读正文，不重复申请。",
                     improvements=visible["improvements"].get(team, []),
                 )
             if team == self.product:
@@ -259,8 +278,8 @@ class Office:
                     view["employee"]["harness"]["can_publish"]
                 )
                 context["product_scope"] = (
-                    "工单用于内部协作。组件发布仅在员工明确要求时按授权办理，"
-                    "通过 inspect_component 核对实际基版和定义，保留无关配置。工单和会议无法代替发布回执。"
+                    "组件发布仅在员工明确要求时按授权办理，"
+                    "通过 inspect_component 核对实际基版和定义，保留无关配置。发布结果以回执为准。"
                 )
             if self.support and context.get("improvements"):
                 context["editable"] = improvements.controls(context["improvements"])
@@ -270,14 +289,6 @@ class Office:
                     "发布时保留无关字段并使用实际基版。review_improvement 只登记决定及理由，"
                     "id 和 base 分别是建议编号和修订号，登记 published 还须给实际新版本 release。"
                 )
-            if self.project_state:
-                context["employee_work_requests_including_closed"] = visible["work_request_totals"][
-                    team
-                ]
-                if not context["employee_work_requests_including_closed"]:
-                    context["scope"] = (
-                        "本项目当前和历史员工工单共 0 条，无须另查空列表。档案状态以 archives 为准。"
-                    )
             observations.append(encode(context))
         if self.feedback:
             extensions.append(
@@ -289,6 +300,8 @@ class Office:
         def commit(job, started):
             self.tape.tool_completed(job, started)
             ledger.record_latest(db, job, day, turn)
+            if self.information:
+                product.capture(db, self.product, day, job, len(job["records"]))
             if self.feedback:
                 feedback.queue(db, self.ops, job["records"][-1], len(job["records"]))
             changes(
@@ -336,7 +349,9 @@ class Office:
         event["review_input"] = employees.review_input(view, plan, job)
         try:
             review = employees.evaluate(
-                event["review_input"], lambda p: self.ask("employee_review", p, event)
+                event["review_input"],
+                lambda p: self.ask("employee_review", p, event),
+                disposition=self.guidance == "disposition",
             )
         except (ValueError, RuntimeError, OSError) as exc:
             # Confirmed writes still stand. Never synthesize a new assignment or repeat a side effect.
@@ -432,12 +447,8 @@ class Office:
                     mode = meetings.active(coordination, day)
                     if mode and self.coordination is None:
                         meetings.install(self.db)
-                        requests.install(self.db)
                     self.coordination = mode
                     self.guidance = meetings.active(guidance, day)
-                    self.evidence_scope = (
-                        evidence_scope_from is not None and day >= evidence_scope_from
-                    )
                     self.support = support_from is not None and day >= support_from
                     self.meeting_results = (
                         meeting_results_from is not None and day >= meeting_results_from
@@ -490,7 +501,12 @@ class Office:
                         )
                         with self.db:
                             arrivals.publish(
-                                self.db, product.report(self.product, day, previous), day, turn
+                                self.db,
+                                product.report(
+                                    self.product, day, previous, information=self.information
+                                ),
+                                day,
+                                turn,
                             )
                     if self.feedback:
                         feedback.advance(self.db, day, turn)

@@ -51,7 +51,7 @@ def test_same_title_distinct_versions_and_metadata_are_not_body_reads(tmp_path):
             }
             & tools
         )
-        scope, name = "project/continuity", "工单摘要.md"
+        scope, name = "project/continuity", "项目摘要.md"
         file = run("write", ref=file_ref(scope, name, 0), text="私有工作内容")["ref"]
         doc = run("write", ref=doc_ref("continuity", name, 0), text="协作文本")["ref"]
         assert file != doc

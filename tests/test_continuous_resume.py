@@ -65,7 +65,7 @@ def test_upgrade_imports_public_suggestions_without_rewriting_prior_minutes(tmp_
     assert final["options"]["support_from"] == final["options"]["evidence_scope_from"] == 4
     assert final["options"]["project_state_from"] == final["options"]["meeting_results_from"] == 4
     assert all(
-        e["view"]["coordination"]["work_request_totals"]["release"] == 0
+        "archives" in e["view"]["coordination"] and "improvements" in e["view"]["coordination"]
         for e in final["run"]["events"]
         if "view" in e and e["day"] > 3
     )
@@ -154,7 +154,7 @@ def test_controlled_material_is_a_scoped_new_fact_and_survives_replay(tmp_path, 
     assert "branch_materials" not in pair[0]
     (row,) = pair[1]["branch_materials"]
     assert row["day"] == 2 and row["body"] == record[-1]
-    assert pair[1]["coordination"]["requests"]["created"] == 0
+    assert pair[1]["writes"] == pair[0]["writes"] == {}
     checkpoint.freeze(first, again)
     normal.resume(again, last, days=1)
     assert not audit(again, [last])["branches"][0]["branch_materials"]

@@ -301,7 +301,7 @@ def audit(snapshot, paths):
         "different evidence scope protocols",
     )
     require(len({r["days"] for r in branches}) == 1, "different continuation lengths")
-    require(len({"coordination" in r for r in branches}) == 1, "different work request protocols")
+    require(len({"coordination" in r for r in branches}) == 1, "different coordination settings")
     require(len({"guidance" in r for r in branches}) == 1, "different guidance protocols")
     if "guidance" in branches[0]:
         require(

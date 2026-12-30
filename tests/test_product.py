@@ -123,7 +123,7 @@ def test_product_feedback_rejects_outsiders_and_restricted_references():
             "beng-6",
             "send_mail",
             recipient="engmgr-1",
-            subject="研发工单进展",
+            subject="研发项目进展",
             body="请核对研发项目的进展和证据",
         )
         assert "message_id" in ordinary
@@ -252,7 +252,6 @@ def test_two_review_cycles_without_demand_do_not_assign_tasks_or_publish(tmp_pat
         closing(open_snapshot(run / "final.sqlite3")) as final,
         closing(copy_db(final)) as db,
     ):
-        assert not db.execute("SELECT 1 FROM work_request").fetchone()
         assert releases.release(db)["release"] == "release-1"
         assert not db.execute("SELECT 1 FROM harness_improvement").fetchone()
         versions = list(

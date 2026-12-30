@@ -10,8 +10,8 @@ from . import provenance
 # Stable object identity and, where applicable, the version confirmed by the service.
 # A Git pull is not a merge. A document revision is not a change to the underlying facts.
 _OBJECTS = {
-    "create_work_request": ("work_request", ("id",), "revision"),
-    "update_work_request": ("work_request", ("id",), "revision"),
+    "ask_information": ("exchange", ("id",), "revision"),
+    "reply_information": ("exchange", ("id",), "revision"),
     "request_record": ("request", ("request",), None),
     "send_mail": ("mail", ("message_id",), None),
     "post_message": ("chat", ("message",), None),
@@ -73,22 +73,32 @@ def _identity(tool, result):
     return encode([kind, *fields]), str(version), external
 
 
+def _information_key(ref):
+    if ref.startswith("R"):
+        return ["material", ref], ""
+    if ref.startswith(("doc:", "file:")):
+        return provenance.identity(ref)
+    key, version = ref.rsplit("@", 1)
+    kind, number = key.split(":", 1)
+    if kind == "exchange":
+        return [kind, int(number)], version
+    return ["information", key], version
+
+
 def _sources(job, row):
     """Explicit links only. Distinguish metadata listings from actual content reads."""
     tool, r = row["tool"], row["result"]
-    if tool == "create_work_request":
-        reference = row["args"].get("reference", "none")
-        if source := provenance.identity(reference):
-            yield "cited", *source
-        elif reference != "none":
-            yield "cited", ["material", reference], ""
-    elif tool == "update_work_request" and r.get("deliverable"):
-        ref = provenance.identity(r["deliverable"])
-        if ref:
-            yield "submitted" if r["status"] == "submitted" else "reviewed", *ref
-    elif tool == "list_work_requests":
-        for request in r["requests"]:
-            yield "listed", ["work_request", request["id"]], request["revision"]
+    if tool in ("ask_information", "reply_information", "read_information", "list_information"):
+        if tool == "list_information":
+            for entry in r["items"]:
+                yield "listed", *_information_key(entry["ref"])
+        elif tool == "read_information":
+            yield "returned", *_information_key(r["ref"])
+        else:
+            if tool == "reply_information":
+                yield "answered", *_information_key(r["request"])
+            if r["reference"] != "none":
+                yield "cited", *_information_key(r["reference"])
     elif tool == "read_file":
         yield "returned", ["material", r["ref"]], ""
     elif tool == "record_finding":

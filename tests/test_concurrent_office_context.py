@@ -33,7 +33,7 @@ class DelayedDecision:
             dict(
                 action="delegate" if work else "wait",
                 project="continuity" if work else "",
-                request="核查申请与工单" if work else "",
+                request="核查档案申请和同事消息" if work else "",
                 reason="按职责",
                 review=False,
                 follow_up=None,
@@ -46,16 +46,14 @@ class DelayedDecision:
             if calls == 0:
                 return reply("request_record", key="ingress-log")
             if calls == 1:
-                return reply(
-                    "create_work_request", assignee="incmd-1", objective="核对新增订单资料"
-                )
+                return reply("post_message", destination="incmd-1", text="已申请接入日志")
             self.committed.set()
         elif calls == 0:
             prompt = next(m["content"] for m in messages if m["role"] == "user")
             profile = json.loads(prompt[prompt.index("{") :].split("\n员工委托")[0])
             self.catalog = profile["项目可调取档案（仅目录，回执不含正文）"]
             self.observed = json.loads(profile["本人当前可见通知"][-1])
-            return reply("list_work_requests")
+            return reply("read_messages")
         return Response(content="已核对")
 
 
@@ -84,16 +82,13 @@ def test_delegation_refreshes_same_round_receipts_without_changing_initial_view(
     first, second = [e for e in events if e["uid"] == "incmd-1"]
     before = first["view"]["coordination"]
     assert before["archives"]["ingress-log"]["status"] == "available"
-    assert not before["requests"]
+    assert not first["view"]["notifications"]["messages"]
     assert engine.catalog["ingress-log"]["status"] == "pending"
-    [current] = first["job"]["records"][0]["result"]["requests"]
+    [message] = first["job"]["records"][0]["result"]["messages"]
+    assert message["sender"] == "sre-3" and message["text"] == "已申请接入日志"
     if fresh:
         assert engine.observed["archives"]["ingress-log"]["status"] == "pending"
-        [created] = engine.observed["requests"]
-        assert current["id"] == created["id"] and created["assignee"] == "incmd-1"
     else:
-        # Preserve the original input for exact replay of the first 6.7 tapes.
         assert engine.observed["archives"]["ingress-log"]["status"] == "available"
-        assert not engine.observed["requests"]
     assert second["view"]["coordination"]["archives"]["ingress-log"]["status"] == "delivered"
     assert run(Tape(tape.entries), fresh) == events

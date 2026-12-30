@@ -49,7 +49,7 @@ def test_mini_smoke_audits_meeting_separately(tmp_path, monkeypatch):
     assert extra["model_calls"] == 7 and extra["model_tokens"] == 14
     assert extra["meetings"]["status"] == {"held": 1}
     assert extra["tool_calls"] == extra["confirmed_writes"] == 1
-    assert not extra["requests"]["created"]
+    assert not any(extra["outcomes"]["shared_work"].values())
 
     data = normal.read_report(run)
     with closing(open_snapshot(run / "final.sqlite3")) as db:
@@ -109,7 +109,7 @@ def test_guidance_comparison_distinguishes_legacy_and_preserves_prior_prompts(
     company.create_company(src, company.load_config(company.ENTERPRISE))
     normal.run(src, run, days=1, roster=TEAM, coordination="review")
     checkpoint.freeze(run, snapshot)
-    modes = ["baseline", "meeting", "employee", "both"]
+    modes = ["baseline", "meeting", "employee", "both", "disposition"]
     branches = [tmp_path / mode for mode in modes]
     for mode, path in zip(modes, branches, strict=True):
         normal.resume(snapshot, path, days=1, guidance=mode)

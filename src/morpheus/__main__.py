@@ -26,7 +26,7 @@ def main(argv=None):
         sub = commands.add_parser(mode)
         sub.add_argument("folder", type=Path)
         if mode == "create":
-            sub.add_argument("--config", type=Path, default=company.PRODUCT)
+            sub.add_argument("--config", type=Path, default=company.INFORMATION)
         if mode == "view":
             sub.add_argument("--employee", required=True)
         if mode == "freeze":
@@ -47,14 +47,14 @@ def main(argv=None):
             sub.add_argument(
                 "--guidance",
                 choices=meetings.GUIDANCE,
-                help="additional meeting and employee instructions for new days only (default: inherit)",
+                help="instructions for new days only (disposition: employee decisions and reviews, default: inherit)",
             )
         if mode in ("run", "resume"):
             sub.add_argument("--env-file", type=Path)
             sub.add_argument(
                 "--meetings",
                 choices=meetings.MODES,
-                help="project meeting policy for new days, with voluntary project requests in all three modes",
+                help="project meeting policy for new days (off, business, or review)",
             )
             sub.add_argument(
                 "--days",

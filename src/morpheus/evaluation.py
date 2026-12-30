@@ -3,7 +3,7 @@
 from contextlib import closing
 from pathlib import Path
 
-from .simulation import company, experience, improvements, meetings, normal, reporting, requests
+from .simulation import company, experience, improvements, meetings, normal, reporting
 from .simulation.snapshot import _meta, open_snapshot, fingerprint
 from .simulation.storage import digest, require
 from .world import arrivals, citations, events, feedback, reuse
@@ -30,6 +30,50 @@ def continuation(events):
     return dict(visible_prior_notes=len(visible), same_project_delegations=len(delegated))
 
 
+def shared_work(db, records, after=0, through=None):
+    """Count new project versions and direct grants with subsequent exact body reads."""
+    jobs = {
+        e["job"]["delegation_id"]: e["job"]
+        for e in records
+        if "job" in e
+        and e.get("kind") != "meeting"
+        and e["day"] > after
+        and (through is None or e["day"] <= through)
+    }
+    projects, shares, peer_reads, recipient_reads = {}, set(), set(), set()
+    for job, ordinal, uid, tool, ref in db.execute(
+        """SELECT a.delegation_id,a.ordinal,a.employee,a.tool,e.citation
+           FROM service_action a LEFT JOIN source_event e ON e.delegation=a.delegation_id
+             AND e.action=a.ordinal AND e.uid=a.employee AND e.kind IN ('channel','written')
+           WHERE a.day>? AND (? IS NULL OR a.day<=?) AND a.outcome IN ('write','read')
+             AND a.tool IN ('write_workspace','edit_document','share_workspace',
+                            'read_workspace','read_document') ORDER BY a.seq""",
+        (after, through, through),
+    ):
+        if job not in jobs:
+            continue
+        if tool == "share_workspace":
+            value = jobs[job]["records"][ordinal - 1]["result"]
+            if value["recipient"] != uid:
+                shares.add((value["recipient"], value["ref"]))
+        elif not ref:
+            continue
+        elif tool in ("edit_document", "write_workspace"):
+            if ref.startswith(("doc:", "file:project/")):
+                projects[ref] = uid
+        else:
+            if ref in projects and projects[ref] != uid:
+                peer_reads.add(ref)
+            if (uid, ref) in shares:
+                recipient_reads.add((uid, ref))
+    return dict(
+        project_versions=len(projects),
+        peer_read_versions=len(peer_reads),
+        direct_shares=len(shares),
+        recipient_reads=len(recipient_reads),
+    )
+
+
 def coordination_outcomes(db, records, after=0):
     """Count confirmed observations, distinct versions, and new releases in this window."""
     contacts = list(
@@ -39,13 +83,6 @@ def coordination_outcomes(db, records, after=0):
            JOIN channel_record c USING(citation)
            JOIN service_action a ON e.delegation=a.delegation_id AND e.action=a.ordinal
            WHERE e.kind='channel' AND a.day>? GROUP BY e.uid,e.citation""",
-            (after,),
-        )
-    )
-    distinct = dict(
-        db.execute(
-            """SELECT status,count(DISTINCT deliverable) FROM work_revision
-           WHERE day>? AND status IN ('submitted','completed') GROUP BY status""",
             (after,),
         )
     )
@@ -83,8 +120,7 @@ def coordination_outcomes(db, records, after=0):
         minutes_reader_versions=len(contacts),
         peer_minutes_reader_versions=sum(u != author for u, _, _, _, author in contacts),
         prior_minutes_reader_versions=sum(d <= after for _, _, d, _, _ in contacts),
-        submitted_versions=distinct.get("submitted", 0),
-        completed_versions=distinct.get("completed", 0),
+        shared_work=shared_work(db, records, after=after),
         published_components=changes,
     )
 
@@ -119,7 +155,6 @@ def analyze_verified(folder, verification):
             if report["options"].get("coordination"):
                 result["coordination"] = dict(
                     meetings=meetings.summary(db, report["run"]["events"]),
-                    requests=requests.summary(db),
                     outcomes=coordination_outcomes(db, report["run"]["events"]),
                 )
                 if "enterprise_from" in report["options"]:

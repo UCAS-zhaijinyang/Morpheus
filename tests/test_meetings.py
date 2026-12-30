@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from helpers import ToolTurns
-from morpheus.simulation import company, meetings, requests
+from morpheus.simulation import company, meetings
 from morpheus.simulation.collaboration import Collaboration
 from morpheus.simulation.correspondence import Correspondence
 from morpheus.simulation.recording import Tape
@@ -31,7 +31,7 @@ class Staff(ToolTurns):
             self.frames.append(frame)
             if frame["stage"] == "minutes":
                 assert frame["employee"] == {"id": uid}
-                assert "requests" not in frame and "previous_minutes" not in frame
+                assert "previous_minutes" not in frame
             assert all("basis" not in row for row in frame["discussion"])
             answer = dict(text="按原计划核对")
             fields = response_format["json_schema"]["schema"]["properties"]
@@ -91,9 +91,7 @@ def test_three_meetings_leave_the_entire_workday_available(tmp_path):
         events = sim.run(**options)
         stats = summarize(db, events)
         assert stats["opportunities"] == 64 and stats["status"] == {"wait": 64}
-        assert (
-            not stats["delegations"] and not stats["calls"] and not requests.summary(db)["created"]
-        )
+        assert not stats["delegations"] and not stats["calls"]
         assert stats["meetings"]["status"] == {"held": 3}
         assert not stats["meetings"]["suggestions"]
         assert sum(len(e["participants"]) * 2 + 1 for e in events if "participants" in e) == len(
@@ -124,7 +122,6 @@ def test_review_needs_real_evidence_and_offers_no_publish_shortcut(tmp_path, inv
         assert extra["suggestions"] == ({} if invalid else {"Skill": 1})
         assert extra["opinions"] == ({} if invalid else {"defer": 1})
         assert db.execute("select count(*) from harness_release").fetchone() == (1,)
-        assert requests.summary(db)["created"] == 0
 
 
 def test_a_calendar_conflict_cannot_fabricate_decisions(tmp_path):

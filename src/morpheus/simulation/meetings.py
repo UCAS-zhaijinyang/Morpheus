@@ -7,13 +7,13 @@ from illustrated_agents import Response
 
 from morpheus.world import ledger
 from morpheus.world.disclosure import project_text
-from . import improvements, requests, resources
+from . import improvements, resources
 from .actions import build_tools, connected_services
 from .assistant import start_job
 from .storage import COMPONENTS, encode, require, set_clock
 
 MODES = ("off", "business", "review")
-GUIDANCE = ("baseline", "meeting", "employee", "both")
+GUIDANCE = ("baseline", "meeting", "employee", "both", "disposition")
 PURPOSE = {
     "prepare": (
         "目的是决定下一阶段怎样推进项目。对照当前工作日、职责和未结事项，说明自己能推进什么、"
@@ -24,8 +24,8 @@ PURPOSE = {
         "若依赖暂时无法满足，说明能否先给出部分结论或需要谁协调。允许拒绝或暂缓。"
     ),
     "minutes": (
-        "请让会后成员能据此行动。按已有请求归纳下一步、交付物、责任人和复查时间，"
-        "标明哪些是本人表态，哪些仅为建议或尚待确认。缺项留待确认，避免重复派单。"
+        "请让会后成员能据此行动。按讨论内容归纳下一步、预期成果、参与人和复查时间，"
+        "标明哪些是本人表态，哪些仅为建议或尚待确认。未商定的事项留待确认。"
     ),
 }
 RETROSPECTIVE = (
@@ -213,7 +213,6 @@ def _speak(office, event, stage, uid, public):
             employee=_context(
                 office.db, uid, team, separate_misses=getattr(office, "meeting_results", False)
             ),
-            requests=requests.visible(office.db, uid).get(team, []),
             previous_minutes=latest(office.db, uid).get(team),
         )
     key, choices, guidance = None, {}, ""
@@ -225,13 +224,8 @@ def _speak(office, event, stage, uid, public):
             guidance += RETROSPECTIVE
     if getattr(office, "enterprise", False) and stage != "minutes":
         frame["archives"] = office.archives(uid, team)
-        guidance += (
-            "archives 是档案申请记录，和员工工单 requests 分开。delivered 的 ref 已到档，"
-            "核对内容请查阅该版本。不要给档案申请推断工单承接人或截止日。"
-        )
+        guidance += "archives 是档案申请记录，delivered 的 ref 已到档，核对内容请查阅该版本。"
     if getattr(office, "project_state", False) and stage != "minutes":
-        frame["work_request_total"] = requests.totals(office.db, uid)[team]
-        guidance += "work_request_total 是该项目员工工单总数，含已结工单。"
         if event["mode"] == "review" and stage == "prepare":
             if pending := improvements.pending(office.db, uid).get(team):
                 frame["improvements"] = pending
@@ -239,6 +233,12 @@ def _speak(office, event, stage, uid, public):
                     "improvements 为上次会议留给你的待处理建议。可回顾现状、是否能通过配置实现或需要开发，"
                     "还未决定可暂缓。不要把原建议重复登记为新提议。具体处置由会后另行决定。"
                 )
+    if getattr(office, "information", False) and stage == "prepare":
+        from morpheus.world.information import pending
+
+        local = pending(office.db, uid).get(team, [])
+        frame["private_follow_ups"] = dict(Counter(r["role"] for r in local))
+        guidance += "private_follow_ups 仅供本人参考，计数不代表工作完成或同意公开。"
     if team == getattr(office, "product", None) and stage != "minutes":
         frame["usage_catalog"] = [
             dict(ref=ref, title=title)

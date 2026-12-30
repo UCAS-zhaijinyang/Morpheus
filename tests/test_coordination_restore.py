@@ -6,7 +6,7 @@ import json
 import pytest
 
 from helpers import ToolTurns
-from morpheus.simulation import checkpoint, company, development, greenmail, normal, requests
+from morpheus.simulation import checkpoint, company, development, greenmail, normal
 from morpheus.simulation.snapshot import open_snapshot
 from morpheus.simulation.storage import encode
 from scripts.audit_branches import audit
@@ -41,29 +41,22 @@ class Probe(ToolTurns):
         calls = []
         if day == 3 and minute > 540 and uid == "engmgr-1" and coordination.get("minutes"):
             assert coordination["minutes"]["release"] == MINUTES
-            assert not coordination["requests"]
-            request = dict(assignee="beng-6", objective="复核交接范围", reference=MINUTES)
-            calls = [("create_work_request", request)]
+            calls = [("post_message", dict(destination="beng-6", text=f"请复核 {MINUTES}"))]
         if day == 4 and minute == 540 and uid == "beng-6":
-            [item] = coordination["requests"]["release"]
-            assert item["status"] == "requested" and item["reference"] == MINUTES
+            [notice] = view["notifications"]["messages"]
+            assert notice["sender"] == "engmgr-1" and "text" not in notice
+            assert coordination["minutes"]["release"] == MINUTES
             calls = [
                 ("list_calendar", dict(day="3")),
                 ("read", dict(ref=MINUTES)),
-                ("update_work_request", dict(id="1", base="1", action="accept")),
+                ("read_messages", {}),
                 ("write", dict(ref="doc:release:交接复核@0", text="已核查全部交接项")),
-                (
-                    "update_work_request",
-                    dict(id="1", base="2", action="submit", deliverable=PRODUCT),
-                ),
+                ("post_message", dict(destination="engmgr-1", text=f"请查阅 {PRODUCT}")),
             ]
         if day == 4 and minute > 540 and uid == "engmgr-1":
-            [item] = coordination["requests"]["release"]
-            assert item["status"] == "submitted" and item["deliverable"] == PRODUCT
-            calls = [
-                ("read", dict(ref=PRODUCT)),
-                ("update_work_request", dict(id="1", base="3", action="complete")),
-            ]
+            [notice] = view["notifications"]["messages"]
+            assert notice["sender"] == "beng-6"
+            calls = [("read_messages", {}), ("read", dict(ref=PRODUCT))]
         self.calls = iter(calls)
         return encode(
             dict(
@@ -101,16 +94,15 @@ def test_meeting_branch_and_cross_day_handoff(tmp_path, monkeypatch):
     assert control["opportunities"] == treatment["opportunities"] == 6
     assert control["coordination"]["model_calls"] == 0
     assert treatment["coordination"]["model_calls"] == 7
-    assert treatment["writes"] == {"create_work_request": 1}
+    assert treatment["writes"] == {"post_message": 1}
     stages = list(probe.stages)
     assert stages == [(stage, uid) for stage in ("prepare", "reply") for uid in TEAM] + [
         ("minutes", "engmgr-1")
     ]
     third = checkpoint.freeze(branch, second)
     objects = third["boundary"]["objects"]
-    assert objects["meeting"] == objects["shared_doc"] == 1
+    assert objects["meeting"] == objects["shared_doc"] == objects["chat"] == 1
     with closing(open_snapshot(second / "final.sqlite3")) as db:
-        assert requests.summary(db)["transitions"] == {"requested": 1}
         links = dict(db.execute("SELECT kind,remote_id FROM service_event"))
 
     normal.resume(second, child, days=1)
@@ -125,12 +117,15 @@ def test_meeting_branch_and_cross_day_handoff(tmp_path, monkeypatch):
     [meeting] = calendar["meetings"]
     assert meeting["team"] == "release" and meeting["event_id"] == links["meeting"]
     assert SUMMARY in document["body"] and document["event_id"] == links["doc"]
-    with closing(open_snapshot(child / "final.sqlite3")) as db:
-        counts = requests.summary(db)
-        assert (
-            counts["created"] == counts["linked"] == counts["cross_day"] == counts["completed"] == 1
-        )
-        assert counts["pending_end"] == 0
+    [message] = job["records"][2]["result"]["messages"]
+    assert message["event_id"] == links["chat"] and MINUTES in message["text"]
+    [review] = [
+        e["job"] for e in events if e["day"] == 4 and e["round"] == 2 and e["uid"] == "engmgr-1"
+    ]
+    [notice] = review["records"][0]["result"]["messages"]
+    assert PRODUCT in notice["text"]
+    result = review["records"][1]["result"]
+    assert result["citation"] == PRODUCT and result["body"] == "已核查全部交接项"
     assert normal.verify(child)["history"] == [first["boundary"], third["boundary"]]
     [handoff] = audit(second, [child])["branches"]
     observations = handoff["coordination"]["outcomes"]
@@ -139,7 +134,10 @@ def test_meeting_branch_and_cross_day_handoff(tmp_path, monkeypatch):
         == observations["prior_minutes_reader_versions"]
         == 1
     )
-    assert observations["submitted_versions"] == observations["completed_versions"] == 1
+    assert handoff["writes"] == {"edit_document": 1, "post_message": 1}
+    assert observations["shared_work"] == dict(
+        project_versions=1, peer_read_versions=1, direct_shares=0, recipient_reads=0
+    )
     assert not observations["published_components"]
-    assert handoff["carryover"]["prior_peer_channel_contacts"] == {"document": 1}
+    assert handoff["carryover"]["prior_peer_channel_contacts"] == {"document": 1, "chat": 1}
     assert checkpoint.verify(frozen) == first and checkpoint.verify(second) == third

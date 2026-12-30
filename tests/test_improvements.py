@@ -139,7 +139,6 @@ def test_deferral_stays_visible_and_disposition_does_not_publish(meeting, dispos
     assert improvements.summary(db, after=4) == dict(
         proposed=0, decisions={disposition: 1}, pending_end=0, published=[]
     )
-    assert db.execute("SELECT count(*) FROM work_request").fetchone() == (0,)
 
 
 def test_marking_published_requires_a_later_changed_component_and_matching_receipt(meeting):
@@ -255,8 +254,6 @@ def test_next_meeting_surfaces_existing_suggestions_to_authorized_maintainer_onl
             **dict(OPTIONS, days=6, fresh_context_from=1, project_state_from=1)
         )
         for frame in staff.frames:
-            if frame["stage"] != "minutes":
-                assert frame["work_request_total"] == 0
             if (frame["day"], frame["stage"], frame["employee"]["id"]) == (6, "prepare", LEAD):
                 (item,) = frame["improvements"]
                 assert item["day"] == 3 and item["status"] == "pending"

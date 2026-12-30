@@ -49,9 +49,14 @@ def test_guidance_only_changes_the_selected_prompts_after_branch(tmp_path):
             assert json.loads(current.splitlines()[-1]) == frame
             kind = fmt["json_schema"]["name"]
             expected = original
-            if kind == "employee" and frame["clock"]["day"] == 3 and mode in ("employee", "both"):
+            if kind == "employee" and frame["clock"]["day"] == 3:
+                extra = {
+                    "employee": employees.WORK_GUIDANCE,
+                    "both": employees.WORK_GUIDANCE,
+                    "disposition": employees.DISPOSITION_GUIDANCE,
+                }.get(mode, "")
                 prefix, body = original.rsplit("\n", 1)
-                expected = prefix + "\n" + employees.WORK_GUIDANCE + body
+                expected = prefix + "\n" + extra + body
             if kind == "meeting" and mode in ("meeting", "both"):
                 stage = frame["stage"]
                 marker = meetings.STEPS[stage]
@@ -62,11 +67,51 @@ def test_guidance_only_changes_the_selected_prompts_after_branch(tmp_path):
             assert current == expected
             if current != original:
                 changes.append(kind)
-        assert changes.count("employee") == (6 if mode in ("employee", "both") else 0)
+        assert changes.count("employee") == (
+            6 if mode in ("employee", "both", "disposition") else 0
+        )
         assert changes.count("meeting") == (7 if mode in ("meeting", "both") else 0)
         assert [c for c in calls if c["kind"] == "assistant"] == [
             c for c in tape if c["kind"] == "assistant"
         ]
+
+
+def test_disposition_reaches_reviews_only_while_active(tmp_path):
+    class Reviewer(Capture):
+        def choose(self, prompt, *, response_format):
+            answer = super().choose(prompt, response_format=response_format)
+            if response_format["json_schema"]["name"] != "employee":
+                return answer
+            return json.dumps(
+                dict(
+                    action="delegate",
+                    project="release",
+                    request="核对项目",
+                    reason="本人复核",
+                    review=True,
+                    follow_up=None,
+                )
+            )
+
+    engine = Reviewer()
+    with closing(sqlite3.connect(":memory:")) as db:
+        sim = office(db, tmp_path, Tape(), engine)
+        events = sim.run(
+            3,
+            2,
+            ["engmgr-1"],
+            workers=1,
+            coordination=[[1, "off"]],
+            guidance=[[2, "disposition"], [3, "baseline"]],
+        )
+    assert [e["status"] for e in events if "view" in e] == ["reviewed"] * 6
+    for kind in ("employee", "employee_review"):
+        counts = [
+            prompt.count(employees.DISPOSITION_GUIDANCE)
+            for prompt, fmt in engine.inputs
+            if fmt["json_schema"]["name"] == kind
+        ]
+        assert counts == [0, 0, 1, 1, 0, 0]
 
 
 def test_guidance_history_requires_coordination_and_real_boundaries():
@@ -84,28 +129,3 @@ def test_guidance_history_requires_coordination_and_real_boundaries():
             meetings.validate(coordination, 10, 2, cfg, {1, 6}, bad)
     with pytest.raises(ValueError, match="guidance boundary"):
         meetings.validate([], 10, 2, cfg, {1, 6}, [[6, "baseline"]])
-
-
-def test_evidence_scope_is_optional_and_only_for_the_responsible_employee():
-    seen = []
-    waiting = dict(action="wait", project="", request="", reason="仍需确认适用范围")
-
-    def choose(prompt):
-        seen.append(prompt)
-        return json.dumps(waiting)
-
-    row = dict(status="accepted", assignee="a")
-    view = dict(employee=dict(id="a"), coordination=dict(requests={"team": [row]}))
-    for guided, scope, uid, status, active in [
-        (True, False, "a", "accepted", False),
-        (False, True, "a", "accepted", False),
-        (True, True, "a", "accepted", True),
-        (True, True, "a", "revision_requested", True),
-        (True, True, "b", "accepted", False),
-        (True, True, "a", "submitted", False),
-    ]:
-        view["employee"]["id"] = uid
-        row["status"] = status
-        assert employees.decide(view, choose, guided=guided, evidence_scope=scope) == waiting
-        assert (employees.EVIDENCE_SCOPE in seen[-1]) is active
-    assert seen[2].replace(employees.EVIDENCE_SCOPE, "") == seen[0]

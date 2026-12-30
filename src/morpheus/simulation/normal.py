@@ -17,6 +17,8 @@ from .services import services
 from .snapshot import fingerprint, open_snapshot, schema
 from .storage import require, copy_db, save_json, digest, encode, service_data
 
+ARCHIVE_FORMAT = "morpheus-6.13"
+
 
 def execute(db, files, options, tape, engine=None, observer=None, history=()):
     engineers = [
@@ -68,7 +70,14 @@ def read_report(folder):
         digest(report) == (folder / "results.sha256").read_text().strip(),
         "archive checksum mismatch",
     )
-    require(report.get("format") == "morpheus-6.3", "wrong archive version")
+    if report.get("format") == "morpheus-6.3":
+        # Earlier coordinated runs recorded a different tool set, schema and model inputs.
+        require(
+            not report["options"].get("coordination"),
+            "Replay this pre-6.13 coordination archive with its original Morpheus version",
+        )
+    else:
+        require(report.get("format") == ARCHIVE_FORMAT, "wrong archive version")
     return report
 
 
@@ -419,7 +428,7 @@ def _live(folder, cfg, initial, options, env_file, source=None, parent=None, bou
     save_json(
         folder / "results.json",
         dict(
-            format="morpheus-6.3",
+            format=ARCHIVE_FORMAT,
             initial=initial["sha256"],
             options=options,
             run=actual,

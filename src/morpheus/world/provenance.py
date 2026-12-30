@@ -159,6 +159,8 @@ def observe(db, record, ordinal):
         else:
             for team, text in zip(result["scopes"], result["entries"], strict=True):
                 _event(db, record, ordinal, encode([team, text]), "lesson")
+    if tool == "read_information":
+        _event(db, record, ordinal, result["ref"], "information")
     if tool in ("read_file", "search_materials"):
         for hit in [result] if tool == "read_file" else result["hits"]:
             _event(db, record, ordinal, hit["ref"], "material")

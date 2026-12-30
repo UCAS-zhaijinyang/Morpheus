@@ -39,8 +39,10 @@ def job(name, *receipts):
 
 def test_completed_service_operations_replay_with_exact_versions_and_sources(db):
     samples = {
-        "create_work_request": dict(id=1, revision=1, status="requested"),
-        "update_work_request": dict(id=2, revision=2, status="accepted"),
+        "ask_information": dict(id=1, revision=1, reference="event:D1-1@1", status="sent"),
+        "reply_information": dict(
+            id=1, revision=2, request="exchange:1@1", reference="none", status="answered"
+        ),
         "send_mail": dict(message_id="mail", status="delivered", inbox_confirmed=True),
         "post_message": dict(message=1, event_id="event"),
         "edit_document": dict(team="team", title="summary", revision=1, event_id="doc"),
@@ -72,8 +74,12 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
     assert fingerprint(db) == before
     counts = ledger.summary(db)
     assert counts["confirmed_writes"] == len(samples)
-    assert counts["objects"] == len(samples) - 1
-    assert counts["source_links"] == 5
+    assert counts["objects"] == len(samples) - 2
+    assert counts["source_links"] == 7
+    assert db.execute(
+        "SELECT relation,version FROM service_source WHERE object_key=?",
+        (encode(["exchange", 1]),),
+    ).fetchall() == [("answered", "1")]
     assert db.execute(
         "SELECT relation,version FROM service_source WHERE object_key=?",
         (encode(["improvement", 1]),),
@@ -96,7 +102,7 @@ def test_completed_service_operations_replay_with_exact_versions_and_sources(db)
         "2",
         "affected",
     )
-    assert ledger.summary(db)["objects"] == len(samples) - 1
+    assert ledger.summary(db)["objects"] == len(samples) - 2
     assert ledger.summary(db)["confirmed_writes"] == len(samples) + 1
 
 

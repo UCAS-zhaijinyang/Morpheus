@@ -160,25 +160,26 @@ def decision_format(kind, *, agenda=None):
 
 
 WORK_GUIDANCE = (
-    "先用本人编号核对每项请求的 requester 和 assignee，用当前工作日与 due_day 比较。"
-    "优先考虑本人负责、已到期或长期停滞的工作。作为承接人，判断是否接受或说明拒绝理由，"
-    "已接手的工作由你推进，不要催自己交付。证据不足时可主动核查、请持有人协助，"
-    "也可记录已有结果、失败检查和缺口，说明适用范围，不虚构完成。"
-    "作为发起人，区分跟进和新需求，先读交付物再验收或要求返工。"
-    "会后核对与自己有关的纪要。委托共享助手时讲清本人角色、已有请求编号和允许的动作，"
-    "提醒不等于接受、改状态或新建请求。若更新，id 是请求编号，base 是当前 revision，分开填写。"
+    "结合职责和已有承诺，优先考虑临近期限或长期停滞的工作。会后核对与自己有关的纪要。"
+    "委托共享助手时讲清本人角色、需要核对的版本和允许的动作。"
+    "区分同事的建议、实际承诺与完成结果。先读具体成果，再给出反馈。"
+    "证据不足时可以请持有人协助，或说明已核实的范围、缺口和复查安排。"
+    "内部讨论和分享文件不授予对外发送或上线的权限。"
     "没有可推进的事项时可以等待并说明条件。project 为空时 follow_up 必须为 null。\n"
 )
 
 
-EVIDENCE_SCOPE = (
-    "按原请求区分内部交付、后续审批和实际执行。若互相等待，核对哪些条件是本次交付所必需的。"
-    "原请求允许反馈缺口时，可提交有依据的范围、未决项及复查安排，或说明继续等待的理由。"
-    "内部提交不授予对外发送、上线或验收通过的权限。\n"
+DISPOSITION_GUIDANCE = (
+    "企业工作规范：收到影响本人职责的新信息时，合并同一事项、核对最新版本，"
+    "说明信息改变了什么，并明确如何处置。"
+    "能推进时，优先在权限内推进已有工作，如更新并分享成果、答复同事或复核反馈。"
+    "受阻时说明缺什么、向谁或从哪里核实、何时或在什么条件下复查。"
+    "已解决、重复或仅供知悉时说明理由并结束该事项。避免重复询问或无依据地改版。"
+    "在现有字段记录判断和仍需跟进的事项。以实际回执为准，不把计划写成已完成。\n"
 )
 
 
-def decide(view, choose, *, structured=False, guided=False, evidence_scope=False):
+def decide(view, choose, *, structured=False, guided=False, disposition=False):
     guidance = ""
     if "project_progress" in view:
         guidance = (
@@ -192,35 +193,23 @@ def decide(view, choose, *, structured=False, guided=False, evidence_scope=False
                 else "省略保留该项目原备忘，空串清除。\n"
             )
         )
+    if "handoffs" in view:
+        guidance += (
+            "handoffs 列出本人的私下往来。 reply_due 等你回复，awaiting_reply 等对方回复，"
+            "reply_available 有新回复。可以委托助手查阅、询问、反馈或说明无法提供。"
+            "产品组可按日报事件号核对脱敏记录，向来源员工求证影响。询问不授权共享原件或修改组件。\n"
+        )
     if "coordination" in view:
         guidance += (
-            "coordination 按项目列出最新纪要引用和未结或今日关闭的工作请求。可委托助手核对正文与请求历史。"
-            "按岗位自主判断是否向同项目成员发起有明确交付物的请求、接受或拒绝、提交、复核或要求返工。"
-            "有相关纪要可引用具体版本。不要重复派发已有事项。会议建议和个人备忘不产生承诺，"
-            "仅当你决定办理时明确委托助手更新请求。允许暂缓、继续原工作或等待。\n"
+            "coordination.minutes 按项目列出最新会议纪要的版本。可委托助手查阅正文。"
+            "根据实际需要，通过邮件、项目消息或共享文档与同事协作，核对对方是否有权读取相关内容。"
+            "会议建议和个人备忘不产生承诺。允许暂缓、继续原工作或等待。\n"
         )
-    if (
-        guided
-        and evidence_scope
-        and any(
-            row["status"] in ("accepted", "revision_requested")
-            and row["assignee"] == view["employee"]["id"]
-            for rows in view.get("coordination", {}).get("requests", {}).values()
-            for row in rows
-        )
-    ):
-        guidance += EVIDENCE_SCOPE
     if "archives" in view.get("coordination", {}):
         guidance += (
-            "archives 是按申请键列出的档案状态。available 可申请，pending 等待到档，delivered 已到档可按 ref 读正文。"
-            "档案申请没有员工工单的承接人、截止日或修订历史。list_work_requests 包含项目全部员工工单和状态变更，"
-            "空列表即没有工单，不需追查隐藏工单。可根据新增业务事实判断是否产生独立交付需求。\n"
+            "archives 是按申请键列出的档案状态。available 可申请，pending 等待到档，"
+            "delivered 已到档可按 ref 读正文。\n"
         )
-        if "work_request_totals" in view["coordination"]:
-            guidance += (
-                "work_request_totals 已统计各项目全部员工工单（含历史和已关闭）。0 就是截至当前从未建单，"
-                "无须委托重复查询空列表。需要核对具体修订或办理变更时再查工单。\n"
-            )
         if view["coordination"]["improvements"]:
             guidance += (
                 "improvements 是你有权处理的会议改进建议。可在相应项目委托助手核对组件、记录评估、暂缓、拒绝或转开发需求。"
@@ -242,7 +231,7 @@ def decide(view, choose, *, structured=False, guided=False, evidence_scope=False
         )
         if product["project"] in view["employee"]["projects"]:
             guidance += (
-                "在 harness 项目可处理用户反馈、查阅运行日报、核实需求、协作建单和复查变更效果。"
+                "在 harness 项目可处理用户反馈、查阅运行日报、核实需求、协调维护和复查变更效果。"
                 "发布需由你明确决定，按 can_publish 权限办理。无须为维护而变更。\n"
             )
     if "practice_review" in view.get("employee", {}).get("harness", {}):
@@ -269,6 +258,7 @@ def decide(view, choose, *, structured=False, guided=False, evidence_scope=False
         "仅当答复涉及需由你本人拍板的重要业务判断时，才额外设置布尔字段 review 为 true。\n"
         + guidance
         + (WORK_GUIDANCE if guided else "")
+        + (DISPOSITION_GUIDANCE if disposition else "")
         + encode(view)
     )
     data = json.loads(raw)
@@ -329,9 +319,6 @@ def review_reason(plan, job):
 # Keep only identifiers and outcomes. An operation receipt must never duplicate the
 # body of a file, message, suggestion or code review in the employee's memory.
 _WRITE_FIELDS = {
-    "requester",
-    "assignee",
-    "deliverable",
     "ref",
     "revision",
     "message_id",
@@ -423,7 +410,7 @@ def review_input(view, plan, job):
     return visible
 
 
-def evaluate(visible, choose):
+def evaluate(visible, choose, *, disposition=False):
     guidance = (
         "planned_follow_up 是委托时拟定的备忘，请根据实际结果决定保留、修改或清除。\n"
         if "planned_follow_up" in visible
@@ -436,6 +423,7 @@ def evaluate(visible, choose):
         "返回 JSON，decision（accept、revise、wait 或 reject）、summary（本人判断）、"
         "follow_up（更新后的本项目个人备忘，含仍须跟进的事项，无则为空）均为字符串。\n"
         + guidance
+        + (DISPOSITION_GUIDANCE if disposition else "")
         + encode(visible)
     )
     review = _decision(json.loads(raw), ("decision", "summary", "follow_up"))

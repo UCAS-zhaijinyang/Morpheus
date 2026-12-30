@@ -3,6 +3,8 @@
 from contextlib import closing, contextmanager
 import json
 
+import pytest
+
 from helpers import ToolTurns
 from test_continuous_resume import restored
 from test_memory_policy import QUERY
@@ -44,7 +46,7 @@ class Staff(ToolTurns):
         project, request, calls = "", "", []
         if uid in ("t1sup-5", "beng-6"):
             assert "harness" not in view["employee"]["projects"]
-            assert "harness" not in view["coordination"]["requests"]
+            assert "harness" not in view["coordination"]["minutes"]
             assert not view["employee"]["harness"]["can_publish"]
         if uid == "beng-6" and morning and day in (1, 3):
             project, request = "release", "查询历史账单经验"
@@ -64,14 +66,14 @@ class Staff(ToolTurns):
             assert NOTE not in notice and "<colleague.1@internet.test>" in notice
             calls = [
                 ("read_mail", dict(message_id="<colleague.1@internet.test>")),
-                ("create_work_request", dict(assignee="pleng-3", objective=NOTE, due_day="2")),
+                ("post_message", dict(destination="pleng-3", text=NOTE)),
             ]
         if (day, morning, uid) == (2, True, "pleng-3"):
-            project, request = "harness", "承接请求，核对基版并发布关键词改查，提交变更说明"
-            [item] = view["coordination"]["requests"][project]
-            assert item["objective"] == NOTE and item["status"] == "requested"
+            project, request = "harness", "核对反馈和基版，发布关键词改查并共享变更说明"
+            [notice] = view["notifications"]["messages"]
+            assert notice["sender"] == "engmgr-1" and "text" not in notice
             calls = [
-                ("update_work_request", dict(id="1", base="1", action="accept")),
+                ("read_messages", {}),
                 ("inspect_component", dict(name="Memory")),
                 (
                     "publish_component",
@@ -82,19 +84,13 @@ class Staff(ToolTurns):
                     ),
                 ),
                 ("write", dict(ref=DOC + "@0", text="已发布授权范围内的关键词改查，待核验效果。")),
-                (
-                    "update_work_request",
-                    dict(id="1", base="2", action="submit", deliverable=DOC + "@1"),
-                ),
+                ("post_message", dict(destination="engmgr-1", text=DOC + "@1")),
             ]
         if (day, morning, uid) == (2, False, "engmgr-1"):
-            project, request = "harness", "阅读变更说明并验收该请求"
-            [item] = view["coordination"]["requests"][project]
-            assert item["status"] == "submitted"
-            calls = [
-                ("read", dict(ref=item["deliverable"])),
-                ("update_work_request", dict(id="1", base="3", action="complete")),
-            ]
+            project, request = "harness", "核对维护者的反馈及变更说明"
+            [notice] = view["notifications"]["messages"]
+            assert notice["sender"] == "pleng-3"
+            calls = [("read_messages", {}), ("read", dict(ref=DOC + "@1"))]
         self.calls = iter(calls)
         return encode(
             dict(
@@ -108,9 +104,10 @@ class Staff(ToolTurns):
         )
 
 
-def test_feedback_release_and_cross_project_use_after_restore(tmp_path, monkeypatch):
+@pytest.mark.parametrize("profile", [company.PRODUCT, company.INFORMATION])
+def test_feedback_release_and_cross_project_use_after_restore(tmp_path, monkeypatch, profile):
     origin, first, snap, last = (tmp_path / n for n in ("company", "start", "frozen", "last"))
-    company.create_company(origin, company.load_config(company.PRODUCT))
+    company.create_company(origin, company.load_config(profile))
     with closing(open_snapshot(origin / "day0.sqlite3")) as db:
         memory = releases.release(db)["components"]["Memory"]["definition"]
     monkeypatch.setattr(normal, "CompanyModel", lambda _: Staff(memory))
@@ -136,14 +133,12 @@ def test_feedback_release_and_cross_project_use_after_restore(tmp_path, monkeypa
     assert sent["work_id"] == "brief" and opened["work_id"] == "harness"
     assert sent["result"]["message_id"] == opened["result"]["message_id"]
     assert opened["result"]["body"] == NOTE
-    changes = [r for r in actions if r["tool"] in ("create_work_request", "update_work_request")]
-    assert {r["work_id"] for r in changes} == {"harness"}
-    assert [r["result"]["status"] for r in changes] == [
-        "requested",
-        "accepted",
-        "submitted",
-        "completed",
-    ]
+    messages = [r for r in actions if r["tool"] == "read_messages"]
+    assert [r["employee"] for r in messages] == ["pleng-3", "engmgr-1"]
+    assert [r["result"]["messages"][0]["text"] for r in messages] == [NOTE, DOC + "@1"]
+    [review] = [r for r in actions if r["tool"] == "read_document"]
+    assert review["employee"] == "engmgr-1" and review["result"]["citation"] == DOC + "@1"
+    assert "待核验效果" in review["result"]["body"]
     [published] = [r for r in actions if r["tool"] == "publish_component"]
     assert published["work_id"] == "harness" and published["employee"] == "pleng-3"
     before, after = [

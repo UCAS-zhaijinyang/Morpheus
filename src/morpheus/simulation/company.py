@@ -18,6 +18,7 @@ DEFAULT = Path(__file__).resolve().parents[3] / "config" / "simulation" / "norma
 INCIDENT = DEFAULT.with_name("incident.yaml")
 ENTERPRISE = DEFAULT.with_name("enterprise.yaml")
 PRODUCT = DEFAULT.with_name("product.yaml")
+INFORMATION = DEFAULT.with_name("information.yaml")
 COMMON_SERVICES = ("Matrix", "Radicale", "GreenMail", "Workspace", "Browser", "Harness")
 CATALOG = [
     "Files",
@@ -66,6 +67,16 @@ def load_config(path=DEFAULT):
     """Resolve the optional scenario profile before freezing the whole configuration."""
     path = Path(path)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if isinstance(cfg, dict) and cfg.get("extends") == PRODUCT.name:
+        require(
+            path.name != PRODUCT.name
+            and set(cfg) == {"extends", "information_flow"}
+            and cfg["information_flow"] is True,
+            "invalid information overlay",
+        )
+        base = load_config(path.with_name(PRODUCT.name))
+        base["operations"]["information_flow"] = True
+        return base
     if isinstance(cfg, dict) and cfg.get("extends") == ENTERPRISE.name:
         require(
             path.name != ENTERPRISE.name
@@ -237,11 +248,18 @@ def validate(c):
     if "operations" in c:
         require(
             "growth" in c
-            and set(c["operations"]) - {"learning", "portable", "harness_project"}
+            and set(c["operations"])
+            - {"learning", "portable", "harness_project", "information_flow"}
             in ({"reporting"}, {"reporting", "feedback"})
             and c["operations"].get("portable", True) is True,
             "invalid enterprise capabilities",
         )
+        if "information_flow" in c["operations"]:
+            require(
+                c["operations"]["information_flow"] is True
+                and "harness_project" in c["operations"],
+                "information flow requires the authorized product project",
+            )
         if "harness_project" in c["operations"]:
             product = next((p for p in projects if p["team"] == "harness"), None)
             require(

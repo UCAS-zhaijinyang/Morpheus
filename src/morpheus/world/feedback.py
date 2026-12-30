@@ -110,7 +110,7 @@ class Records:
         if self.traceable:
             request_record.__doc__ = (
                 "Request an available archive key for this project. It arrives next round. "
-                "Read delivered refs directly. Employee work requests use list_work_requests."
+                "Read delivered refs directly."
             )
         return [request_record]
 
