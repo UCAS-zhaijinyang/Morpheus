@@ -36,6 +36,15 @@ def install(db):
 
 def catalog(db, specs, uid):
     """Pending metadata has no response body, future record, or predicted result."""
+    return _catalog(db, specs, uid, traceable=False)
+
+
+def status(db, specs, uid):
+    """Archive receipts visible to this employee. Metadata never counts as a body read."""
+    return _catalog(db, specs, uid, traceable=True)
+
+
+def _catalog(db, specs, uid, *, traceable):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='business_response'").fetchone():
         return {}
     available = {}
@@ -49,32 +58,60 @@ def catalog(db, specs, uid):
         prior = db.execute(
             "SELECT ref FROM business_response WHERE stream=?", ("reply/" + row["key"],)
         ).fetchone()
-        if not prior or prior[0] is None:
-            available[row["key"]] = dict(
-                project=row["project"],
-                source=row["source"],
-                title=row["title"],
-                status="pending" if prior else "available",
-            )
+        item = dict(
+            project=row["project"],
+            source=row["source"],
+            title=row["title"],
+            status="pending" if prior else "available",
+        )
+        if prior and prior[0] and not traceable:
+            continue
+        if prior and traceable:
+            receipt = db.execute(
+                """SELECT a.day,a.turn,p.ref,p.day,p.turn FROM business_response r
+                   JOIN service_action a ON a.seq=r.trigger_seq
+                   LEFT JOIN business_publication p ON p.ref=r.ref
+                   WHERE r.stream=? AND r.team=? AND (r.ref IS NULL OR EXISTS (
+                     SELECT 1 FROM accessible m WHERE m.employee=? AND m.ref=r.ref))""",
+                ("reply/" + row["key"], row["project"], uid),
+            ).fetchone()
+            if not receipt:
+                continue
+            day, turn, ref, issued, delivered = receipt
+            item.update(requested_day=day, requested_round=turn)
+            if ref:
+                item.update(
+                    status="delivered", ref=ref, delivered_day=issued, delivered_round=delivered
+                )
+        available[row["key"]] = item
     return available
 
 
 class Records:
     name = "Files"
 
-    def __init__(self, db, specs, team):
+    def __init__(self, db, specs, team, *, traceable=False):
         self.db, self.specs, self.team = db, specs, team
+        self.traceable = traceable
 
     def tools(self, uid):
         def request_record(key: str):
             """Request an available archive entry from this project's records office. A receipt is not the record. Responses arrive next round."""
-            info = catalog(self.db, self.specs, uid).get(key)
+            lookup = status if self.traceable else catalog
+            info = lookup(self.db, self.specs, uid).get(key)
             if not info or info["project"] != self.team:
                 return {"error": "No available record in this project"}
+            if info["status"] == "delivered":
+                return dict(error="Already delivered. Read the exact ref instead.", **info)
             if info["status"] == "pending":
                 return {"error": "Record already requested"}
             return dict(request=key, team=self.team, status="pending")
 
+        if self.traceable:
+            request_record.__doc__ = (
+                "Request an available archive key for this project. It arrives next round. "
+                "Read delivered refs directly. Employee work requests use list_work_requests."
+            )
         return [request_record]
 
 

@@ -117,8 +117,9 @@ def _proof(db, row, actor, ref, *, submitting):
 class WorkRequests:
     name = "Collaboration"
 
-    def __init__(self, db, team, delegation_id):
+    def __init__(self, db, team, delegation_id, *, traceable=False):
         self.db, self.team, self.source = db, team, delegation_id
+        self.traceable = traceable
 
     def tools(self, uid):
         db, team, source = self.db, self.team, self.source
@@ -149,7 +150,33 @@ class WorkRequests:
             """List this project's work requests, current revision, status and exact refs."""
             if not authorized():
                 raise PermissionError
-            return dict(team=team, requests=_rows(db, uid, team))
+            rows = _rows(db, uid, team)
+            if not self.traceable:
+                return dict(team=team, requests=rows)
+            for row in rows:
+                changes = db.execute(
+                    """SELECT revision,day,status,deliverable,note FROM work_revision
+                       WHERE id=? ORDER BY revision""",
+                    (row["id"],),
+                )
+                fields = [col[0] for col in changes.description]
+                row["history"] = [dict(zip(fields, revision)) for revision in changes]
+            return dict(
+                team=team,
+                complete=True,
+                scope=(
+                    "All employee work requests in this project, including closed items and "
+                    "all revisions. An empty list means none were created. Archive requests "
+                    "are separate and have no assignee or due day."
+                ),
+                requests=rows,
+            )
+
+        if self.traceable:
+            list_work_requests.__doc__ = (
+                "List all employee work requests and revision histories in this project, "
+                "including closed requests. Excludes archive requests."
+            )
 
         def create_work_request(
             assignee: str, objective: str, reference: str = "none", due_day: str = "none"

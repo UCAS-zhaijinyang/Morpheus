@@ -12,7 +12,7 @@ from morpheus.world import (
     ledger,
     provenance,
 )
-from . import employees, experience, meetings, requests
+from . import employees, experience, improvements, meetings, requests
 from .assistant import delegate
 from .maintenance import Maintenance
 from .recording import AssistantTurns
@@ -117,6 +117,7 @@ class Office:
         self.receipts_from = None
         self.coordination = None
         self.guidance = None
+        self.enterprise = False
         self.random = random.Random(cfg["enterprise"]["seed"])
         self.staff = dict(db.execute("SELECT uid,capacity FROM staff ORDER BY uid"))
         self.incident = "world" in cfg
@@ -159,6 +160,13 @@ class Office:
                 return request()
         return raw
 
+    def archives(self, uid, team=None):
+        return {
+            key: row
+            for key, row in feedback.status(self.db, self.ops["feedback"], uid).items()
+            if team is None or row["project"] == team
+        }
+
     def step(self, uid, day, turn, minute):
         db = self.db
         event = dict(uid=uid, day=day, round=turn, minute=minute)
@@ -176,6 +184,10 @@ class Office:
         if self.coordination:
             view["coordination"] = dict(
                 minutes=meetings.latest(db, uid), requests=requests.visible(db, uid)
+            )
+        if self.enterprise:
+            view["coordination"].update(
+                archives=self.archives(uid), improvements=improvements.pending(db, uid)
             )
         if self.incident:
             view["findings"] = casework.register(db, uid)
@@ -208,17 +220,25 @@ class Office:
         extensions = list(self.extensions)
         observations = [encode(view[k]) for k in ("notifications", "findings") if k in view]
         if self.coordination:
-            extensions.append(requests.WorkRequests(db, team, delegation))
-            observations.append(
-                encode(
-                    dict(
-                        minutes=view["coordination"]["minutes"].get(team),
-                        requests=view["coordination"]["requests"].get(team, []),
-                    )
-                )
+            extensions.append(
+                requests.WorkRequests(db, team, delegation, traceable=self.enterprise)
             )
+            visible = view["coordination"]
+            context = dict(
+                minutes=visible["minutes"].get(team), requests=visible["requests"].get(team, [])
+            )
+            if self.enterprise:
+                extensions.append(improvements.Review(db, team, delegation))
+                context.update(
+                    archives={k: r for k, r in visible["archives"].items() if r["project"] == team},
+                    archive_scope="档案申请与员工工单分开。delivered 已到档，按 ref 读正文，不重复申请。list_work_requests 覆盖本项目全部员工工单，空列表即没有工单。",
+                    improvements=visible["improvements"].get(team, []),
+                )
+            observations.append(encode(context))
         if self.feedback:
-            extensions.append(feedback.Records(db, self.ops["feedback"], team))
+            extensions.append(
+                feedback.Records(db, self.ops["feedback"], team, traceable=self.enterprise)
+            )
         if self.proposals:
             extensions.append(experience.Experience(db, delegation))
 
@@ -298,6 +318,7 @@ class Office:
         day_end=None,
         coordination=(),
         guidance=(),
+        enterprise_from=None,
     ):
         require(
             type(days) is int
@@ -311,6 +332,8 @@ class Office:
             "invalid employee selection",
         )
         arrivals.check_horizon(self.growth, days, rounds)
+        if self.growth:
+            calendar = arrivals.schedule(self.growth, days, ongoing_from=enterprise_from)
         if workers is None:
             workers = self.settings.get("workers", 1)
         require(type(workers) is int and workers >= 1, "invalid worker count")
@@ -356,6 +379,13 @@ class Office:
                         requests.install(self.db)
                     self.coordination = mode
                     self.guidance = meetings.active(guidance, day)
+                    if (
+                        enterprise_from is not None
+                        and day >= enterprise_from
+                        and not self.enterprise
+                    ):
+                        self.enterprise = True
+                        improvements.install(self.db)
                 if day in scheduled and day > self.completed:
                     with self.db:
                         self.db.execute(
@@ -373,7 +403,7 @@ class Office:
                     if self.incident:
                         business_events.advance(self.db, day, turn)
                     if self.growth:
-                        arrivals.advance(self.db, self.growth["events"], day, turn)
+                        arrivals.advance(self.db, calendar, day, turn)
                     if self.feedback:
                         feedback.advance(self.db, day, turn)
                     for event in scheduler.round(order, self.step, day, turn, minute):

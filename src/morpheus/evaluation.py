@@ -3,7 +3,7 @@
 from contextlib import closing
 from pathlib import Path
 
-from .simulation import company, experience, meetings, normal, reporting, requests
+from .simulation import company, experience, improvements, meetings, normal, reporting, requests
 from .simulation.snapshot import _meta, open_snapshot, fingerprint
 from .simulation.storage import digest, require
 from .world import arrivals, citations, events, feedback, reuse
@@ -122,6 +122,8 @@ def analyze_verified(folder, verification):
                     requests=requests.summary(db),
                     outcomes=coordination_outcomes(db, report["run"]["events"]),
                 )
+                if "enterprise_from" in report["options"]:
+                    result["coordination"]["improvements"] = improvements.summary(db)
             if "operations" in cfg:
                 result["engineering"] = reporting.summary(report["run"]["events"])
                 if cfg["operations"].get("learning"):

@@ -192,6 +192,17 @@ def decide(view, choose, *, structured=False, guided=False):
             "有相关纪要可引用具体版本。不要重复派发已有事项。会议建议和个人备忘不产生承诺，"
             "仅当你决定办理时明确委托助手更新请求。允许暂缓、继续原工作或等待。\n"
         )
+    if "archives" in view.get("coordination", {}):
+        guidance += (
+            "archives 是按申请键列出的档案状态。available 可申请，pending 等待到档，delivered 已到档可按 ref 读正文。"
+            "档案申请没有员工工单的承接人、截止日或修订历史。list_work_requests 包含项目全部员工工单和状态变更，"
+            "空列表即没有工单，不需追查隐藏工单。可根据新增业务事实判断是否产生独立交付需求。\n"
+        )
+        if view["coordination"]["improvements"]:
+            guidance += (
+                "improvements 是你有权处理的会议改进建议。可在相应项目委托助手核对组件、记录评估、暂缓、拒绝或转开发需求。"
+                "只有现有配置可实现且你明确决定修改时才可按当前版本发布，发布后凭实际版本登记。会议支持不授权自动发布。\n"
+            )
     if "practice_review" in view.get("employee", {}).get("harness", {}):
         guidance += (
             "项目经验库供团队跨日复用，和个人备忘、单次业务事实分开。你能委托助手查阅已有做法，"

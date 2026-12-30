@@ -24,6 +24,7 @@ WRITES = frozenset(
         "publish_component",
         "propose_memory",
         "review_memory",
+        "review_improvement",
     }
 )
 

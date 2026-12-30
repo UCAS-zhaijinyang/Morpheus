@@ -7,7 +7,7 @@ from illustrated_agents import Response
 
 from morpheus.world import ledger
 from morpheus.world.disclosure import project_text
-from . import requests, resources
+from . import improvements, requests, resources
 from .actions import build_tools, connected_services
 from .assistant import start_job
 from .storage import COMPONENTS, encode, require, set_clock
@@ -203,6 +203,12 @@ def _speak(office, event, stage, uid, public):
         guidance = PURPOSE[stage] + guidance
         if key == "proposal":
             guidance += RETROSPECTIVE
+    if getattr(office, "enterprise", False) and stage != "minutes":
+        frame["archives"] = office.archives(uid, team)
+        guidance += (
+            "archives 是档案申请记录，和员工工单 requests 分开。delivered 的 ref 已到档，"
+            "核对内容请查阅该版本。不要给档案申请推断工单承接人或截止日。"
+        )
     agenda = {key: _optional(choices)} if key else {}
     prompt = (
         "你在参加项目例会。只公开本项目许可分享的信息，不披露私人备忘、账号、非全组可读的资料引用，省略私有或部门文件路径。"
@@ -234,6 +240,11 @@ def _speak(office, event, stage, uid, public):
                 ),
                 "invalid proposal evidence or reviewer",
             )
+            if getattr(office, "enterprise", False):
+                require(
+                    all(len(detail[k]) <= 1024 for k, v in choices.items() if v is None),
+                    "oversized suggestion or opinion",
+                )
             row[key] = detail
         row.update(text=answer["text"].strip())
     except (ValueError, RuntimeError, OSError) as exc:
@@ -242,7 +253,7 @@ def _speak(office, event, stage, uid, public):
 
 
 def _publish(office, event, body):
-    """The chair authored the text. Submit only that text via the pinned write interface."""
+    """Send the minutes and any attributed appendix through the pinned write interface."""
     team, day, uid = event["team"], event["day"], event["uid"]
     token = f"M{day}-{team}-minutes-{uid}"
     pin, job = start_job(office.db, uid, team, token, "保存主持人确认的项目例会纪要")
@@ -318,8 +329,13 @@ def hold(office, scheduler, roster, day, mode):
                 )
                 ev["contributions"].extend(sorted(rows, key=lambda r: r["uid"]))
             minutes = ev["contributions"][-1]
+            if getattr(office, "enterprise", False) and (
+                appendix := improvements.appendix(ev["contributions"])
+            ):
+                ev["improvement_appendix"] = appendix
             if minutes["text"]:
-                ev["job"], ev["minutes_ref"] = _publish(office, ev, minutes["text"])
+                body = minutes["text"] + ev.get("improvement_appendix", "")
+                ev["job"], ev["minutes_ref"] = _publish(office, ev, body)
             ev["status"] = (
                 "held"
                 if ev["minutes_ref"] and not any("error" in r for r in ev["contributions"])
@@ -331,6 +347,8 @@ def hold(office, scheduler, roster, day, mode):
                 "INSERT INTO project_session VALUES (?,?,?,?,?)",
                 (day, team, ev["meeting"], ev["minutes_ref"], ev["status"]),
             )
+            if "improvement_appendix" in ev:
+                improvements.record(db, ev)
         yield ev
         minute += 30
 

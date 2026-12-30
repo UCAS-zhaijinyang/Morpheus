@@ -72,6 +72,29 @@ def read_report(folder):
     return report
 
 
+def _protocol(options, cfg, boundaries):
+    meetings.validate(
+        options.get("coordination", ()),
+        options["days"],
+        options["rounds"],
+        cfg,
+        boundaries,
+        options.get("guidance", ()),
+    )
+    if "enterprise_from" in options:
+        first = options["enterprise_from"]
+        projects = cfg["organization"]["projects"][: cfg["enterprise"]["projects"]]
+        require(
+            type(first) is int
+            and first in boundaries
+            and first <= options["days"]
+            and meetings.active(options.get("coordination", ()), first) is not None
+            and "feedback" in cfg.get("operations", {})
+            and {"release", "brief", "continuity"} <= {p["team"] for p in projects},
+            "continuous operations require the three-project enterprise, a meeting policy and a verified start day",
+        )
+
+
 def verify(folder):
     folder = Path(folder)
     report = read_report(folder)
@@ -83,13 +106,10 @@ def verify(folder):
     )
     history = report.get("history", [])
     opts = report["options"]
-    meetings.validate(
-        opts.get("coordination", ()),
-        opts["days"],
-        opts["rounds"],
+    _protocol(
+        opts,
         json.loads((folder / "origin/config.json").read_bytes()),
         {1, *(row["day"] + 1 for row in history)},
-        opts.get("guidance", ()),
     )
     for option in ("review_receipts_from", "format_retry_from"):
         if option not in opts:
@@ -146,6 +166,7 @@ def run(
     env_file=None,
     project_notice=None,
     coordination=None,
+    continuous=None,
 ):
     source, folder = Path(source), Path(folder)
     initial = company.verify_company(source)
@@ -162,6 +183,10 @@ def run(
         require(type(options["workers"]) is int and options["workers"] >= 1, "invalid worker count")
         if coordination is not None:
             options["coordination"] = [[1, coordination]]
+        if continuous is None:
+            continuous = coordination is not None and "feedback" in cfg.get("operations", {})
+        if continuous:
+            options["enterprise_from"] = 1
         n = options["roster"]
         if project_notice is not None:
             notice_lead(original, n, project_notice)
@@ -178,7 +203,15 @@ def run(
 
 
 def resume(
-    source, folder, *, days, env_file=None, project_notice=None, coordination=None, guidance=None
+    source,
+    folder,
+    *,
+    days,
+    env_file=None,
+    project_notice=None,
+    coordination=None,
+    guidance=None,
+    continuous=False,
 ):
     """Continue only whole verified days, with the original participants and round clock."""
     source, folder = Path(source), Path(folder)
@@ -190,6 +223,8 @@ def resume(
     initial = company.verify_company(source / "origin")
     prior = parent["options"]
     options = dict(prior, days=prior["days"] + days)
+    if continuous:
+        options.setdefault("enterprise_from", prior["days"] + 1)
     if coordination is not None:
         options["coordination"] = [
             *prior.get("coordination", []),
@@ -209,14 +244,7 @@ def _live(folder, cfg, initial, options, env_file, source=None, parent=None, bou
     boundaries = {1, *(row["day"] + 1 for row in (parent or {}).get("history", []))}
     if boundary:
         boundaries.add(boundary["day"] + 1)
-    meetings.validate(
-        options.get("coordination", ()),
-        options["days"],
-        options["rounds"],
-        cfg,
-        boundaries,
-        options.get("guidance", ()),
-    )
+    _protocol(options, cfg, boundaries)
     if cfg["simulation"].get("decision_format") == "json_schema":
         options.setdefault("format_retry_from", boundary["day"] + 1 if boundary else 1)
     if cfg.get("operations", {}).get("learning"):

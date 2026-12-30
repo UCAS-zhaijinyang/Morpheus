@@ -19,7 +19,7 @@ else:
 
 def _prefix(parent, report, anchor):
     base, opts = parent["options"], report["options"]
-    for option in ("review_receipts_from", "format_retry_from"):
+    for option in ("review_receipts_from", "format_retry_from", "enterprise_from"):
         if option in opts and option not in base:
             base = {**base, option: anchor["day"] + 1}
     for option, modes in (("coordination", meetings.MODES), ("guidance", meetings.GUIDANCE)):
@@ -193,6 +193,7 @@ def _branch(snapshot, parent, anchor, path):
         return dict(
             path=str(path),
             **coordination(db, report, after=start),
+            **({"enterprise_from": opts["enterprise_from"]} if "enterprise_from" in opts else {}),
             **({"guidance": opts["guidance"][-1][1]} if opts.get("guidance") else {}),
             days=days,
             last_day=opts["days"],
@@ -228,6 +229,9 @@ def audit(snapshot, paths):
     source = checkpoint.verify(snapshot)
     parent = normal.read_report(snapshot)
     branches = [_branch(snapshot, parent, source["boundary"], path) for path in paths]
+    require(
+        len({r.get("enterprise_from") for r in branches}) == 1, "different enterprise protocols"
+    )
     require(len({r["days"] for r in branches}) == 1, "different continuation lengths")
     require(len({"coordination" in r for r in branches}) == 1, "different work request protocols")
     require(len({"guidance" in r for r in branches}) == 1, "different guidance protocols")

@@ -34,6 +34,11 @@ def main(argv=None):
         if mode == "resume":
             sub.add_argument("--snapshot", type=Path, required=True)
             sub.add_argument(
+                "--continuous",
+                action="store_true",
+                help="upgrade a prior enterprise snapshot at the next day boundary",
+            )
+            sub.add_argument(
                 "--guidance",
                 choices=meetings.GUIDANCE,
                 help="additional meeting and employee instructions for new days only (default: inherit)",
@@ -60,6 +65,12 @@ def main(argv=None):
         if mode == "run":
             sub.add_argument("--company", type=Path, required=True)
             sub.add_argument(
+                "--continuous",
+                action=argparse.BooleanOptionalAction,
+                default=None,
+                help="ongoing business events, traceable records and Harness follow-up (default with enterprise meetings)",
+            )
+            sub.add_argument(
                 "--workers", type=int, help="maximum active employees, 1 for serial execution"
             )
             sub.add_argument("--rounds", type=int, help="observations per employee per day")
@@ -85,6 +96,7 @@ def main(argv=None):
                 workers=args.workers,
                 project_notice=args.project_notice,
                 coordination=args.meetings,
+                continuous=args.continuous,
                 roster=args.employee,
                 env_file=args.env_file,
             )
@@ -97,6 +109,7 @@ def main(argv=None):
                 args.snapshot,
                 args.folder,
                 guidance=args.guidance,
+                continuous=args.continuous,
                 days=args.days,
                 env_file=args.env_file,
                 project_notice=args.project_notice,

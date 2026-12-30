@@ -12,6 +12,7 @@ from morpheus.simulation import (
     checkpoint,
     company,
     employees,
+    improvements,
     metrics,
     normal,
     releases,
@@ -20,7 +21,7 @@ from morpheus.simulation import (
 )
 from morpheus.simulation.snapshot import _meta, open_snapshot
 from morpheus.simulation.storage import COMPONENTS, encode, require
-from morpheus.world import evidence, facts, provenance
+from morpheus.world import arrivals, evidence, facts, provenance
 from morpheus.world.disclosure import project_text
 
 
@@ -164,10 +165,10 @@ def check_responses(db, cfg, events, days, rounds):
     return list(expected.values())
 
 
-def check_publications(db, original, days, rounds, events=()):
+def check_publications(db, original, days, rounds, events=(), *, ongoing_from=None):
     """Derive the expected stream revisions and grants from the verified day-zero company."""
     cfg = _meta(original, "normal_config")
-    schedule = list(cfg["growth"]["events"])
+    schedule = arrivals.schedule(cfg["growth"], days, ongoing_from=ongoing_from)
     if "feedback" in cfg.get("operations", {}):
         schedule.extend(check_responses(db, cfg, events, days, rounds))
     leads = dict(original.execute("SELECT team,lead FROM project"))
@@ -563,7 +564,7 @@ def _check_review(db, event):
             )
 
 
-def _check_session(db, event, lead, members):
+def _check_session(db, event, lead, members, *, continuous=False):
     """Cross-check the meeting against calendars, speaker identities and the exact posted revision."""
     day, team, minute = event["day"], event["team"], event["minute"]
     require(event["participants"] == members and event["uid"] == lead, "wrong meeting roster")
@@ -600,6 +601,8 @@ def _check_session(db, event, lead, members):
         "invalid meeting contributions",
     )
     _check_review(db, event)
+    appendix = improvements.appendix(speech) if continuous else ""
+    require(event.get("improvement_appendix", "") == appendix, "wrong proposal appendix")
     posted = None
     if "job" in event:
         job = event["job"]
@@ -620,7 +623,7 @@ def _check_session(db, event, lead, members):
             title = f"例会纪要-D{day}"
             require(
                 (result["team"], result["title"], result["editor"]) == (team, title, lead)
-                and action["args"]["body"] == speech[-1]["text"],
+                and action["args"]["body"] == speech[-1]["text"] + appendix,
                 "wrong meeting minutes",
             )
             posted = resources.doc_ref(team, title, result["revision"])
@@ -674,7 +677,12 @@ def coordination(db, data, *, after=0):
     stages, attempts = {}, {}
     writes, tools = 0, 0
     for e in sessions:
-        _check_session(db, e, *groups[e["team"]])
+        _check_session(
+            db,
+            e,
+            *groups[e["team"]],
+            continuous=e["day"] >= opts.get("enterprise_from", opts["days"] + 1),
+        )
         for c in e["contributions"]:
             actor = _meeting_actor(e, c)
             attempts[actor] = 1 + len(c.get("format_retries", []))
@@ -723,6 +731,11 @@ def coordination(db, data, *, after=0):
             meetings=meetings.summary(db, events, after=after),
             requests=requests.summary(db, after=after),
             outcomes=coordination_outcomes(db, events, after=after),
+            **(
+                {"improvements": improvements.summary(db, after)}
+                if "enterprise_from" in opts
+                else {}
+            ),
             model_calls=len(calls),
             model_tokens=sum(usage[c["request_id"] - 1].get("tokens") or 0 for c in calls)
             if usage is not None
@@ -870,7 +883,14 @@ def audit(folder, source, days, *, employees_expected=None):
         extra = coordination(db, data)
         if research["scenario"] == "growth":
             with closing(open_snapshot(Path(source) / "day0.sqlite3")) as original:
-                check_publications(db, original, days, opts["rounds"], events)
+                check_publications(
+                    db,
+                    original,
+                    days,
+                    opts["rounds"],
+                    events,
+                    ongoing_from=opts.get("enterprise_from"),
+                )
         visibility = check_visibility(db, events)
         cited_contacts = verify_citations(db, research["assessments"])
         # Authorization is checked again by the live service paths during offline replay.

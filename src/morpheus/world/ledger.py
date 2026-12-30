@@ -27,6 +27,7 @@ _OBJECTS = {
     "publish_component": ("component", ("component",), "release"),
     "propose_memory": ("memory_proposal", ("proposal",), "revision"),
     "review_memory": ("memory_proposal", ("proposal",), "revision"),
+    "review_improvement": ("improvement", ("id",), "revision"),
     "record_finding": ("finding", ("ticket",), "revision"),
 }
 
@@ -99,6 +100,10 @@ def _sources(job, row):
     elif tool == "list_memory_proposals":
         for note in r["proposals"]:
             yield "returned", ["memory_proposal", note["proposal"]], 1
+    elif tool == "review_improvement":
+        yield "reviewed", ["improvement", r["id"]], r["revision"] - 1
+        if r.get("release"):
+            yield "published", ["component", r["component"]], r["release"]
     elif tool == "review_memory":
         yield "reviewed", ["memory_proposal", r["proposal"]], 1
         if r.get("release"):
