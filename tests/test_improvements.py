@@ -246,3 +246,24 @@ def test_scheduler_rejects_prior_release_and_replays_later_explicit_maintenance(
         replay = Tape(tape.entries)
         assert office(db, tmp_path / "replay", replay, None).run(**OPTIONS) == events
         assert fingerprint(db) == initial
+
+
+def test_next_meeting_surfaces_existing_suggestions_to_authorized_maintainer_only(tmp_path):
+    staff, tape = Staff(propose=True), Tape()
+    with closing(sqlite3.connect(":memory:")) as db:
+        events = office(db, tmp_path / "live", tape, staff).run(
+            **dict(OPTIONS, days=6, fresh_context_from=1, project_state_from=1)
+        )
+        for frame in staff.frames:
+            if frame["stage"] != "minutes":
+                assert frame["work_request_total"] == 0
+            if (frame["day"], frame["stage"], frame["employee"]["id"]) == (6, "prepare", LEAD):
+                (item,) = frame["improvements"]
+                assert item["day"] == 3 and item["status"] == "pending"
+                assert "basis" not in item and item["component"] == "Skill"
+            else:
+                assert "improvements" not in frame
+        assert sum(bool(f.get("improvements")) for f in staff.frames) == 1
+        assert sum(e.get("kind") == "meeting" for e in events) == 2
+        assert not improvements.summary(db)["decisions"]
+        assert releases.release(db)["release"] == "release-1"
