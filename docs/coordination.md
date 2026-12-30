@@ -40,7 +40,7 @@
 
 ## 重现实验
 
-从仓库根目录执行。下例使用独立指定的 Terra，默认配置保持 Luna。模型凭证只交给在线命令。每次运行和快照使用新的目录。
+从仓库根目录执行。下例使用独立指定的 Terra，默认配置保持 Luna。用 `--no-continuous` 保留 6.5 的档案、日历及会议处理方式。模型凭证只交给在线命令。每次运行和快照使用新的目录。
 
 ```bash
 export PYTHONPATH=src
@@ -53,11 +53,11 @@ cfg = company.load_config(company.ENTERPRISE)
 cfg["simulation"]["model"] = "gpt-6.1-terra"
 company.create_company("var/coordination/company", cfg)
 PY
-"$py" -m morpheus run "$root/mini03" --company "$root/company" --meetings review \
+"$py" -m morpheus run "$root/mini03" --company "$root/company" --no-continuous --meetings review \
     --days 3 --rounds 2 --workers 3 --employee engmgr-1 --employee beng-6 --employee pleng-3 --env-file "$envfile"
 "$py" scripts/audit_smoke.py "$root/mini03" --company "$root/company" --days 3 \
     --employee engmgr-1 --employee beng-6 --employee pleng-3
-"$py" -m morpheus run "$root/day05" --company "$root/company" --meetings review \
+"$py" -m morpheus run "$root/day05" --company "$root/company" --no-continuous --meetings review \
     --days 5 --rounds 2 --workers 8 --env-file "$envfile"
 "$py" -m morpheus freeze "$root/snapshot05" --run "$root/day05"
 "$py" -m morpheus resume "$root/day10" --snapshot "$root/snapshot05" --days 5 --env-file "$envfile"

@@ -100,3 +100,21 @@ def test_rollout_can_only_begin_on_an_existing_day_boundary(key, day):
     options[key] = day
     with pytest.raises(ValueError):
         normal._protocol(options, cfg, {1, 6})
+
+
+@pytest.mark.parametrize("from_snapshot", [False, True])
+def test_explicit_continuous_uses_review_when_no_prior_policy(tmp_path, monkeypatch, from_snapshot):
+    monkeypatch.setattr(normal, "CompanyModel", Engine)
+    monkeypatch.setattr(normal, "services", restored)
+    src, base, snap, run = (tmp_path / n for n in ("org", "old", "day1", "continuous"))
+    company.create_company(src, company.load_config(company.ENTERPRISE))
+    if from_snapshot:
+        normal.run(src, base, days=1, roster=["engmgr-1"], workers=1)
+        checkpoint.freeze(base, snap)
+        normal.resume(snap, run, days=1, continuous=True)
+    else:
+        normal.run(src, run, days=1, roster=["engmgr-1"], workers=1, continuous=True)
+    opts = normal.read_report(run)["options"]
+    assert opts["coordination"] == [[2 if from_snapshot else 1, "review"]]
+    assert opts["enterprise_from"] == opts["fresh_context_from"] == opts["coordination"][0][0]
+    assert normal.verify(run)["verified"]

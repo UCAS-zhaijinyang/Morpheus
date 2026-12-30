@@ -1,4 +1,4 @@
-# Morpheus 6.6
+# Morpheus 6.7
 
 Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人可见的信息决定要推进什么工作，员工也可以等待。助手在当前员工的权限内选择工具或直接作答。共享写入、异常和员工要求验收的结果会进入复核，普通查询直接记入个人经历。
 
@@ -9,6 +9,8 @@ Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人�
 [6.5 项目例会与员工协作](docs/coordination.md)说明例会、工作请求、可选 Harness 复盘和同快照三组对照的复现方法。[20 天烟测结果](docs/coordination-pilot.md)分列真实模型、脚本验证、业务停滞和无效决定。
 
 [6.6 会议与员工提示词对照](docs/behavior-guidance.md)从同一企业快照独立改变会议目的与员工履责指导，比较五天内的承接、交付和协作。
+
+[6.7 持续经营](docs/continuous.md)说明档案追溯、后续业务事件、会议改进建议的跨日处理和[权限审计](scripts/audit_continuous.py)。
 
 ## 使用
 
@@ -24,7 +26,7 @@ py=.venv/bin/python
 
 [仿真说明](docs/normal.md)涵盖运行参数、数据边界、记录格式与测试。默认[企业配置](config/simulation/normal.yaml)包含 8 名员工、4 个部门、3 个项目和 6 份初始资料。[服务初始数据](config/simulation/service-data.json)包含模拟公告及仓库初始文件。更改业务事实无需修改调度器。
 
-本分支仅保留正常业务仿真。旧版日程、评测和批处理代码可在历史提交 [4739013](https://github.com/UCAS-zhaijinyang/Morpheus/tree/4739013) 查看。旧快照不与当前模式兼容。
+本分支仅保留正常业务仿真。旧版日程、评测和批处理代码可在历史提交 [4739013](https://github.com/UCAS-zhaijinyang/Morpheus/tree/4739013) 查看。6.5 与 6.6 的企业快照可以在新工作日启用持续经营，早期非企业归档只支持原格式重放。
 
 [重构设计与验收顺序](docs/next-change.md)记录了设计依据。[参考项目清单](docs/references.md)列出本地核对的上游版本。单一入口为 `python -m morpheus`。需要研究信息不对称时，可选用[客户故障场景](config/simulation/incident.yaml)添加历史部署、分岗位资料和定时更正。员工通过统一目录和下游服务了解情况。运行完成后，用 `verify` 核对重放，用 `evaluate` 独立评价登记依据。
 
@@ -40,7 +42,7 @@ py=.venv/bin/python
 
 ## 源码导航
 
-- 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[checkpoint.py](src/morpheus/simulation/checkpoint.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[scheduler.py](src/morpheus/simulation/scheduler.py)、[employees.py](src/morpheus/simulation/employees.py)、[meetings.py](src/morpheus/simulation/meetings.py)、[requests.py](src/morpheus/simulation/requests.py)
+- 企业和时间 · [__init__.py](src/morpheus/simulation/__init__.py)、[__main__.py](src/morpheus/__main__.py)、[normal.py](src/morpheus/simulation/normal.py)、[checkpoint.py](src/morpheus/simulation/checkpoint.py)、[company.py](src/morpheus/simulation/company.py)、[runtime.py](src/morpheus/simulation/runtime.py)、[scheduler.py](src/morpheus/simulation/scheduler.py)、[employees.py](src/morpheus/simulation/employees.py)、[meetings.py](src/morpheus/simulation/meetings.py)、[requests.py](src/morpheus/simulation/requests.py)、[improvements.py](src/morpheus/simulation/improvements.py)
 
 - 共享助手 · [assistant.py](src/morpheus/simulation/assistant.py)、[actions.py](src/morpheus/simulation/actions.py)、[retrieval.py](src/morpheus/simulation/retrieval.py)、[reporting.py](src/morpheus/simulation/reporting.py)、[releases.py](src/morpheus/simulation/releases.py)、[maintenance.py](src/morpheus/simulation/maintenance.py)、[experience.py](src/morpheus/simulation/experience.py)
 

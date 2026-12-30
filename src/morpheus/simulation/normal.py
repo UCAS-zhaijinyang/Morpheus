@@ -193,6 +193,8 @@ def run(
             workers=s.get("workers", 1) if workers is None else workers,
         )
         require(type(options["workers"]) is int and options["workers"] >= 1, "invalid worker count")
+        if continuous and coordination is None:
+            coordination = "review"
         if coordination is not None:
             options["coordination"] = [[1, coordination]]
         if continuous is None:
@@ -237,6 +239,8 @@ def resume(
     options = dict(prior, days=prior["days"] + days)
     if continuous:
         options.setdefault("enterprise_from", prior["days"] + 1)
+        if coordination is None and not prior.get("coordination"):
+            coordination = "review"
     if coordination is not None:
         options["coordination"] = [
             *prior.get("coordination", []),
