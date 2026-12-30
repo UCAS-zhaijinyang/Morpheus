@@ -1,5 +1,6 @@
 # An internal product with ordinary project membership. Publishing grants stay with the directory.
 extends: enterprise.yaml
+feedback_guidance: 仅在员工委托反馈共享助手本身的问题或需求时使用 [Harness] 邮件主题前缀。普通业务咨询、工单和进展邮件沿用业务主题，即使收件人兼任助手维护者。
 project:
   team: harness
   lead: engmgr-1

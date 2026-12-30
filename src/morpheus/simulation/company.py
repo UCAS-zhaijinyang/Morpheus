@@ -69,7 +69,9 @@ def load_config(path=DEFAULT):
     if isinstance(cfg, dict) and cfg.get("extends") == ENTERPRISE.name:
         require(
             path.name != ENTERPRISE.name
-            and set(cfg) == {"extends", "project", "duties"}
+            and set(cfg) == {"extends", "project", "duties", "feedback_guidance"}
+            and isinstance(cfg["feedback_guidance"], str)
+            and cfg["feedback_guidance"].strip()
             and isinstance(cfg["project"], dict)
             and isinstance(cfg["duties"], dict),
             "invalid product overlay",
@@ -87,6 +89,7 @@ def load_config(path=DEFAULT):
         org["projects"].insert(base["enterprise"]["projects"], project)
         base["enterprise"]["projects"] += 1
         base["operations"]["harness_project"] = project["team"]
+        base["harness"]["prompt"] += cfg["feedback_guidance"]
         for uid, duty in duties.items():
             org["people"][uid]["duty"] += duty
         return base

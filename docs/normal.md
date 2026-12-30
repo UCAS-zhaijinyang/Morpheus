@@ -2,11 +2,11 @@
 
 ## 企业起点
 
-[默认配置](../config/simulation/normal.yaml)生成一家有 8 名员工、4 个部门、3 个项目和 6 份初始资料的互联网企业。第 0 日包含岗位、项目目标、人员关系、权限、服务账号和第一版共享助手。没有预设日程、工具调用清单或期望的业务结论。
+命令行 `create` 默认使用[产品项目配置](../config/simulation/product.yaml)，生成一家有 8 名员工、4 个部门、4 个项目和 9 份初始资料的互联网企业。研发经理与平台工程师负责[共享助手项目](harness-product.md)。第 0 日包含岗位、项目目标、人员关系、权限、服务账号和第一版共享助手。没有预设日程、工具调用清单或期望的业务结论。
 
-[客户故障配置](../config/simulation/incident.yaml)沿用同一家公司，增加服务拓扑、事发时的部署关系、分岗位记录、工单登记和定时更正。配置在创建时展开并存入快照。两种配置都可以独立设置 `simulation.memory_proposals`，默认关闭经验建议与审批。
+[基础配置](../config/simulation/normal.yaml)沿用早期三项目企业。[客户故障配置](../config/simulation/incident.yaml)在这家基础企业中增加服务拓扑、事发时的部署关系、分岗位记录、工单登记和定时更正。配置在创建时展开并存入快照。两种配置都可以独立设置 `simulation.memory_proposals`，默认关闭经验建议与审批。
 
-[成长场景](growth.md)在默认企业中加入跨日资料和版本更正。[企业预运行场景](maturation.md)进一步增加可执行的账期验证、按需反馈、经验审阅和可恢复的日终快照。
+[成长场景](growth.md)在基础企业中加入跨日资料和版本更正。[企业预运行场景](maturation.md)进一步增加可执行的账期验证、按需反馈、经验审阅和可恢复的日终快照。
 
 ## 员工如何工作
 
@@ -59,12 +59,12 @@ py=.venv/bin/python
 "$py" -m morpheus verify-company var/company
 "$py" -m morpheus view var/company --employee supops-1
 "$py" -m morpheus run var/first --company var/company \
-    --days 1 --rounds 1 --employee supops-1 --env-file .env.experiments
+    --days 1 --employee supops-1 --env-file .env.experiments
 "$py" -m morpheus verify var/first
 "$py" -m morpheus evaluate var/first
 ```
 
-可重复传入 `--employee` 选择多个岗位，省略时激活全员。默认企业使用 `gpt-6-luna`，运行 5 天，每天 2 轮。默认配置中的 `simulation.workers` 为 8，命令行 `--workers` 可覆盖，取 1 即串行。未声明并发数的独立配置按 1 运行，同时活跃的员工不超过所选人数。模型或决策错误会被保存，CLI 在核验后返回非零状态。没有固定策略自动接管。
+可重复传入 `--employee` 选择多个岗位，省略时激活全员。默认企业使用 `gpt-6-luna`，初次运行 5 天，每天 2 轮。可明确选择工作日数，累计上限为 30 天。默认包含持续经营和项目复盘。默认配置中的 `simulation.workers` 为 8，命令行 `--workers` 可覆盖，取 1 即串行。未声明并发数的独立配置按 1 运行，同时活跃的员工不超过所选人数。模型或决策错误会被保存，CLI 在核验后返回非零状态。没有固定策略自动接管。
 
 可选参数 `--project-notice 项目编号 通知内容` 在首轮前向该项目负责人投递一条系统通知。负责人必须属于本次激活名单。该通知只改变本次运行，按已有通知规则在有效决策后标记已读，决策出错时仍保留未读。示例见[验收通知对照](phase0-release-notices.md)。
 

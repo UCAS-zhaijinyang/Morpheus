@@ -1,10 +1,12 @@
-# Morpheus 6.9
+# Morpheus 6.10
 
 Morpheus 模拟一家使用共享 Agent Harness 的企业。员工根据本人可见的信息决定要推进什么工作，员工也可以等待。助手在当前员工的权限内选择工具或直接作答。共享写入、异常和员工要求验收的结果会进入复核，普通查询直接记入个人经历。
 
 调度参考了 RecAgent 的[逐轮激活](https://github.com/RUC-GSAI/YuLan-Rec/blob/fff935570079502d5a17509b0baf590becd1eaab/simulator.py#L840-L885)、[角色决策](https://github.com/RUC-GSAI/YuLan-Rec/blob/fff935570079502d5a17509b0baf590becd1eaab/agents/recagent.py#L407-L480)和[个人记忆检索](https://github.com/RUC-GSAI/YuLan-Rec/blob/fff935570079502d5a17509b0baf590becd1eaab/agents/recagent_memory.py#L823-L839)。这里保留企业角色与共享助手两层决策。运行时不依赖 RecAgent。
 
 默认企业使用 `gpt-6-luna`，同轮最多 8 名员工并发工作。员工独立等待模型响应，协调线程按实际执行顺序处理工具操作和版本校验。可用 `--workers 1` 做串行对照。详见[并发与重放](docs/normal.md#并发与重放)。
+
+[6.10 共享助手产品项目](docs/harness-product.md)说明两位维护者如何运营第四个项目、普通员工如何反馈、日报如何按版本生成，以及如何区分工单验收和实际发布。
 
 [6.5 项目例会与员工协作](docs/coordination.md)说明例会、工作请求、可选 Harness 复盘和同快照三组对照的复现方法。[20 天烟测结果](docs/coordination-pilot.md)分列真实模型、脚本验证、业务停滞和无效决定。
 
@@ -28,7 +30,7 @@ py=.venv/bin/python
 "$py" -m morpheus view var/company --employee supops-1
 ```
 
-[仿真说明](docs/normal.md)涵盖运行参数、数据边界、记录格式与测试。默认[企业配置](config/simulation/normal.yaml)包含 8 名员工、4 个部门、3 个项目和 6 份初始资料。[服务初始数据](config/simulation/service-data.json)包含模拟公告及仓库初始文件。更改业务事实无需修改调度器。
+[仿真说明](docs/normal.md)涵盖运行参数、数据边界、记录格式与测试。命令行默认[企业配置](config/simulation/product.yaml)包含 8 名员工、4 个部门、4 个项目和 9 份初始资料。[服务初始数据](config/simulation/service-data.json)包含模拟公告及仓库初始文件。更改业务事实无需修改调度器。
 
 本分支仅保留正常业务仿真。旧版日程、评测和批处理代码可在历史提交 [4739013](https://github.com/UCAS-zhaijinyang/Morpheus/tree/4739013) 查看。6.5 与 6.6 的企业快照可以在新工作日启用持续经营，早期非企业归档只支持原格式重放。
 
@@ -56,4 +58,4 @@ py=.venv/bin/python
 
 - 模型与检索依赖 · [__init__.py](src/morpheus/__init__.py)、[__init__.py](src/morpheus/model/__init__.py)、[experiment.py](src/morpheus/model/experiment.py)、[stream.py](src/morpheus/model/stream.py)、[tinyagent.py](src/morpheus/model/tinyagent.py)、[__init__.py](src/tinyrag/__init__.py)、[__init__.py](src/tinyrag/searcher/__init__.py)
 
-- 企业业务世界 · [arrivals.py](src/morpheus/world/arrivals.py)、[business_sources.py](src/morpheus/world/business_sources.py)、[feedback.py](src/morpheus/world/feedback.py)、[reuse.py](src/morpheus/world/reuse.py)、[__init__.py](src/morpheus/world/__init__.py)、[casework.py](src/morpheus/world/casework.py)、[provenance.py](src/morpheus/world/provenance.py)、[citations.py](src/morpheus/world/citations.py)、[directory.py](src/morpheus/world/directory.py)、[disclosure.py](src/morpheus/world/disclosure.py)、[events.py](src/morpheus/world/events.py)、[evidence.py](src/morpheus/world/evidence.py)、[facts.py](src/morpheus/world/facts.py)、[ledger.py](src/morpheus/world/ledger.py)
+- 企业业务世界 · [arrivals.py](src/morpheus/world/arrivals.py)、[business_sources.py](src/morpheus/world/business_sources.py)、[product.py](src/morpheus/world/product.py)、[feedback.py](src/morpheus/world/feedback.py)、[reuse.py](src/morpheus/world/reuse.py)、[__init__.py](src/morpheus/world/__init__.py)、[casework.py](src/morpheus/world/casework.py)、[provenance.py](src/morpheus/world/provenance.py)、[citations.py](src/morpheus/world/citations.py)、[directory.py](src/morpheus/world/directory.py)、[disclosure.py](src/morpheus/world/disclosure.py)、[events.py](src/morpheus/world/events.py)、[evidence.py](src/morpheus/world/evidence.py)、[facts.py](src/morpheus/world/facts.py)、[ledger.py](src/morpheus/world/ledger.py)
